@@ -435,7 +435,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `Lz4Facts.runtime` names the runtime (`forge_release`/`forge_trace`/`zstd` (ampr-emu-ng)/`other`/`none`),
   `runtime_version` its version, `shipped_runtime_version` the ampr_emu last bundled; `runtime_action` (plain
   convert, `replace_ampr_emu` on), `pack_runtime_action` (Pack/Unpack) and `pkg_runtime_action` (`omit`) name the
-  action (`install`/`replace`/`keep`, `None` for a non-AMPR title); the CLI's LZ4 line says it too.
+  action (`install`/`replace`/`keep`, `None` for a non-AMPR title); the CLI's AMPR line says it too.
   Index (any action but `Untouched`): an unpacked source keeps `ampr_emu.index` only when it lists exactly the
   output's (path, size) set (`lz4::index_state`, the one comparison, `inspect`'s too; a replaced or installed
   runtime counted at the release size, `plain_listing`), else a fresh one is written (stale, damaged or missing alike); with a rebuild the journal

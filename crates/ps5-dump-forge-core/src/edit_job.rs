@@ -793,7 +793,7 @@ pub(crate) fn fold(
                 .collect();
             if !gone.is_empty() {
                 notes.push(format!(
-                    "LZ4: removing {} with the old {INDEX} (their file ids follow its order)",
+                    "AMPR: removing {} with the old {INDEX} (their file ids follow its order)",
                     gone.join(", ")
                 ));
             }
@@ -822,7 +822,7 @@ pub(crate) fn fold(
     // Into a `.pkg` the runtime always goes, and (unless packed) the journal, logs and old
     // index: the builder indexes what it packages.
     let tree = if pkg {
-        for_pkg(tree, had_index, packs.is_some(), &mut notes)
+        for_pkg(tree, had_index, packs.as_ref().map(|p| p.kind), &mut notes)
     } else {
         tree
     };
@@ -839,21 +839,21 @@ pub(crate) fn fold(
 fn for_pkg(
     mut tree: Box<dyn SourceTree>,
     had_index: bool,
-    packed: bool,
+    packs: Option<&str>,
     notes: &mut Vec<String>,
 ) -> Box<dyn SourceTree> {
+    let prefix = packs.unwrap_or("AMPR");
     let ampr = crate::lz4::imports_ampr(tree.as_mut());
     let mut files = tree.files().to_vec();
     let before = files.len();
     let runtime = files.iter().any(|f| f.path == RUNTIME);
-    let traces = !packed && (ampr || had_index);
+    let traces = packs.is_none() && (ampr || had_index);
     for path in crate::lz4::leave_out_for_pkg(&mut files, ampr, traces) {
-        notes.push(format!("LZ4: leaving out {path}"));
+        notes.push(format!("{prefix}: leaving out {path}"));
     }
     if runtime {
         notes.push(format!(
-            "LZ4: leaving out {}: a .pkg carries no AMPR runtime, the console's loader provides it",
-            RUNTIME
+            "{prefix}: leaving out {RUNTIME}: a .pkg carries no AMPR runtime, the console's loader provides it"
         ));
     }
     if files.len() == before {
@@ -1047,13 +1047,13 @@ fn fresh_index(
     }
     if edited.files().iter().any(|f| f.path == INDEX) && touched {
         notes.push(format!(
-            "LZ4: the edits change {INDEX}; a fresh one listing the edited files replaces it \
+            "AMPR: the edits change {INDEX}; a fresh one listing the edited files replaces it \
              (a stale index crashes the game)"
         ));
     }
     if !touched && let IndexState::Ok(_) = crate::lz4::index_state(edited, &listing)? {
         notes.push(format!(
-            "LZ4: keeping {INDEX}, it lists exactly the edited files"
+            "AMPR: keeping {INDEX}, it lists exactly the edited files"
         ));
         return Ok(None);
     }
@@ -1061,7 +1061,7 @@ fn fresh_index(
     match ps5upload_fpkg::ampr_index::build(&rows, mtime) {
         Ok(index) => {
             notes.push(format!(
-                "LZ4: writing a new {INDEX} for {} files (the edits change them)",
+                "AMPR: writing a new {INDEX} for {} files (the edits change them)",
                 rows.len()
             ));
             Ok(Some(index))

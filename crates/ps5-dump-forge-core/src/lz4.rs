@@ -393,7 +393,8 @@ pub(crate) fn prepare(
     }
     // The `Lz4` target and zstd unpack always write a new index (the space bound counts it).
     let keep = !target && !packs.zstd_unpacked;
-    let Some(index) = final_index(tree.as_mut(), &files, keep, mtime, ctx, &mut findings)? else {
+    let Some(index) = final_index(tree.as_mut(), &files, keep, mtime, tag, ctx, &mut findings)?
+    else {
         return Ok(Prepared {
             tree,
             findings,
@@ -507,7 +508,14 @@ fn plain(
     } else {
         rt.action(ampr, packed, req.replace_ampr_emu)
     };
-    let tag = if zstd { "zstd" } else { "LZ4" };
+    // Tagged by the packs the game holds; an unpacked AMPR title has none.
+    let tag = if zstd {
+        "zstd"
+    } else if packed {
+        "LZ4"
+    } else {
+        "AMPR"
+    };
     let install = match action {
         RuntimeAction::Untouched => return untouched(tree),
         RuntimeAction::Keep => {
@@ -535,7 +543,7 @@ fn plain(
         // The builder indexes what survives its SDK filter; a packed source's index is kept as it is.
         let before = all.len();
         for path in leave_out_for_pkg(&mut all, ampr, !(packed || zstd)) {
-            ctx.log(format!("LZ4: leaving out {path}"));
+            ctx.log(format!("{tag}: leaving out {path}"));
         }
         if all.len() == before {
             return untouched(tree);
@@ -546,7 +554,7 @@ fn plain(
     if packed || zstd {
         // The pack manifest's file ids are the index's records: never rebuilt.
         ctx.log(format!(
-            "LZ4: keeping {INDEX} as it is: it must match the packs"
+            "{tag}: keeping {INDEX} as it is: it must match the packs"
         ));
         return untouched(if install {
             overlay(tree, all, generated)
@@ -565,16 +573,19 @@ fn plain(
             });
         }
         IndexState::Stale => ctx.log(format!(
-            "LZ4: {INDEX} does not list exactly the files written (stale)"
+            "{tag}: {INDEX} does not list exactly the files written (stale)"
         )),
-        IndexState::Damaged(why) => ctx.log(format!("LZ4: {INDEX} does not read (damaged): {why}")),
-        IndexState::Missing => ctx.log(format!("LZ4: no {INDEX} yet")),
+        IndexState::Damaged(why) => {
+            ctx.log(format!("{tag}: {INDEX} does not read (damaged): {why}"))
+        }
+        IndexState::Missing => ctx.log(format!("{tag}: no {INDEX} yet")),
     }
     for f in all.iter().filter(|f| traces(f)) {
-        ctx.log(format!("LZ4: leaving out {}", f.path));
+        ctx.log(format!("{tag}: leaving out {}", f.path));
     }
     let mut findings = Vec::new();
-    let Some(index) = final_index(tree.as_mut(), &files, false, mtime, ctx, &mut findings)? else {
+    let Some(index) = final_index(tree.as_mut(), &files, false, mtime, tag, ctx, &mut findings)?
+    else {
         return Ok(Prepared {
             tree,
             findings,
@@ -730,12 +741,13 @@ fn final_index(
     files: &[SourceFile],
     keep: bool,
     mtime: i64,
+    tag: &str,
     ctx: &Ctx,
     findings: &mut Vec<String>,
 ) -> anyhow::Result<Option<Vec<u8>>> {
     if keep && let IndexState::Ok(old) = index_state(tree, files)? {
         ctx.log(format!(
-            "LZ4: keeping {INDEX}, it lists exactly these files"
+            "{tag}: keeping {INDEX}, it lists exactly these files"
         ));
         return Ok(Some(old));
     }
@@ -743,7 +755,7 @@ fn final_index(
     match ps5upload_fpkg::ampr_index::build(&rows, mtime) {
         Ok(index) => {
             ctx.log(format!(
-                "LZ4: writing a new {INDEX} for {} files",
+                "{tag}: writing a new {INDEX} for {} files",
                 rows.len()
             ));
             Ok(Some(index))

@@ -924,7 +924,7 @@ fn inspect(path: &Path, password: Option<&ArchivePassword>, json: bool) -> ExitC
     if let Some(v) = &found.forge_version {
         text += &format!("forge:      v{v}\n");
     }
-    if let Some(line) = found.lz4.as_ref().map(lz4_line) {
+    if let Some(line) = found.lz4.as_ref().map(|f| ampr_line(f, found.zstd_packed)) {
         text += &format!("{line}\n");
     }
     if !found.unsigned.is_empty() {
@@ -973,7 +973,7 @@ fn grouped(n: u64) -> String {
     out
 }
 
-fn lz4_line(f: &ps5_dump_forge_core::Lz4Facts) -> String {
+fn ampr_line(f: &ps5_dump_forge_core::Lz4Facts, zstd_packed: bool) -> String {
     let named = |name: &str| match &f.runtime_version {
         Some(v) => format!("{name} {v}"),
         None => name.to_owned(),
@@ -990,12 +990,14 @@ fn lz4_line(f: &ps5_dump_forge_core::Lz4Facts) -> String {
             .stored_percent
             .map_or(String::new(), |s| format!(", {s}% of size"));
         format!(
-            "packed, {} files in {} volumes{share}",
+            "packed (LZ4), {} files in {} volumes{share}",
             grouped(p.files),
             grouped(p.volumes)
         )
     } else if let Some(e) = &f.manifest_error {
-        format!("damaged packs ({e})")
+        format!("damaged LZ4 packs ({e})")
+    } else if zstd_packed {
+        format!("packed (zstd), runtime {runtime}")
     } else {
         format!("plain, runtime {runtime}")
     };
@@ -1023,7 +1025,7 @@ fn lz4_line(f: &ps5_dump_forge_core::Lz4Facts) -> String {
     if f.pkg_runtime_action == Some("omit") {
         action += ", a pkg carries none";
     }
-    format!("LZ4 (AMPR): {state}{action}{index}{ampr}")
+    format!("AMPR:       {state}{action}{index}{ampr}")
 }
 
 /// Without the panic `print!` has on a closed pipe.
