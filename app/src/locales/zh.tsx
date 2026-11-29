@@ -1022,7 +1022,6 @@ const zh: Messages = {
     lines: (n: number, of?: number): string =>
       of === undefined ? `${num(n)} 行` : `${num(n)} / ${num(of)} 行`,
     filter: "筛选",
-    follow: "自动滚动",
     copy: "复制",
     copied: "已复制",
     copyFailed: "复制失败",

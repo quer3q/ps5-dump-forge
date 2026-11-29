@@ -21,6 +21,8 @@ import { msg, useMessages } from "./i18n";
 import { getNaming, render, subscribeNaming, template } from "./naming";
 import type { Job } from "./jobs";
 
+const HOMEBREW = "/data/homebrew";
+
 /** A one-line note; `tone` colours its first word. */
 export interface Note {
   tone?: "good" | "warn";
@@ -126,6 +128,12 @@ export function useOutput(
     const seq = ++outputSeq.current;
     setFailed(false);
     try {
+      if (outDir.current === HOMEBREW) {
+        // free_space is null only where the folder is missing: then /data, so preflight finds the output's folder.
+        const free = await api.freeSpace(HOMEBREW).catch(() => 0);
+        if (seq !== outputSeq.current) return;
+        if (free === null) outDir.current = "/data";
+      }
       const out = gen
         ? await api.generatedOutput(src, fmt, outDir.current, taken, password.current, packRef.current, template(getNaming()))
         : await api.defaultOutput(src, fmt, outDir.current, password.current);
@@ -181,8 +189,8 @@ export function useOutput(
       password.current = null;
       lastNamed.current = null;
       // A source on another device: the user picks the output folder (core says so until then).
-      // An installed game (PS5 /user/app) is read only: its output goes to /data (#78).
-      outDir.current = isNetwork(src) ? "" : /^\/(mnt\/[^/]+\/)?user\/app(\/|$)/.test(src) ? "/data" : dirname(src);
+      // An installed game (PS5 /user/app) is read only: its output goes to /data/homebrew (#78).
+      outDir.current = isNetwork(src) ? "" : /^\/(mnt\/[^/]+\/)?user\/app(\/|$)/.test(src) ? HOMEBREW : dirname(src);
       setOutput("");
       setFailed(false);
       if (fmt) void refresh(src, fmt);

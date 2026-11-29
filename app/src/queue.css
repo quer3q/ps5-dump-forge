@@ -62,7 +62,6 @@ ol.stage-crumbs .sep { margin: 0 6px; color: var(--muted); font-weight: 400; }
 .log-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0 6px; font-size: 12.5px; }
 .log-count { color: var(--muted); font-variant-numeric: tabular-nums; margin-inline-end: auto; }
 .log-filter { flex: 0 1 180px; min-width: 0; padding: 3px 8px; font-size: 12.5px; }
-.log-follow { display: inline-flex; align-items: center; gap: 5px; color: var(--fg-2, var(--muted)); cursor: pointer; }
 .log-said { color: var(--muted); font-size: 12px; }
 pre.log.log-panel { max-height: 320px; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; }
 pre.log-panel .good { color: var(--good, var(--ok)); }

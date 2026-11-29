@@ -884,7 +884,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
     one refused by the reader), served only while it resolves to itself, never reached by a paired device
     (`reach`/`above`) nor scanned by the Package installer (`Roots::writable`); the UI lists it only while Settings'
     "Show installed games" is on (`prefs.tsx` `shownRoots`, PS5 listings only); Build's output for such a source
-    defaults to `/data` (`target.tsx`). Read only (core `edit_job::installed_inside`: at or inside
+    defaults to `/data/homebrew`, else `/data` where that folder is missing (`target.tsx`). Read only (core `edit_job::installed_inside`: at or inside
     `/user/app` or `/mnt/<drive>/user/app`, as typed or resolved; `installed_here` only where jobs run on the PS5):
     delete, move and replace (`delete.rs`; also a folder holding an existing one, `installed_holder`), edits and metadata recovery,
     every job output (`preflight::output`, extract, transfer), install and `out::ps5_refusal` (peer writes, phone and

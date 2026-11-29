@@ -1074,7 +1074,6 @@ const it: Messages = {
         ? plural(n, { one: `${num(n)} riga`, many: `${num(n)} righe`, other: `${num(n)} righe` })
         : plural(of, { one: `${num(n)} di ${num(of)} riga`, many: `${num(n)} di ${num(of)} righe`, other: `${num(n)} di ${num(of)} righe` }),
     filter: "Filtra",
-    follow: "Scorrimento automatico",
     copy: "Copia",
     copied: "Copiato",
     copyFailed: "Copia non riuscita",

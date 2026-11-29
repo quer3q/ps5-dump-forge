@@ -724,7 +724,11 @@ function Log({ lines, name }: { lines: string[]; name: string }) {
     setSaid(L.cleared);
   };
   return (
-    <details className="fold">
+    <details
+      className="fold"
+      // A closed fold has no height to scroll: opened, it starts at the end.
+      onToggle={(e) => e.currentTarget.open && follow && el && (el.scrollTop = el.scrollHeight)}
+    >
       <summary>{t.log(lines.length)}</summary>
       <div className="log-bar">
         <span className="log-count">{q ? L.lines(visible.length, shown.length) : L.lines(shown.length)}</span>
@@ -736,10 +740,6 @@ function Log({ lines, name }: { lines: string[]; name: string }) {
           aria-label={`${name}: ${L.filter}`}
           onChange={(e) => setFilter(e.target.value)}
         />
-        <label className="log-follow">
-          <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
-          {L.follow}
-        </label>
         <button type="button" className="small" onClick={copy} disabled={visible.length === 0}>
           <Icon name="file" />
           {L.copy}
@@ -770,8 +770,7 @@ function Log({ lines, name }: { lines: string[]; name: string }) {
         aria-label={`${name}: ${t.logLabel}`}
         onScroll={(e) => {
           const p = e.currentTarget;
-          const atEnd = p.scrollHeight - p.scrollTop - p.clientHeight < 24;
-          if (!atEnd && follow) setFollow(false);
+          setFollow(p.scrollHeight - p.scrollTop - p.clientHeight < 24);
         }}
       >
         {visible.map((l, k) => (

@@ -1097,7 +1097,6 @@ const ru: Messages = {
         ? `${num(n)} ${plural(n, { one: "строка", few: "строки", many: "строк", other: "строки" })}`
         : `${num(n)} из ${num(of)} ${plural(of, { one: "строки", other: "строк" })}`,
     filter: "Фильтр",
-    follow: "Автопрокрутка",
     copy: "Копировать",
     copied: "Скопировано",
     copyFailed: "Не удалось скопировать",

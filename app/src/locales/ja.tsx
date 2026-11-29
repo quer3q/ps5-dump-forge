@@ -1043,7 +1043,6 @@ const ja: Messages = {
     lines: (n: number, of?: number): string =>
       of === undefined ? `${num(n)} 行` : `${num(n)} / ${num(of)} 行`,
     filter: "フィルター",
-    follow: "自動スクロール",
     copy: "コピー",
     copied: "コピーしました",
     copyFailed: "コピーに失敗しました",

@@ -1175,7 +1175,6 @@ const ar: Messages = {
     lines: (n: number, of?: number): string =>
       of === undefined ? count(n, LINES) : `${num(n)} من ${count(of, LINES)}`,
     filter: "تصفية",
-    follow: "تمرير تلقائي",
     copy: "نسخ",
     copied: "تم النسخ",
     copyFailed: "فشل النسخ",

@@ -1087,7 +1087,6 @@ const es: Messages = {
         ? plural(n, { one: `${num(n)} línea`, many: `${num(n)} líneas`, other: `${num(n)} líneas` })
         : plural(of, { one: `${num(n)} de ${num(of)} línea`, many: `${num(n)} de ${num(of)} líneas`, other: `${num(n)} de ${num(of)} líneas` }),
     filter: "Filtrar",
-    follow: "Desplazamiento automático",
     copy: "Copiar",
     copied: "Copiado",
     copyFailed: "No se pudo copiar",

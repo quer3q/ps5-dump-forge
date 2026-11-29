@@ -1074,7 +1074,6 @@ const fr: Messages = {
         ? `${num(n)} ${plural(n, { one: "ligne", many: "de lignes", other: "lignes" })}`
         : `${num(n)} ${plural(n, { one: "ligne", many: "de lignes", other: "lignes" })} sur ${num(of)}`,
     filter: "Filtrer",
-    follow: "Défilement auto",
     copy: "Copier",
     copied: "Copié",
     copyFailed: "Échec de la copie",

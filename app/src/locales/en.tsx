@@ -1078,7 +1078,6 @@ const en = {
         ? plural(n, { one: `${num(n)} line`, other: `${num(n)} lines` })
         : plural(of, { one: `${num(n)} of ${num(of)} line`, other: `${num(n)} of ${num(of)} lines` }),
     filter: "Filter",
-    follow: "Auto-scroll",
     copy: "Copy",
     copied: "Copied",
     copyFailed: "Copy failed",

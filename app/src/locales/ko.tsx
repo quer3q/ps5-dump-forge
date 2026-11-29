@@ -1037,7 +1037,6 @@ const ko: Messages = {
     lines: (n: number, of?: number): string =>
       of === undefined ? `${num(n)}줄` : `${num(of)}줄 중 ${num(n)}줄`,
     filter: "필터",
-    follow: "자동 스크롤",
     copy: "복사",
     copied: "복사됨",
     copyFailed: "복사 실패",

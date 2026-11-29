@@ -1070,7 +1070,6 @@ const de: Messages = {
         ? `${num(n)} ${plural(n, { one: "Zeile", other: "Zeilen" })}`
         : `${num(n)} von ${num(of)} ${plural(of, { one: "Zeile", other: "Zeilen" })}`,
     filter: "Filter",
-    follow: "Automatisch scrollen",
     copy: "Kopieren",
     copied: "Kopiert",
     copyFailed: "Kopieren fehlgeschlagen",
