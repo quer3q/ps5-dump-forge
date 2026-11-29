@@ -198,6 +198,9 @@ pub(crate) fn ended(request: &ConvertRequest, result: &Result<PathBuf, String>) 
         }
     } else if let Some(pkg) = &request.install {
         file_name(pkg)
+    } else if !request.dlc.is_empty() {
+        // Its output is a folder: named by the game.
+        format!("{} DLC", file_name(&request.source))
     } else {
         file_name(match result {
             Ok(output) => output,

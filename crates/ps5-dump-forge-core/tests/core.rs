@@ -66,6 +66,7 @@ fn request(source: &Path, format: Format, output: &Path) -> ConvertRequest {
         replace: false,
         edit_rebuild: false,
         install: None,
+        dlc: Vec::new(),
         recover_metadata: None,
         restore_metadata: false,
         delete_source: false,

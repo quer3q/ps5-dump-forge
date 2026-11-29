@@ -322,6 +322,7 @@ const ko: Messages = {
     edit: "편집",
     editRebuild: "편집 · 다시 빌드",
     transfer: "전송",
+    dlc: (n: number) => `DLC · ${num(n)}`,
     extract: "추출",
     job: (id) => `작업 ${id}`,
     done: "완료",
@@ -1078,6 +1079,14 @@ const ko: Messages = {
     lz4Backport:
       "이 게임의 에셋은 LZ4로 패킹되어 있고 LZ4 매니페스트에 백포트가 포함되어 있습니다. 먼저 팩: 없음으로 한 번 빌드한 다음 백포트를 제거하세요.",
     backportLeftOut: (n: number) => `fakelib/에서 백포트 라이브러리 ${num(n)}개를 제외합니다.`,
+    // dlc.tsx
+    dlcTitle: "DLC 패키지",
+    dlcSwitch: (n: number) => `DLC마다 패키지 만들기 (${num(n)})`,
+    dlcHint: "게임의 dlc_emu.ini에 있는 DLC마다 자체 FPKG가 만들어집니다. 게임에 데이터가 있으면 그 데이터를, 없으면 PS5가 추가 콘텐츠로 설치하는 라이선스를 담습니다. 게임 패키지는 그대로입니다.",
+    dlcSameFolder: "게임과 같은 폴더",
+    dlcFolder: "DLC 패키지 폴더",
+    dlcPick: "DLC 패키지 폴더",
+    dlcSummary: (n: number) => `DLC 패키지 ${num(n)}개를 먼저 만든 다음 게임 패키지를 만듭니다.`,
     packsTitle: "대상",
     packs: "팩",
     more: "더 보기",

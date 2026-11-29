@@ -55,6 +55,11 @@ mod win;
 
 pub use delete::DeleteError;
 pub use dlc::Dlc;
+
+/// Where a DLC job ([`ConvertRequest::dlc`]) writes: each `<output>/<content id>.pkg`.
+pub fn dlc_outputs(req: &ConvertRequest) -> Vec<PathBuf> {
+    dlc::outputs(req).into_iter().map(|(_, p)| p).collect()
+}
 pub use extract::extraction_findings;
 pub use finalize::rename_no_replace;
 pub use host_tree::{HostFile, HostKind, HostTree, host_tree};
@@ -235,6 +240,11 @@ pub struct ConvertRequest {
     /// A `.pkg` on any device to hand to the PS5's installer (an install job when set).
     #[serde(default)]
     pub install: Option<PathBuf>,
+    /// Content ids the source's `dlc_emu.ini` lists: the job builds each DLC's own `.pkg`
+    /// (its `mount_point` folder, or a licence alone) into the folder `output`, as
+    /// `<content id>.pkg`, instead of the game's.
+    #[serde(default)]
+    pub dlc: Vec<String>,
     /// Edit's switch: restore the source's `sce_sys` metadata from Sony's update server, with
     /// [`Self::edits`] as one edit job. Needs the internet.
     #[serde(default)]

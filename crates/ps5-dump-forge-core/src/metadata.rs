@@ -650,6 +650,7 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
     let kind = crate::convert::Kind::of(&req.source).ok();
     // The edit it becomes, whatever the changes: its stages are known now.
     let edit = ConvertRequest {
+        dlc: Vec::new(),
         recover_metadata: None,
         edits: match req.edits.is_empty() {
             true => vec![crate::Edit::Mkdir {

@@ -158,6 +158,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   (`ps5_dump_forge_updater::cli_asset`) and its link; `update --install` downloads it, checks it against the
   release's SHA256SUMS and replaces the running binary (unix: temp beside it, 0755, rename; Windows: the running
   exe renamed to `<exe>.old`, removed on a later run).
+  `convert --dlc <content id>...` (repeatable) sends `ConvertRequest.dlc`, `-o` the folder (default: the game's).
   `convert --restore-metadata` sends `ConvertRequest.restore_metadata`; `edit --restore-metadata [--metadata-url U]
   [--original-runtime]` sends `ConvertRequest.recover_metadata` (alone or with other changes).
   `edit` (PR #69, by user decision): `--add from:to`, `--delete`, `--rename from:to`, `--mkdir` in command-line
@@ -563,6 +564,32 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
      already finished (`jobs://restore`: a reload, another viewer's job); not a peer's mirrored job; the
      notified job ids are kept in memory, so each is heard once (ponytail: by id only, so a payload restart
      reusing a notified id isn't heard).
+- DLC packages (issue #83, by user decision; PSVIETHOA FPKG Builder's `dlc-from-ini` rule, `[PSAL]` added): core
+  `dlc.rs` reads the game root's `dlc_emu.ini` line by line: `[PSAC]` (additional content) and `[PSAL]` (a licence)
+  sections with a content id (others, `[PSCONS]`..., are no add-on a package carries), `download_status` (unset:
+  `INSTALLED`), `mount_point`, and the `#` comment right above a section as the DLC's name; `Dlc.section` marks one a
+  package can be built for. `ConvertRequest.dlc` (content ids, `-ac` dropped; `format` pkg only, no edit, extract,
+  transfer, install, metadata, LZ4, zstd, backport or delete option) makes one job (the server admits 8 unfinished)
+  build each DLC's own `.pkg` in turn into the folder `output` as `<content id>.pkg` (`dlc::run`: `convert::build` per
+  DLC, its stages the first one's; one failing doesn't stop the rest, the job then fails naming each and what was
+  built stays; a cancel keeps those built), from the opened source (`dlc::package`, before anything else wraps the tree): a `[PSAC]` entry not `NO_EXTRA_DATA` whose `/app0/<folder>`
+  holds files packages that folder's files (its own `sce_sys/param.json` kept, refused when it names another content
+  id), anything else is a licence alone: one generated `sce_sys/param.json` (contentId, titleId, contentVersion
+  `01.000.000`, masterVersion `01.00`, requiredSystemSoftwareVersion `0x0100000000000000`, the comment's name else
+  `<game> - <label>`), which the PS5 installs as an add-on (checked on a console: The Quarry's `[PSAL]` entry listed as
+  installed); the builder adds the debug licence as for any package (`cnt_write::license_extras`). The game's own
+  package is built as it is (emulator, `dlc_emu.ini` and `addcontN` kept). Build's DLC step (`build/dlc.tsx`, FPKG
+  target only, off by default, in memory): **Build a package for each DLC (N)**, the folder the game's output folder
+  or one picked; `BuildStep.extraJobs` queues the DLC job before the game's (heavy jobs run in order), so the game's
+  Delete the source runs once the DLC job is done (its packages built or not: the game's `.pkg` keeps `dlc_emu.ini`
+  and the `addcontN` folders, a source for them again); a DLC job the server won't take (`startJob` fails) starts
+  nothing more, one core refuses at start (a path conflict) ends failed and the game's job runs as after any failure.
+  Job rows: a violet **DLC · N** tag, named by the game (the PS5 toast too: `<game> DLC`). An existing
+  `<content id>.pkg` is kept and logged, never replaced, so a Retry builds only the missing ones. The job reserves
+  only its packages and their `.part`s (`dlc_outputs`, also the server's running parts), not the output folder.
+  A UTF-8 BOM before the ini's first section is dropped; a `[PSAC]` folder's own `param.json` naming another
+  content id, `applicationCategoryType` or `applicationDrmType` (the builder's game classes) is refused.
+  ponytail: a DLC folder inside the game's LZ4 or zstd packs isn't seen (the raw listing is read).
 - Metadata recovery (by user request; the one online lookup besides the update check; core `metadata.rs`,
   GETs through `ps5_dump_forge_updater::psn`): `param.json`'s `versionFileUri` (or a given URL: a version XML,
   a manifest or the `_sc.pkg` itself) → the version XML's `<package content_ver>` equal to the game's
@@ -643,7 +670,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
 - Build (by user decision, Convert and Pack merged; `app/src/build/`): Source (no findings on its card: each is a Summary line, a blocking one a "Can't build" note; a source
   that can't be read, or that reads as no game (no title, no title ID: `inspectSource` throws its findings), an
   error card with Pick; a packed game's `zstd`/`LZ4` tag after its kind pill on every game card), then the steps in `STEPS`
-  (`Build.tsx`: `packsStep` (Target), `backportStep` (Backport), `optionsStep` (Options); no step numbers), then
+  (`Build.tsx`: `packsStep` (Target), `backportStep` (Backport), `dlcStep` (DLC packages), `optionsStep` (Options); no step numbers), then
   the summary, the space line and one button. `steps.ts` is the
   contract (`BuildStep`, `defineStep`): `available`, `context` (facts for the later steps, `DeriveCtx`),
   `onSource` (a new source, or the page emptied after a start: choices that stick kept), `Body`, `request`,
@@ -1631,6 +1658,7 @@ cargo run -p ps5-dump-forge-cli -- convert <game_dir> --to ffpkg --lz4-pack [--l
 cargo run -p ps5-dump-forge-cli -- convert <game_dir> --to folder --zstd-pack [--zstd-level 1..22]   # zstd packs (default level 5; also exfat|ffpkg|ffpfs|ffpfsc)
 cargo run -p ps5-dump-forge-cli -- convert <zstd_packed_dir> --to folder --zstd-unpack   # back to the loose files (any target but lz4)
 cargo run -p ps5-dump-forge-cli -- convert <game_dir> --to pkg --keep-ampr-emu   # keep a game's ampr_emu (by default ampr-emu-ng replaces it)
+cargo run -p ps5-dump-forge-cli -- convert <game_dir> --to pkg --dlc <content id>... [-o <folder>]   # DLC's own fpkgs, from the game's dlc_emu.ini
 cargo run -p ps5-dump-forge-cli -- edit <game_or_image> --restore-metadata [--metadata-url <version.xml|manifest.json|_sc.pkg>] [--original-runtime]   # needs the internet
 cargo run -p ps5-dump-forge-cli -- edit <game_or_image> --add <file>:<game path> [--delete|--mkdir <path>] [--rename a:b] [--rebuild] [--check]
 scripts/check-lz4.sh <lz4_out_dir> <orig_dir> | --reverse   # upstream Python tools (Docker) inspect/verify our packs, unpack theirs

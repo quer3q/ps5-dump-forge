@@ -105,6 +105,8 @@ function targetKind(r: ConvertRequest): string {
 /** Its output's name; a peer's share root by the device's name; "Job N" before its request arrives. */
 export function jobName(job: Job, shown: (path: string) => string, fallback: (id: number) => string): string {
   if (job.request?.install) return basename(job.request.install);
+  // A DLC job's output is a folder: named by its game.
+  if (job.request?.dlc?.length) return basename(job.request.source);
   const out = job.request?.output;
   if (out === undefined) return fallback(job.id);
   return /^flink:\/\/[^/\\]+[/\\]*$/i.test(out) ? shown(out).replace(/: \/$/, "") : basename(out);
@@ -258,6 +260,7 @@ const JobCard = memo(function JobCard(props: { job: Job; fresh: boolean; dispatc
         {edit && <span className="tag edit">{edit}</span>}
         {transfer && <span className="tag transfer">{t.transfer}</span>}
         {install && <span className="tag install">{installTag}</span>}
+        {!!job.request?.dlc?.length && <span className="tag violet">{t.dlc(job.request.dlc.length)}</span>}
         {remote && (
           <span className="tag green" title={t.remoteTitle(remote.name)}>
             {remote.name}

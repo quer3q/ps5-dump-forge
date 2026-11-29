@@ -1,11 +1,15 @@
-//! DLC embedded in a game dump, from three traces merged by content id: `dlc_emu.ini`'s `[PSAC]` sections, a DLC's own `sce_sys/param.*` anywhere but the game's own (a `param.sfo` of CATEGORY `ac`, else a content id not the game's), and content-id folders.
+//! DLC embedded in a game dump, from three traces merged by content id: `dlc_emu.ini`'s `[PSAC]` and `[PSAL]` sections, a DLC's own `sce_sys/param.*` anywhere but the game's own (a `param.sfo` of CATEGORY `ac`, else a content id not the game's), and content-id folders.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
-use ps5upload_fpkg::source::SourceTree;
+use anyhow::{Context, bail};
+use ps5upload_fpkg::source::{SourceFile, SourceTree};
 use serde::Serialize;
 
+use crate::jobs::Ctx;
 use crate::preflight::MAX_PARAM_JSON;
+use crate::{ConvertRequest, JobReport};
 
 /// One DLC found in a dump.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -20,6 +24,9 @@ pub struct Dlc {
     pub bytes: u64,
     /// Its `dlc_emu.ini` `download_status` (`NO_EXTRA_DATA`: an entitlement only).
     pub emulated: Option<String>,
+    /// The `dlc_emu.ini` section listing it (`PSAC` or `PSAL`): a `.pkg` of its own can be built
+    /// ([`crate::ConvertRequest::dlc`]).
+    pub section: Option<String>,
 }
 
 /// The DLC emulator's list, at the game root.
@@ -30,40 +37,47 @@ pub(crate) const MAX_DLC_EMU: u64 = 1024 * 1024;
 /// Every DLC in `tree`, by content id. `game` is the game's own content id.
 pub(crate) fn find(tree: &mut dyn SourceTree, game: Option<&str>) -> Vec<Dlc> {
     let mut found: BTreeMap<String, Dlc> = BTreeMap::new();
-    let mut add =
-        |id: String, name: Option<String>, folder: Option<String>, emulated: Option<String>| {
-            if game == Some(id.as_str()) {
-                return;
-            }
-            let d = found.entry(id.clone()).or_insert_with(|| Dlc {
-                label: id[id.len() - 16..].to_string(),
-                content_id: id,
-                name: None,
-                folder: None,
-                bytes: 0,
-                emulated: None,
-            });
-            d.name = d.name.take().or(name);
-            d.folder = d.folder.take().or(folder);
-            d.emulated = d.emulated.take().or(emulated);
-        };
+    let mut add = |id: String,
+                   name: Option<String>,
+                   folder: Option<String>,
+                   emulated: Option<String>,
+                   section: Option<String>| {
+        if game == Some(id.as_str()) {
+            return;
+        }
+        let d = found.entry(id.clone()).or_insert_with(|| Dlc {
+            label: id[id.len() - 16..].to_string(),
+            content_id: id,
+            name: None,
+            folder: None,
+            bytes: 0,
+            emulated: None,
+            section: None,
+        });
+        d.name = d.name.take().or(name);
+        d.folder = d.folder.take().or(folder);
+        d.emulated = d.emulated.take().or(emulated);
+        d.section = d.section.take().or(section);
+    };
 
     let files = tree.files().to_vec();
     // What the DLC emulator unlocks.
-    if let Some(f) = files.iter().find(|f| f.path.eq_ignore_ascii_case(DLC_EMU))
-        && f.size <= MAX_DLC_EMU
-        && let Ok(bytes) = tree.read(&f.path)
-    {
-        for (id, status) in emulated(&String::from_utf8_lossy(&bytes)) {
-            add(id, None, None, Some(status));
-        }
+    for e in emulator_list(tree, &files) {
+        let folder = e.data_folder(&files);
+        add(
+            e.id,
+            e.title,
+            folder,
+            Some(e.status),
+            Some(e.section.into()),
+        );
     }
     // Folders named by a content id, at any depth.
     for f in &files {
         let parts: Vec<&str> = f.path.split('/').collect();
         for i in 0..parts.len() - 1 {
             if let Some(id) = content_id_of(parts[i]) {
-                add(id, None, Some(parts[..=i].join("/")), None);
+                add(id, None, Some(parts[..=i].join("/")), None, None);
             }
         }
     }
@@ -95,7 +109,7 @@ pub(crate) fn find(tree: &mut dyn SourceTree, game: Option<&str>) -> Vec<Dlc> {
         if is_dlc {
             // `<folder>/sce_sys/param.*`; none when it is the game root's.
             let folder = f.path.rsplitn(3, '/').nth(2).map(str::to_string);
-            add(id, name, folder, None);
+            add(id, name, folder, None, None);
         }
     }
 
@@ -112,26 +126,416 @@ pub(crate) fn find(tree: &mut dyn SourceTree, game: Option<&str>) -> Vec<Dlc> {
     dlcs
 }
 
-/// (content id, download status) of every `[PSAC]` section of a `dlc_emu.ini`.
-fn emulated(text: &str) -> Vec<(String, String)> {
-    text.split('[')
-        .skip(1)
-        .filter_map(|section| {
-            let (head, body) = section.split_once(']')?;
-            if !head.trim().eq_ignore_ascii_case("PSAC") {
-                return None;
+/// One `[PSAC]` (additional content) or `[PSAL]` (a licence) section of a `dlc_emu.ini`: the add-ons a package can carry.
+struct Entry {
+    id: String,
+    section: &'static str,
+    /// `INSTALLED` when unset, as the emulator reads it.
+    status: String,
+    mount: Option<String>,
+    /// The `#` comment right above the section (the DLC's name in some releases).
+    title: Option<String>,
+}
+
+impl Entry {
+    /// The game folder `mount_point` (`/app0/<folder>`) names, when the entry has data and the folder holds files.
+    fn data_folder(&self, files: &[SourceFile]) -> Option<String> {
+        if self.section != "PSAC" || self.status.eq_ignore_ascii_case("NO_EXTRA_DATA") {
+            return None;
+        }
+        let folder = self
+            .mount
+            .as_deref()?
+            .strip_prefix("/app0/")?
+            .trim_end_matches('/');
+        let ok = !folder.is_empty()
+            && folder
+                .split('/')
+                .all(|p| !p.is_empty() && p != "." && p != "..");
+        let under = format!("{folder}/");
+        (ok && files.iter().any(|f| f.path.starts_with(&under))).then(|| folder.to_string())
+    }
+}
+
+/// The root `dlc_emu.ini`'s entries; none when there is none (or it is too big to be one).
+fn emulator_list(tree: &mut dyn SourceTree, files: &[SourceFile]) -> Vec<Entry> {
+    match files.iter().find(|f| f.path.eq_ignore_ascii_case(DLC_EMU)) {
+        Some(f) if f.size <= MAX_DLC_EMU => tree
+            .read(&f.path)
+            .map(|b| entries(&String::from_utf8_lossy(&b)))
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// Every `[PSAC]` and `[PSAL]` section with a content id, in order, the first of a repeated id kept.
+fn entries(text: &str) -> Vec<Entry> {
+    // (section, comment above it, keys)
+    type Section = (String, Option<String>, Vec<(String, String)>);
+    let mut sections: Vec<Section> = Vec::new();
+    let mut comment = None;
+    for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if let Some(c) = line.strip_prefix('#').or_else(|| line.strip_prefix(';')) {
+            // A name, not a commented-out key or a rule line.
+            comment = Some(c.trim().to_string())
+                .filter(|c| !c.contains('=') && c.chars().any(char::is_alphanumeric));
+            continue;
+        }
+        // `[PSAC] ; note` too: what follows the `]` is ignored.
+        if let Some((head, _)) = line.strip_prefix('[').and_then(|l| l.split_once(']')) {
+            sections.push((head.trim().to_ascii_uppercase(), comment.take(), Vec::new()));
+        } else if let (Some((k, v)), Some(s)) = (line.split_once('='), sections.last_mut()) {
+            s.2.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
+        }
+        comment = None;
+    }
+    let mut out: Vec<Entry> = Vec::new();
+    for (head, title, keys) in sections {
+        let section = match head.as_str() {
+            "PSAC" => "PSAC",
+            "PSAL" => "PSAL",
+            _ => continue,
+        };
+        let key = |k: &str| keys.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let Some(id) = key("content_id").as_deref().and_then(content_id_of) else {
+            continue;
+        };
+        if out.iter().any(|e| e.id == id) {
+            continue;
+        }
+        out.push(Entry {
+            id,
+            section,
+            status: key("download_status")
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "INSTALLED".into()),
+            mount: key("mount_point"),
+            title,
+        });
+    }
+    out
+}
+
+/// The `.pkg` tree of the DLC `content_id` that the game's `dlc_emu.ini` lists: its `mount_point`
+/// folder's files when it has data, with `sce_sys/param.json` generated where the folder has none
+/// (a licence alone is that one file: the PS5 installs it as the add-on, granting the licence).
+/// Also the log line saying which.
+pub(crate) fn package(
+    mut tree: Box<dyn SourceTree>,
+    content_id: &str,
+) -> anyhow::Result<(Box<dyn SourceTree>, String)> {
+    // As the ini's ids: an `-ac` suffix dropped.
+    let id = content_id_of(content_id);
+    let content_id = id.as_deref().unwrap_or(content_id);
+    let files = tree.files().to_vec();
+    let Some(entry) = emulator_list(tree.as_mut(), &files)
+        .into_iter()
+        .find(|e| e.id == content_id)
+    else {
+        bail!("{content_id} is not a [PSAC] or [PSAL] entry of the game's {DLC_EMU}");
+    };
+    let folder = entry.data_folder(&files);
+    let prefix = folder.as_ref().map(|f| format!("{f}/")).unwrap_or_default();
+    let mut listed: Vec<SourceFile> = match &folder {
+        Some(_) => (files.iter())
+            .filter_map(|f| {
+                Some(SourceFile {
+                    path: f.path.strip_prefix(&prefix)?.to_string(),
+                    size: f.size,
+                })
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    let dirs = match &folder {
+        Some(_) => (tree.empty_dirs().iter())
+            .filter_map(|d| Some(d.strip_prefix(&prefix)?.to_string()))
+            .collect(),
+        None => Vec::new(),
+    };
+    let own = listed.iter().find(|f| f.path == PARAM_JSON).map(|f| f.size);
+    let (param, what) = match own {
+        Some(size) => {
+            if size > MAX_PARAM_JSON {
+                bail!("{prefix}{PARAM_JSON} is too big to be a param.json");
             }
-            let (mut id, mut status) = (None, String::new());
-            for (key, value) in body.lines().filter_map(|l| l.split_once('=')) {
-                match key.trim().to_ascii_lowercase().as_str() {
-                    "content_id" => id = content_id_of(value.trim()),
-                    "download_status" => status = value.trim().to_string(),
-                    _ => {}
+            let bytes = tree.read(&format!("{prefix}{PARAM_JSON}"))?;
+            let info = crate::preflight::parse_param(&bytes);
+            let named = info.content_id;
+            if named.as_deref() != Some(content_id) {
+                bail!(
+                    "{prefix}{PARAM_JSON} names {}, not {content_id}",
+                    named.as_deref().unwrap_or("no content id")
+                );
+            }
+            // Either key makes the builder package it as a game (class 0x20/0x26), not additional content.
+            let param = info.param_json.unwrap_or_default();
+            if let Some(key) = ["applicationCategoryType", "applicationDrmType"]
+                .into_iter()
+                .find(|k| param.get(k).is_some())
+            {
+                bail!("{prefix}{PARAM_JSON} has {key}, which a game's param.json has, not a DLC's");
+            }
+            (
+                None,
+                format!("{} files of {}", listed.len(), prefix.trim_end_matches('/')),
+            )
+        }
+        None => {
+            let game = files
+                .iter()
+                .find(|f| f.path == PARAM_JSON && f.size <= MAX_PARAM_JSON)
+                .and_then(|f| tree.read(&f.path).ok())
+                .and_then(|b| crate::preflight::parse_param(&b).param_json)
+                .and_then(|p| crate::inspect::title_name(&p));
+            let label = &content_id[content_id.len() - 16..];
+            let title = (entry.title.clone())
+                .or_else(|| game.map(|g| format!("{g} - {label}")))
+                .unwrap_or_else(|| label.to_string());
+            let bytes = serde_json::to_vec_pretty(&serde_json::json!({
+                "contentId": content_id,
+                "contentVersion": "01.000.000",
+                "localizedParameters": {
+                    "defaultLanguage": "en-US",
+                    "en-US": { "titleName": title },
+                },
+                "masterVersion": "01.00",
+                "requiredSystemSoftwareVersion": "0x0100000000000000",
+                "titleId": &content_id[7..16],
+            }))
+            .context("param.json")?;
+            listed.push(SourceFile {
+                path: PARAM_JSON.into(),
+                size: bytes.len() as u64,
+            });
+            let what = match &folder {
+                Some(f) => format!(
+                    "{} files of {f} and a generated {PARAM_JSON}",
+                    listed.len() - 1
+                ),
+                // Data the emulator would mount but the game doesn't hold (or holds elsewhere).
+                None if entry.section == "PSAC"
+                    && !entry.status.eq_ignore_ascii_case("NO_EXTRA_DATA") =>
+                {
+                    format!(
+                        "a licence only: {} holds no files, so no data of its own is packaged",
+                        entry.mount.as_deref().unwrap_or("no mount_point")
+                    )
                 }
-            }
-            Some((id?, status))
+                None => format!(
+                    "a licence only ({}, {}): a generated {PARAM_JSON}",
+                    entry.section, entry.status
+                ),
+            };
+            (Some(bytes), what)
+        }
+    };
+    let missing = folder.is_none()
+        && entry.section == "PSAC"
+        && !entry.status.eq_ignore_ascii_case("NO_EXTRA_DATA");
+    let line = match missing {
+        true => format!("warning: dlc: {content_id}: {what}"),
+        false => format!("dlc: {content_id}: {what}"),
+    };
+    let tree = Package {
+        inner: tree,
+        prefix,
+        files: listed,
+        dirs,
+        param,
+        id: content_id.to_string(),
+    };
+    Ok((Box::new(tree), line))
+}
+
+/// Where each of `req.dlc`'s packages goes: (content id, `<output>/<content id>.pkg`).
+pub(crate) fn outputs(req: &ConvertRequest) -> Vec<(String, PathBuf)> {
+    (req.dlc.iter())
+        .map(|id| {
+            let id = content_id_of(id).unwrap_or_else(|| id.clone());
+            let name = format!("{id}.pkg");
+            let at = match crate::remote::FlinkPath::parse(&req.output) {
+                Ok(dir) if crate::remote::is_remote(&req.output) => dir.join(&name).url(),
+                _ => req.output.join(&name),
+            };
+            (id, at)
         })
         .collect()
+}
+
+/// Each DLC of `req.dlc` built in turn from the game into the folder `req.output`, as
+/// `<content id>.pkg`; one that fails doesn't stop the rest (no rollback: those built stay),
+/// one already there is kept (never replaced), so a Retry builds only what is missing.
+pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> {
+    if req.output.as_os_str().is_empty() {
+        bail!("choose an output folder for the DLC packages");
+    }
+    let n = req.dlc.len();
+    let mut built: Vec<JobReport> = Vec::new();
+    let mut ids = Vec::new();
+    let mut failed = Vec::new();
+    let mut kept = Vec::new();
+    for (i, (id, output)) in outputs(req).into_iter().enumerate() {
+        ctx.check()?;
+        if crate::net::exists(&output) {
+            ctx.log(format!(
+                "dlc: {} already exists: kept, not built again",
+                output.display()
+            ));
+            kept.push(format!("kept {}", output.display()));
+            continue;
+        }
+        let one = ConvertRequest {
+            output,
+            dlc: Vec::new(),
+            ..req.clone()
+        };
+        ctx.log(format!("dlc: package {} of {n}: {id}", i + 1));
+        let result = crate::convert::build(&one, ctx, Some(&id));
+        // shortcut: one stage list for the job, so each later package's crumbs start over at scan;
+        // a stage list per package would need a per-item stage contract in the UI.
+        ctx.fix_stages();
+        match result {
+            Ok(r) => {
+                built.push(r);
+                ids.push(id);
+            }
+            Err(e) if ctx.check().is_err() => {
+                if built.is_empty() {
+                    return Err(e);
+                }
+                bail!(
+                    "cancelled; {} of {n} DLC packages were built before it and stay in {}",
+                    built.len(),
+                    req.output.display()
+                );
+            }
+            Err(e) => {
+                ctx.log(format!("dlc: {id} failed: {e:#}"));
+                failed.push(format!("{id}: {e:#}"));
+            }
+        }
+    }
+    if !failed.is_empty() {
+        bail!(
+            "{} of {n} DLC packages failed ({} built stay in {}): {}",
+            failed.len(),
+            built.len(),
+            req.output.display(),
+            failed.join("; ")
+        );
+    }
+    let sum = |f: fn(&JobReport) -> u64| built.iter().fold(0u64, |a, r| a.saturating_add(f(r)));
+    let mut verify = built.first().map_or(
+        crate::VerifySummary {
+            mode: match req.full_verify {
+                true => crate::VerifyMode::Full,
+                false => crate::VerifyMode::Fast,
+            },
+            checked_bytes: 0,
+            total_bytes: 0,
+            samples: 0,
+            seed: 0,
+        },
+        |r| r.verify,
+    );
+    verify.checked_bytes = sum(|r| r.verify.checked_bytes);
+    verify.total_bytes = sum(|r| r.verify.total_bytes);
+    verify.samples = sum(|r| r.verify.samples);
+    Ok(JobReport {
+        output: req.output.clone(),
+        bytes: sum(|r| r.bytes),
+        files: built.len() as u64,
+        // Each package's own content checks (its seed among them), by content id.
+        checks: (built.iter().zip(&ids))
+            .flat_map(|(r, id)| {
+                let own = (r.checks.iter())
+                    .filter(|c| c.starts_with("sizes:") || c.starts_with("blake3:"))
+                    .map(move |c| format!("{id}: {c}"));
+                std::iter::once(format!("published {}", r.output.display())).chain(own)
+            })
+            .chain(kept)
+            .collect(),
+        verify,
+        source_bytes: sum(|r| r.source_bytes),
+        started_at_ms: 0,
+        ended_at_ms: 0,
+    })
+}
+
+const PARAM_JSON: &str = "sce_sys/param.json";
+
+/// One DLC's files under its folder's prefix, a generated `param.json` from memory.
+struct Package {
+    inner: Box<dyn SourceTree>,
+    prefix: String,
+    files: Vec<SourceFile>,
+    dirs: Vec<String>,
+    param: Option<Vec<u8>>,
+    id: String,
+}
+
+impl SourceTree for Package {
+    fn files(&self) -> &[SourceFile] {
+        &self.files
+    }
+
+    fn read(&mut self, path: &str) -> ps5upload_fpkg::Result<Vec<u8>> {
+        match &self.param {
+            Some(p) if path == PARAM_JSON => Ok(p.clone()),
+            _ => self.inner.read(&format!("{}{path}", self.prefix)),
+        }
+    }
+
+    fn read_range(
+        &mut self,
+        path: &str,
+        offset: u64,
+        len: usize,
+    ) -> ps5upload_fpkg::Result<Vec<u8>> {
+        match &self.param {
+            Some(p) if path == PARAM_JSON => {
+                let start = usize::try_from(offset).unwrap_or(usize::MAX).min(p.len());
+                Ok(p[start..start.saturating_add(len).min(p.len())].to_vec())
+            }
+            _ => self
+                .inner
+                .read_range(&format!("{}{path}", self.prefix), offset, len),
+        }
+    }
+
+    fn empty_dirs(&self) -> &[String] {
+        &self.dirs
+    }
+
+    fn read_heads(
+        &mut self,
+        paths: &[String],
+        len: usize,
+        progress: &mut dyn FnMut(usize) -> bool,
+    ) -> ps5upload_fpkg::Result<Vec<Vec<u8>>> {
+        // A generated param.json isn't in the inner tree: the default reads one by one.
+        if self.param.is_some() {
+            return paths.iter().map(|p| self.read_range(p, 0, len)).collect();
+        }
+        let inner: Vec<String> = paths
+            .iter()
+            .map(|p| format!("{}{p}", self.prefix))
+            .collect();
+        self.inner.read_heads(&inner, len, progress)
+    }
+
+    fn describe(&self) -> String {
+        format!("DLC {} of {}", self.id, self.inner.describe())
+    }
+
+    fn notes(&self) -> Vec<String> {
+        self.inner.notes()
+    }
+
+    fn release(&mut self) {
+        self.inner.release();
+    }
 }
 
 /// `name` as a content id (`XX0000-XXXX00000_00-` + a 16-character label), `-ac` allowed.
@@ -355,5 +759,58 @@ mod tests {
             sfo(&[("CONTENT_ID", "EP1003-PPSA09017_00-FALLOUT4GAME0000")]),
         )]);
         assert!(find(&mut unknown, None).is_empty());
+    }
+
+    #[test]
+    fn a_dlc_package_is_its_mount_folder_or_a_generated_licence() {
+        let ini = "[PSAC]\ncontent_id=UP1001-PPSA01494_00-BOUNTYPACK000000\nmount_point=/app0/addcont0\n\n\
+            # Deluxe [bundle]\n[PSAL]\ncontent_id=UP1001-PPSA01494_00-DELUXE0000000000\n\
+            download_status=NO_EXTRA_DATA\n\n[PSCONS]\ncontent_id=UP1001-PPSA01494_00-CONSUMABLE000000\n\n\
+            [PSAC]\ncontent_id=UP1001-PPSA01494_00-WRONGPARAM000000\nmount_point=/app0/addcont1\n";
+        let own = br#"{"contentId":"UP1001-PPSA01494_00-BOUNTYPACK000000"}"#.to_vec();
+        let other = br#"{"contentId":"UP1001-PPSA01494_00-SOMETHINGELSE000"}"#.to_vec();
+        let game = || {
+            Box::new(Files::new(vec![
+                ("eboot.bin", b"x".to_vec()),
+                ("dlc_emu.ini", ini.as_bytes().to_vec()),
+                ("addcont0/sce_sys/param.json", own.clone()),
+                ("addcont0/data.bin", vec![7; 9]),
+                ("addcont1/sce_sys/param.json", other.clone()),
+            ])) as Box<dyn SourceTree>
+        };
+        let listed: Vec<_> = find(game().as_mut(), None)
+            .into_iter()
+            .map(|d| (d.label, d.section, d.name))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("BOUNTYPACK000000".into(), Some("PSAC".into()), None),
+                (
+                    "DELUXE0000000000".into(),
+                    Some("PSAL".into()),
+                    Some("Deluxe [bundle]".into())
+                ),
+                ("WRONGPARAM000000".into(), Some("PSAC".into()), None),
+            ]
+        );
+        // Data: the mount folder's files, its own param.json kept.
+        let (mut tree, _) = package(game(), "UP1001-PPSA01494_00-BOUNTYPACK000000").unwrap();
+        let paths: Vec<_> = tree.files().iter().map(|f| f.path.clone()).collect();
+        assert_eq!(paths, ["sce_sys/param.json", "data.bin"]);
+        assert_eq!(tree.read("data.bin").unwrap(), vec![7; 9]);
+        assert_eq!(tree.read("sce_sys/param.json").unwrap(), own);
+        // A licence: one generated param.json naming the entry.
+        let (mut tree, _) = package(game(), "UP1001-PPSA01494_00-DELUXE0000000000").unwrap();
+        assert_eq!(tree.files().len(), 1);
+        let param = crate::preflight::parse_param(&tree.read("sce_sys/param.json").unwrap());
+        assert_eq!(
+            param.content_id.as_deref(),
+            Some("UP1001-PPSA01494_00-DELUXE0000000000")
+        );
+        assert_eq!(param.title_id.as_deref(), Some("PPSA01494"));
+        // Refused: a folder naming another content id, a section that isn't an add-on.
+        assert!(package(game(), "UP1001-PPSA01494_00-WRONGPARAM000000").is_err());
+        assert!(package(game(), "UP1001-PPSA01494_00-CONSUMABLE000000").is_err());
     }
 }

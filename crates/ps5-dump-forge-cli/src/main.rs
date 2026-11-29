@@ -23,6 +23,7 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
                          [--kraken fast|balanced|smallest|stored]
                          [--level 0..9] [--lz4-unpack | --lz4-pack]
                          [--lz4-level 0|3..12] [--keep-ampr-emu]
+       ps5-dump-forge convert <game> --to pkg --dlc <content id>... [-o <folder>]
        ps5-dump-forge convert <source> --to folder|exfat|ffpkg|ffpfs|ffpfsc --zstd-pack
                          [--zstd-level 1..22]
                          (with --to lz4, --lz4-pack or --zstd-pack: [--pack-profile <toml>])
@@ -92,6 +93,11 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
             ampr_emu.index is written anew (into a pkg the builder writes it)
   --lz4-level
             with --to lz4 or --lz4-pack: 0 fast (default), 3..12 LZ4 HC (9 medium, 12 max)
+  --dlc
+            instead of the game's, build the package of a DLC the game's dlc_emu.ini lists
+            ([PSAC] or [PSAL]; repeatable, `inspect` lists them): its mount_point folder, or
+            a licence alone the PS5 installs as the add-on; each <content id>.pkg goes into
+            the folder -o names (default: the game's folder)
   --keep-ampr-emu
             keep an ampr_emu build at fakelib/libSceAmpr.sprx as it is (by default the bundled
             ampr-emu-ng replaces it). Every conversion, pack and unpack installs ampr-emu-ng
@@ -201,6 +207,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
     let (mut lz4_level, mut keep_ampr_emu) = (None, false);
     let (mut zstd_pack, mut zstd_level, mut zstd_unpack) = (false, None, false);
     let mut pack_profile = None;
+    let mut dlc = Vec::new();
     let mut password_stdin = false;
     while let Some(arg) = args.next() {
         let mut value = |flag: &str| args.next().ok_or(format!("{flag} needs a value"));
@@ -256,6 +263,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                         .ok_or("--zstd-level takes 1 through 22")?,
                 )
             }
+            "--dlc" => dlc.push(text(value("--dlc")?)?),
             "--pack-profile" => pack_profile = Some(PathBuf::from(value("--pack-profile")?)),
             "-o" | "--output" => output = Some(PathBuf::from(value("-o")?)),
             "--threads" => {
@@ -371,6 +379,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                     replace: false,
                     edit_rebuild: false,
                     install: None,
+                    dlc,
                     recover_metadata: None,
                     restore_metadata,
                     delete_source,
@@ -518,6 +527,7 @@ fn base_request(source: PathBuf, format: Format) -> ConvertRequest {
         transfer: Vec::new(),
         replace: false,
         install: None,
+        dlc: Vec::new(),
         recover_metadata: None,
         restore_metadata: false,
         delete_source: false,
@@ -683,6 +693,14 @@ fn main() -> ExitCode {
         } => match archive_password(password_stdin) {
             Ok(password) => {
                 request.archive_password = password;
+                if request.output.as_os_str().is_empty() && !request.dlc.is_empty() {
+                    // DLC packages beside the game.
+                    let dir = request
+                        .source
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty());
+                    request.output = dir.unwrap_or(Path::new(".")).to_path_buf();
+                }
                 if request.output.as_os_str().is_empty() {
                     let password = request.archive_password.as_ref().map(|p| p.as_str());
                     match default_output(&request.source, request.format, password) {

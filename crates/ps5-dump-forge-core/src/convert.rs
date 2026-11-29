@@ -692,6 +692,26 @@ pub(crate) fn convert(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobRepo
                 .to_string(),
         ]));
     }
+    if !req.dlc.is_empty()
+        && (req.format != Format::Pkg
+            || req.install.is_some()
+            || req.recover_metadata.is_some()
+            || req.restore_metadata
+            || req.delete_source
+            || req.remove_backport
+            || req.lz4.is_some()
+            || req.zstd_pack
+            || req.zstd_unpack
+            || !req.transfer.is_empty()
+            || !req.extract.is_empty()
+            || !req.edits.is_empty())
+    {
+        return Err(preflight_failed(vec![
+            "a DLC's package is an fpkg built from the game as it is: no edit, extract, \
+             transfer, install, metadata, LZ4, zstd, backport or delete option"
+                .to_string(),
+        ]));
+    }
     if req.recover_metadata.is_some() {
         return crate::metadata::run(req, ctx);
     }
@@ -704,6 +724,18 @@ pub(crate) fn convert(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobRepo
     if !req.extract.is_empty() {
         return crate::extract_paths::run(req, ctx);
     }
+    if !req.dlc.is_empty() {
+        return crate::dlc::run(req, ctx);
+    }
+    build(req, ctx, None)
+}
+
+/// A conversion or an edit's rebuild; with `dlc`, that DLC's own package from the game `req.source`.
+pub(crate) fn build(
+    req: &ConvertRequest,
+    ctx: &Ctx,
+    dlc: Option<&str>,
+) -> anyhow::Result<JobReport> {
     // An edit rebuilds its image (a conversion to its own format), else runs in place.
     let rebuild = crate::edit_job::rebuild_format(req).map(|format| ConvertRequest {
         format,
@@ -749,6 +781,14 @@ pub(crate) fn convert(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobRepo
             *ctx.read.borrow_mut() = Some(ReadSource::File(stamp.clone()));
         }
         (source, stamp)
+    };
+    let source = match dlc {
+        Some(id) => {
+            let (tree, line) = crate::dlc::package(source, id)?;
+            ctx.log(line);
+            tree
+        }
+        None => source,
     };
     ctx.log(format!("source: {}", source.describe()));
     // The job's one timestamp (whole seconds) for what it generates.

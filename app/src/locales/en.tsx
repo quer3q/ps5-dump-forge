@@ -345,6 +345,7 @@ const en = {
     edit: "Edit",
     editRebuild: "Edit · rebuild",
     transfer: "Transfer",
+    dlc: (n: number) => `DLC · ${num(n)}`,
     extract: "Extract",
     job: (id: number) => `Job ${id}`,
     done: "Done",
@@ -1125,6 +1126,14 @@ const en = {
         one: `${num(n)} backport library is left out of fakelib/.`,
         other: `${num(n)} backport libraries are left out of fakelib/.`,
       }),
+    // dlc.tsx
+    dlcTitle: "DLC packages",
+    dlcSwitch: (n: number) => `Build a package for each DLC (${num(n)})`,
+    dlcHint: "Each DLC the game's dlc_emu.ini lists gets an FPKG of its own: its data where the game holds it, else a licence the PS5 installs as the add-on. The game's package stays as it is.",
+    dlcSameFolder: "Same folder as the game",
+    dlcFolder: "Folder for the DLC packages",
+    dlcPick: "Folder for the DLC packages",
+    dlcSummary: (n: number) => plural(n, { one: `${num(n)} DLC package is built first, then the game's.`, other: `${num(n)} DLC packages are built first, then the game's.` }),
     // packs.tsx and fields.tsx; `engine` is "zstd" or "LZ4"
     packsTitle: "Target",
     packs: "Packs",

@@ -61,6 +61,8 @@ export interface BuildStep<S> {
   summary(ctx: BuildCtx, state: S): SummaryLine[];
   /** Why Build can't start, each a sentence. */
   findings?(ctx: BuildCtx, state: S): string[];
+  /** More jobs queued before the game's (`req`, the finished request), which then runs last. */
+  extraJobs?(ctx: BuildCtx, state: S, req: ConvertRequest): ConvertRequest[];
 }
 
 export function defineStep<S>(s: BuildStep<S>): BuildStep<S> {

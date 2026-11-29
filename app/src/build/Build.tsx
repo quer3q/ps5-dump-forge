@@ -12,13 +12,14 @@ import { getPrefs } from "../prefs";
 import { inspectSource } from "../password";
 import { useOutput } from "../target";
 import { backportStep } from "./backport";
+import { dlcStep } from "./dlc";
 import { optionsStep } from "./options";
 import { packsStep, ResultSlot, type PacksState } from "./packs";
 import "./build.css";
 import type { AnyStep, BuildCtx, DeriveCtx, SummaryLine } from "./steps";
 
 /** In screen order: a step reads the facts of those before it. */
-const STEPS: AnyStep[] = [packsStep, backportStep, optionsStep];
+const STEPS: AnyStep[] = [packsStep, backportStep, dlcStep, optionsStep];
 
 const KRAKEN_LEVEL: Record<KrakenLevel, number> = { stored: 0, fast: 1, balanced: 2, smallest: 3 };
 
@@ -422,7 +423,11 @@ export function Build(props: {
     const choice = out.choiceSeq.current;
     const seq = sourceSeq.current;
     try {
-      const waits = queue;
+      // Before the game's (jobs run in order), so its Delete the source finds them done; one the server won't take
+      // starts nothing more (one core refuses at start ends as a failed job, the game's then runs as after a failure).
+      const extras = active.flatMap((s) => s.extraJobs?.(ctx, states[s.id], request) ?? []);
+      for (const extra of extras) props.dispatch({ type: "started", id: await api.startJob(extra), request: extra });
+      const waits = queue || extras.length > 0;
       const id = await api.startJob(request);
       props.dispatch({ type: "started", id, request });
       setQueued(waits);

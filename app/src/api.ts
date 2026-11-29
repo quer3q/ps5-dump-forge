@@ -100,6 +100,8 @@ export interface ConvertRequest {
   replace?: boolean;
   /** Set: an install job (PS5 only) of this `.pkg`. */
   install?: string;
+  /** Non-empty: the job builds these DLC's own `.pkg` files (content ids the source's dlc_emu.ini lists) into the folder `output`. */
+  dlc?: string[];
   /** Set: a metadata recovery edit of `source` (`url` null: param.json's versionFileUri). */
   recover_metadata?: { url: string | null; original_runtime: boolean };
   /** Sony's metadata into the output; a failure is a log warning. */
@@ -173,6 +175,8 @@ export interface Dlc {
   bytes: number;
   /** Its download_status in dlc_emu.ini. */
   emulated: string | null;
+  /** The dlc_emu.ini section listing it (PSAC, PSAL): a package of its own can be built (`ConvertRequest.dlc`). */
+  section: string | null;
 }
 
 export interface Emulator {

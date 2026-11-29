@@ -429,6 +429,7 @@ const ar: Messages = {
     edit: "تحرير",
     editRebuild: "تحرير · إعادة بناء",
     transfer: "نقل",
+    dlc: (n: number) => `DLC · ${num(n)}`,
     extract: "استخراج",
     job: (id) => `المهمة ${id}`,
     done: "اكتملت",
@@ -1216,6 +1217,14 @@ const ar: Messages = {
     lz4Backport:
       "أصول هذه اللعبة محزومة بـ LZ4 وبيان LZ4 يتضمّن الباكبورت: ابنِها مرة واحدة بخيار «الحزم: بلا»، ثم أزل الباكبورت.",
     backportLeftOut: (n: number) => `يُستبعد من ⁦fakelib/⁩ ${count(n, BACKPORT_LIBS)}.`,
+    // dlc.tsx
+    dlcTitle: "حزم DLC",
+    dlcSwitch: (n: number) => `إنشاء حزمة لكل DLC (${num(n)})`,
+    dlcHint: "يحصل كل DLC مدرج في ⁦dlc_emu.ini⁩ الخاص باللعبة على FPKG خاص به: ببياناته إن كانت في اللعبة، وإلا فبترخيص يثبّته PS5 كإضافة. تبقى حزمة اللعبة كما هي.",
+    dlcSameFolder: "مجلد اللعبة نفسه",
+    dlcFolder: "مجلد حزم DLC",
+    dlcPick: "مجلد حزم DLC",
+    dlcSummary: (n: number) => `حزم DLC التي تُنشأ قبل حزمة اللعبة: ${num(n)}.`,
     packsTitle: "الهدف",
     packs: "الحزم",
     more: "المزيد",

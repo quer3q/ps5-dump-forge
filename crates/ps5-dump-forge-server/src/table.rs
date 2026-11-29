@@ -83,11 +83,16 @@ impl Table {
     }
 
     /// An edit job's output is its source (a rebuild writes its `.part` beside it).
+    /// A DLC job's are its packages, each with its own `.part`.
     pub fn unfinished(&self) -> Vec<(JobId, PathBuf)> {
         self.requests()
-            .map(|(id, r)| {
+            .flat_map(|(id, r)| {
+                if !r.dlc.is_empty() {
+                    let outs = ps5_dump_forge_core::dlc_outputs(r);
+                    return outs.into_iter().map(|o| (id, o)).collect::<Vec<_>>();
+                }
                 let in_place = !r.edits.is_empty() || r.recover_metadata.is_some();
-                (id, if in_place { &r.source } else { &r.output }.clone())
+                vec![(id, if in_place { &r.source } else { &r.output }.clone())]
             })
             .collect()
     }
@@ -186,6 +191,7 @@ mod tests {
             replace: false,
             edit_rebuild: false,
             install: None,
+            dlc: Vec::new(),
             recover_metadata: None,
             restore_metadata: false,
             delete_source: false,
