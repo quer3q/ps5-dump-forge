@@ -465,6 +465,16 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
 
 const PARAM_JSON: &str = "sce_sys/param.json";
 
+/// A licence alone holds only its generated `param.json`: no other path reaches the game's files,
+/// whose icons the builder would otherwise package.
+fn licence_only(path: &str) -> ps5upload_fpkg::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        format!("{path}: a licence-only DLC holds only {PARAM_JSON}"),
+    )
+    .into()
+}
+
 /// One DLC's files under its folder's prefix, a generated `param.json` from memory.
 struct Package {
     inner: Box<dyn SourceTree>,
@@ -483,6 +493,7 @@ impl SourceTree for Package {
     fn read(&mut self, path: &str) -> ps5upload_fpkg::Result<Vec<u8>> {
         match &self.param {
             Some(p) if path == PARAM_JSON => Ok(p.clone()),
+            _ if self.prefix.is_empty() => Err(licence_only(path)),
             _ => self.inner.read(&format!("{}{path}", self.prefix)),
         }
     }
@@ -498,6 +509,7 @@ impl SourceTree for Package {
                 let start = usize::try_from(offset).unwrap_or(usize::MAX).min(p.len());
                 Ok(p[start..start.saturating_add(len).min(p.len())].to_vec())
             }
+            _ if self.prefix.is_empty() => Err(licence_only(path)),
             _ => self
                 .inner
                 .read_range(&format!("{}{path}", self.prefix), offset, len),
@@ -772,6 +784,7 @@ mod tests {
         let game = || {
             Box::new(Files::new(vec![
                 ("eboot.bin", b"x".to_vec()),
+                ("sce_sys/icon0.png", b"icon".to_vec()),
                 ("dlc_emu.ini", ini.as_bytes().to_vec()),
                 ("addcont0/sce_sys/param.json", own.clone()),
                 ("addcont0/data.bin", vec![7; 9]),
@@ -809,6 +822,9 @@ mod tests {
             Some("UP1001-PPSA01494_00-DELUXE0000000000")
         );
         assert_eq!(param.title_id.as_deref(), Some("PPSA01494"));
+        // The game's own files stay out of reach: the builder reads its icons by name.
+        assert!(tree.read("sce_sys/icon0.png").is_err());
+        assert!(tree.read_range("sce_sys/icon0.png", 0, 4).is_err());
         // Refused: a folder naming another content id, a section that isn't an add-on.
         assert!(package(game(), "UP1001-PPSA01494_00-WRONGPARAM000000").is_err());
         assert!(package(game(), "UP1001-PPSA01494_00-CONSUMABLE000000").is_err());

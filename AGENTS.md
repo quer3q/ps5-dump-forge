@@ -576,8 +576,9 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   holds files packages that folder's files (its own `sce_sys/param.json` kept, refused when it names another content
   id), anything else is a licence alone: one generated `sce_sys/param.json` (contentId, titleId, contentVersion
   `01.000.000`, masterVersion `01.00`, requiredSystemSoftwareVersion `0x0100000000000000`, the comment's name else
-  `<game> - <label>`), which the PS5 installs as an add-on (checked on a console: The Quarry's `[PSAL]` entry listed as
-  installed); the builder adds the debug licence as for any package (`cnt_write::license_extras`). The game's own
+  `<game> - <label>`; nothing else of the game reads through it: the builder reads `sce_sys/icon0.*` by name),
+  which the PS5 installs as an add-on (checked on a console: The Quarry's `[PSAL]` entry listed as installed); the
+  builder adds the debug licence as for any package (`cnt_write::license_extras`). The game's own
   package is built as it is (emulator, `dlc_emu.ini` and `addcontN` kept). Build's DLC step (`build/dlc.tsx`, FPKG
   target only, off by default, in memory): **Build a package for each DLC (N)**, the folder the game's output folder
   or one picked; `BuildStep.extraJobs` queues the DLC job before the game's (heavy jobs run in order), so the game's
