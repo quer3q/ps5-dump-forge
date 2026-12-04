@@ -17,7 +17,7 @@ import { basename, CardHead, FormatPill, isNetwork, kindLabel, PathLine, usePeer
 import { msg, num, useMessages } from "./i18n";
 import type { Messages } from "./locales/en";
 import { Icon, type IconName } from "./icons";
-import { canRetry as retryable, DEFAULT_ZSTD_LEVEL, isCancelled, jobType, packJob, stageFraction, stageWeight, type Action, type Job } from "./jobs";
+import { canRetry as retryable, DEFAULT_ZSTD_LEVEL, isCancelled, jobType, packJob, stageFraction, stageWeight, timeLeft, type Action, type Job } from "./jobs";
 import { LEVEL_OF, type PackLevel } from "./build/formats";
 import { readable } from "./peers";
 import { askReplace } from "./replace";
@@ -221,6 +221,7 @@ const JobCard = memo(function JobCard(props: { job: Job; fresh: boolean; dispatc
   }, [running]);
   const alive = running && !stopping;
   const step = running ? clock(Math.max(0, now - job.stageAt)) : null;
+  const left = running ? timeLeft(job) : undefined;
   const frac = running ? stageFraction(job, now) : 0;
   const pack = packJob(job.request);
   const edit = editTag(t, job.request);
@@ -326,7 +327,7 @@ const JobCard = memo(function JobCard(props: { job: Job; fresh: boolean; dispatc
                 <bdi>{prettyBytes(job.speed)}/s</bdi>
               </>
             )}
-            {job.etaMs !== undefined && ` · ${t.left(prettyDuration(job.etaMs))}`}
+            {left && ` · ${left.step ? t.stepLeft(prettyDuration(left.ms)) : t.left(prettyDuration(left.ms))}`}
             {step && ` · ${t.inStep(step)}`}
           </span>
         )}

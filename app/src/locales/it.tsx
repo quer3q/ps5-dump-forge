@@ -363,6 +363,7 @@ const it: Messages = {
     remoteTitle: (device) => `In esecuzione su ${device}, usa i file di questo dispositivo: qui puoi solo annullarla`,
     from: "da ",
     left: (d) => `${d} al termine`,
+    stepLeft: (d) => `${d} rimanenti in questo passaggio`,
     inStep: (time) => `${time} in questo passaggio`,
     outputPath: "Percorso di output",
     sourceDeleted: (v) => `Sorgente eliminata: ${v}`,

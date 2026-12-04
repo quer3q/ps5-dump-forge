@@ -36,6 +36,8 @@ export interface Job {
   stageBytes?: { done: number; total: number };
   /** Milliseconds left in the job at the current stage's rate. */
   etaMs?: number;
+  /** Milliseconds left in the current stage's latest pass. */
+  stepEtaMs?: number;
   speed?: number;
   log: string[];
   result?: JobResult;
@@ -160,14 +162,15 @@ function stageStart(p: ProgressEvent, at: number): number {
 }
 
 /** Core's speed for a byte stage and the job's time left at it. */
-function rateOf(p: ProgressEvent): Pick<Job, "speed" | "etaMs"> {
+function rateOf(p: ProgressEvent): Pick<Job, "speed" | "etaMs" | "stepEtaMs"> {
   const bps = BYTE_STAGES.has(p.stage) ? p.bytes_per_s : null;
-  if (!bps || bps <= 0) return { speed: undefined, etaMs: undefined };
-  return { speed: bps, etaMs: p.total > p.done ? ((p.total - p.done) / bps) * 1000 : undefined };
+  if (!bps || bps <= 0) return { speed: undefined, etaMs: undefined, stepEtaMs: undefined };
+  const left = (total = 0, done = 0) => (total > done ? ((total - done) / bps) * 1000 : undefined);
+  return { speed: bps, etaMs: left(p.total, p.done), stepEtaMs: left(p.stage_total, p.stage_done) };
 }
 
 function finish(j: Job, result: JobResult): Job {
-  return { ...j, result, shown: "Ok" in result ? 1 : j.shown, etaMs: undefined, speed: undefined };
+  return { ...j, result, shown: "Ok" in result ? 1 : j.shown, etaMs: undefined, stepEtaMs: undefined, speed: undefined };
 }
 
 function update(jobs: Job[], id: JobId, f: (j: Job) => Job): Job[] {
@@ -176,6 +179,17 @@ function update(jobs: Job[], id: JobId, f: (j: Job) => Job): Job[] {
   const next = jobs.slice();
   next[i] = f(jobs[i]);
   return next;
+}
+
+/** Single-pass stages whose rate times nothing after them: a step's own time left. */
+const STEP_STAGES = new Set(["compress", "measure", "pack"]);
+
+/** Time left: a step's own in `STEP_STAGES` (none once its bytes are done), else the job's. */
+export function timeLeft(j: Job): { ms: number; step: boolean } | undefined {
+  // An older server sends no stage counters: the job's, as before.
+  if (j.stage !== undefined && STEP_STAGES.has(j.stage) && j.stageBytes)
+    return j.stepEtaMs === undefined ? undefined : { ms: j.stepEtaMs, step: true };
+  return j.etaMs === undefined ? undefined : { ms: j.etaMs, step: false };
 }
 
 /** Stages whose time grows with their bytes: only these show speed and time left. */

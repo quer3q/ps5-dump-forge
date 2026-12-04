@@ -296,17 +296,28 @@ pub(crate) fn run(
         .files()
         .iter()
         .fold(0u64, |sum, f| sum.saturating_add(f.size));
+    // Fast verification samples the builder's own sweep too, with the job's seed.
+    let mode = if req.full_verify {
+        Mode::Full
+    } else {
+        Mode::Fast {
+            seed: verify::fresh_seed()?,
+            seam: false,
+        }
+    };
+    let core_check = verify::summary(tree.files(), mode).checked_bytes;
     // `prepare` sizes the package; each pass renews the estimate as it learns its own size.
     let estimate = Cell::new(0u64);
     let mut on_bytes = |done: u64, total: u64| {
         if !sized.replace(true) {
-            //
-            let rest = match stage.get() {
-                "compress" => total.saturating_add(estimate.get().saturating_mul(2)),
-                "write" => total.saturating_mul(2),
-                _ => total, // the builder's verify
+            // shortcut: the in-place write and a fast builder verify (<= ~1 GiB) count only from their own stage on; a spooled or encrypted write would be undercounted.
+            let rest = match (stage.get(), req.full_verify) {
+                // The estimate is the builder's full read-back; the in-place write adds its bytes at its stage.
+                ("compress", true) => total.saturating_add(estimate.get()),
+                ("write", true) => total.saturating_mul(2),
+                _ => total, // this pass alone
             };
-            ctx.expect_rest(rest.saturating_add(file_bytes));
+            ctx.expect_rest(rest.saturating_add(core_check));
         }
         ctx.progress(stage.get(), done, total)
     };
@@ -330,15 +341,6 @@ pub(crate) fn run(
     // What the package write watches instead of the job's cancel (`sync_beside`).
     #[cfg(target_os = "freebsd")]
     let abort = AtomicBool::new(false);
-    // Fast verification samples the builder's own sweep too, with the job's seed.
-    let mode = if req.full_verify {
-        Mode::Full
-    } else {
-        Mode::Fast {
-            seed: verify::fresh_seed()?,
-            seam: false,
-        }
-    };
     let mut control = BuildControl {
         bytes: Some(&mut on_bytes),
         cancel: Some(ctx.cancel),

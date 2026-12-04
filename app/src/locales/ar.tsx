@@ -447,6 +447,7 @@ const ar: Messages = {
     remoteTitle: (device) => `تعمل على ${iso(device)} وتستخدم ملفات هذا الجهاز: يمكنك هنا إلغاؤها فقط`,
     from: "من ",
     left: (d) => `المتبقي ${d}`,
+    stepLeft: (d) => `المتبقي ${d} في هذه الخطوة`,
     inStep: (time) => `${time} في هذه الخطوة`,
     outputPath: "مسار الناتج",
     sourceDeleted: (v) => `حُذف المصدر: ${iso(v)}`,

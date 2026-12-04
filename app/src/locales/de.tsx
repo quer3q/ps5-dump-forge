@@ -356,6 +356,7 @@ const de: Messages = {
     remoteTitle: (device) => `Läuft auf ${device} und verwendet Dateien dieses Geräts: Hier können Sie ihn nur abbrechen`,
     from: "aus ",
     left: (d) => `noch ${d}`,
+    stepLeft: (d) => `noch ${d} in diesem Schritt`,
     inStep: (time) => `${time} in diesem Schritt`,
     outputPath: "Ausgabepfad",
     sourceDeleted: (v) => `Quelle gelöscht: ${v}`,

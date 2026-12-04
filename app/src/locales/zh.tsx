@@ -335,6 +335,7 @@ const zh: Messages = {
     remoteTitle: (device) => `在 ${device} 上运行，使用此设备的文件：在这里只能取消它`,
     from: "来源：",
     left: (d) => `剩余 ${d}`,
+    stepLeft: (d) => `本步骤剩余 ${d}`,
     inStep: (time) => `本步骤已用 ${time}`,
     outputPath: "输出路径",
     sourceDeleted: (v) => `已删除源：${v}`,

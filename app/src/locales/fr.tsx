@@ -361,6 +361,7 @@ const fr: Messages = {
     remoteTitle: (device) => `S’exécute sur ${device} et utilise les fichiers de cet appareil : ici, vous pouvez seulement l’annuler`,
     from: "depuis ",
     left: (d) => `il reste ${d}`,
+    stepLeft: (d) => `il reste ${d} pour cette étape`,
     inStep: (time) => `${time} dans cette étape`,
     outputPath: "Chemin de sortie",
     sourceDeleted: (v) => `Source supprimée : ${v}`,

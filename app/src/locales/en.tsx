@@ -363,6 +363,7 @@ const en = {
     remoteTitle: (device: string) => `Runs on ${device} and uses this device's files: you can only cancel it here`,
     from: "from ",
     left: (d: string) => `${d} left`,
+    stepLeft: (d: string) => `${d} left in this step`,
     inStep: (time: string) => `${time} in this step`,
     outputPath: "Output path",
     sourceDeleted: (v: string) => `Source deleted: ${v}`,

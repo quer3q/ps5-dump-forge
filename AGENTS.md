@@ -1400,7 +1400,10 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   a failed job keeps it with the failed step crossed out) and a status line "<stage> 46% · compress 62.3 MiB/s
   · 2 h 9 min left · 14:48 in this step" from core's `stage_done`/`stage_total`, `bytes_per_s` and
   `stage_started_ms` (`stageFraction`; an older server without them: guessed, byte stages by weight, others
-  easing below 95%). Finished: "Done 58.1 MiB, 89 files → <output>" (`ResultLine`), one muted line with the type,
+  easing below 95%). The time left in a compress, measure or pack step is the step's own ("N left in this step",
+  `timeLeft`, none once its bytes are done; the rail and title then show none), else the job's. An FPKG job counts
+  each later pass at what it reads (the builder's in-place write and Fast verify from their own stage, core's verify
+  by its sample), not the source's size. Finished: "Done 58.1 MiB, 89 files → <output>" (`ResultLine`), one muted line with the type,
   the size ratio (`JobReport.source_bytes`) and the time (`started_at_ms`/`ended_at_ms`) (`ResultMore`), then
   the Verified fold, the source-deleted line and the log fold; **Copy details** in the job's head
   (`CopyDetails`). The log panel (`Log`): line count (of the 500-line tail the page keeps), filter, auto-scroll,

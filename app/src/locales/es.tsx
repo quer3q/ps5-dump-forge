@@ -371,6 +371,7 @@ const es: Messages = {
     remoteTitle: (device) => `Se ejecuta en ${device} y usa archivos de este dispositivo: aquí solo puedes cancelarla`,
     from: "de ",
     left: (d) => `tiempo restante: ${d}`,
+    stepLeft: (d) => `tiempo restante en este paso: ${d}`,
     inStep: (time) => `${time} en este paso`,
     outputPath: "Ruta de salida",
     sourceDeleted: (v) => `Origen eliminado: ${v}`,

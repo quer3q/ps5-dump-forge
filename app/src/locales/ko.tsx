@@ -340,6 +340,7 @@ const ko: Messages = {
     remoteTitle: (device) => `${device}에서 실행 중이며 이 기기의 파일을 사용합니다. 여기서는 취소만 할 수 있습니다`,
     from: "소스: ",
     left: (d) => `${d} 남음`,
+    stepLeft: (d) => `이 단계에서 ${d} 남음`,
     inStep: (time) => `이 단계에서 ${time} 경과`,
     outputPath: "출력 경로",
     sourceDeleted: (v) => `소스 삭제됨: ${v}`,

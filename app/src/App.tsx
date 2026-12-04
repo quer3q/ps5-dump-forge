@@ -21,7 +21,7 @@ import { Transfer } from "./Transfer";
 import { stepTab, watchShoulders, type Step } from "./shoulders";
 import { UpdateToast } from "./UpdateToast";
 import { jobName, sourceLine } from "./JobList";
-import { jobsReducer, remoteJobs, type Job } from "./jobs";
+import { jobsReducer, remoteJobs, timeLeft, type Job } from "./jobs";
 import { useOnlineCount, useRemoteJobs } from "./useConnectState";
 
 type Tab = "build" | "edit" | "queue" | "storage" | "transfer" | "connect" | "settings" | "formats";
@@ -589,5 +589,6 @@ function GitHubLink() {
 
 function jobState(j: Job, t: Messages["app"]): string {
   if (j.stage === undefined) return t.queued;
-  return t.progress(Math.floor(100 * j.shown), j.etaMs !== undefined ? prettyDuration(j.etaMs) : null);
+  const left = timeLeft(j);
+  return t.progress(Math.floor(100 * j.shown), left && !left.step ? prettyDuration(left.ms) : null);
 }

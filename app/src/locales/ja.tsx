@@ -346,6 +346,7 @@ const ja: Messages = {
     remoteTitle: (device) => `${device} で実行中で、このデバイスのファイルを使っています。ここではキャンセルだけができます`,
     from: "ソース：",
     left: (d) => `残り ${d}`,
+    stepLeft: (d) => `このステップの残り ${d}`,
     inStep: (time) => `このステップで ${time} 経過`,
     outputPath: "出力先のパス",
     sourceDeleted: (v) => `ソースを削除しました：${v}`,
