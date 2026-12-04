@@ -638,6 +638,55 @@ pub fn firmware_word(version: &str) -> Option<String> {
     Some(format!("0x{word:016X}"))
 }
 
+/// A `param.json` word: `0x` and 16 hex digits; a missing key is 0. A plain value ("5.10",
+/// which fix15 refuses) is `None`.
+fn param_word(json: &serde_json::Value, key: &str) -> Option<u64> {
+    match json.get(key) {
+        None => Some(0),
+        Some(v) => {
+            let hex = v.as_str()?.strip_prefix("0x")?;
+            (hex.len() == 16).then(|| u64::from_str_radix(hex, 16).ok())?
+        }
+    }
+}
+
+/// True when `param.json`'s `sdkVersion` is missing or 0: the one case [`sdk_version_rewrite`] fills.
+pub fn sdk_version_unset(param_json: &[u8]) -> bool {
+    parse_param_json(param_json).is_some_and(|j| param_word(&j, "sdkVersion") == Some(0))
+}
+
+/// `param.json` with `sdkVersion` set to `version` when it is missing or 0 (and, if `raise`,
+/// `requiredSystemSoftwareVersion` to it when missing or lower), else `None`. Left alone when
+/// not UTF-8 (the edits cut at text offsets).
+pub fn sdk_version_rewrite(param_json: &[u8], version: u64, raise: bool) -> Option<Vec<u8>> {
+    std::str::from_utf8(param_json).ok()?;
+    let word = param_word;
+    let set = |bytes: &[u8], json: &serde_json::Value, key: &str| {
+        let value = format!("0x{version:016X}");
+        match json.get(key) {
+            Some(_) => set_string_value(bytes, &format!("\"{key}\""), &value),
+            None => insert_field(bytes, key, &value),
+        }
+    };
+    let json = parse_param_json(param_json)?;
+    if word(&json, "sdkVersion")? != 0 {
+        return None;
+    }
+    let mut out = set(param_json, &json, "sdkVersion")?;
+    if raise && word(&json, "requiredSystemSoftwareVersion").is_some_and(|w| w < version) {
+        out = set(
+            &out,
+            &parse_param_json(&out)?,
+            "requiredSystemSoftwareVersion",
+        )?;
+    }
+    // A nested key of the same name could take the edit: read both back.
+    let back = parse_param_json(&out)?;
+    let raised =
+        !raise || word(&back, "requiredSystemSoftwareVersion").is_some_and(|w| w >= version);
+    (word(&back, "sdkVersion")? == version && raised).then_some(out)
+}
+
 pub fn firmware_rewrite(param_json: &[u8], version: &str) -> Option<Vec<u8>> {
     set_string_value(param_json, "\"requiredSystemSoftwareVersion\"", version)
 }

@@ -430,8 +430,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   is logged ("keeping the game's ampr_emu ... (replace_ampr_emu is off)"), as is a game's newer ampr-emu-ng.
   **fpkg exception** (by user decision, D7): a `.pkg` never carries an AMPR runtime: `Runtime::pkg_action` →
   `Omit` for an AMPR title or wherever a runtime is there (`lz4::leave_out_for_pkg`), nothing installed, the
-  console's loader provides it (kraken-mount's shared ampr-emu-ng); the builder's fresh `ampr_emu.index` lists no
-  runtime. It holds for every `.pkg` Forge writes: a conversion, an unpack into `.pkg`, a packed source as it is,
+  console's loader provides it (kraken-mount's shared ampr-emu-ng); the `.pkg` carries no
+  `ampr_emu.index` at all (below). It holds for every `.pkg` Forge writes: a conversion, an unpack into `.pkg`, a packed source as it is,
   an Edit rebuild (log "leaving out fakelib/libSceAmpr.sprx: a .pkg carries no AMPR runtime, ...").
   `Lz4Facts.runtime` names the runtime (`forge_release`/`forge_trace`/`zstd` (ampr-emu-ng)/`other`/`none`),
   `runtime_version` its version, `shipped_runtime_version` the ampr_emu last bundled; `runtime_action` (plain
@@ -444,8 +444,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   (Pack jobs always leave them out). `index_state` reads no index bigger than `index_bound` (4 × a fresh index for
   the listing + 1 MiB: `Stale` unread) nor over 64 MiB (`MAX_INDEX_CHECK`: `Damaged` unread), so the check
   stays well within a job's 512 MiB.
-  Into a `.pkg` no index is built here: the old one (an AMPR title's), the journal and logs are left out and the
-  builder writes it after its SDK filtering (below), so leftovers it drops can't fail preflight. A packed source
+  Into a `.pkg` no index is built here and the builder writes none (ampr-emu-ng builds its own; vendor patch 0026):
+  the journal and logs are left out and the builder drops the source's `ampr_emu.index`. A packed source
   (LZ4 or zstd) gets the runtime action and keeps its index, manifest, journal and logs byte for byte; a replaced
   runtime (or a signed executable) then differs from the LZ4 manifest's loose record, which `reader::unpack` lets pass
   for any loose record (the runtime reads loose files from the disk).
@@ -695,7 +695,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   advanced options" (off by default) shows every pack and format chip (no More, no How pack works) and keeps
   every fold open. Delete the source is shown, not folded. No
   description text (explanations in tooltips): blocking findings, the summary (what the job does to packs,
-  the runtime (an FPKG: left out), the index (not for an FPKG: its builder indexes), the unsigned executables,
+  the runtime (an FPKG: left out), the index (not for an FPKG: it carries none), the unsigned executables,
   verification), the space line, the result panel, and one warning stays: Delete the source. The space line: the output folder's
   free space (`api.freeSpace`, 300 ms after it or a finished job last changed; `null` unknown) against about what
   core's preflight asks (`neededBytes`: the game's bytes, decoded for an unpack, laid out as the format's writer
@@ -811,7 +811,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
     and the logs (their file ids follow the old index; one note line); otherwise all three stay. The
     runtime is never swapped, in either mode (ruling: the user's edit
     is what they asked for, and both modes give the same result), so a rebuild edit does no plain-convert
-    repair. A `.pkg` rebuild always leaves the journal, logs and old index out (the builder indexes) and the
+    repair. A `.pkg` rebuild always leaves the journal, logs and old index out (the builder drops it) and the
     runtime out (the fpkg exception, D7), as a conversion into `.pkg` does.
   - **Folder** (`edit_folder.rs`): every op resolved and checked first (free space for the added bytes),
     then applied in order: Delete (links not followed), Rename (no replace), Mkdir, Add (each file to
@@ -1423,13 +1423,18 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   source is never touched; edits and edit rebuilds never rename.
 - `.pkg` is built with `BuildRequest::production` only (plaintext `PPRPLAIN-NOAUTH!`, Kraken);
   installing needs kstuff + fpkg-enable + ppr-patch. Debug keys are embedded.
-  The builder writes a fresh `ampr_emu.index` from the packaged files (a libSceAmpr title or a source
-  with one; a stale index crashes the game; a case clash refuses), except for a packed source, whose own
-  index is kept byte for byte: LZ4's runtime checks each record against the pack manifest by file id, and a
-  zstd-packed source's index lists files that are inside its packs (upstream's `source::packed_kind`).
-  So a plain `.pkg` of an unpacked AMPR title builds no index of its own first (`lz4::plain`): the old index,
-  journal, logs and the runtime (the fpkg exception) are left out and the builder indexes what survives
-  `sdk_rules::excluded`, so its index lists no runtime.
+  A `.pkg` carries no `ampr_emu.index` (ampr-emu-ng builds its own; the builder drops the source's, log `leaving
+  out ampr_emu.index: ampr-emu-ng builds its own`), except a packed source's, kept byte for byte: LZ4's runtime
+  checks each record against the pack manifest by file id, and a zstd-packed source's index lists files that are
+  inside its packs (upstream's `source::packed_kind`). So a plain `.pkg` of an unpacked AMPR title leaves out the
+  old index, journal, logs and the runtime (the fpkg exception; `lz4::plain`). Vendor patch 0026 (Drakmor's
+  sdk-fpkg279-fix15, issue #90; by user decision): `fakelib/libScePlayGo.sprx` and `sce_sys/lem_notification.dat`
+  left out; `sdkVersion` 0 filled from eboot.bin's `.sceversion` records, `requiredSystemSoftwareVersion` raised
+  unless a firmware is requested (core's preflight note shows the raised one).
+  PlayGo chunks (issue #87, vendor patch 0027): as many as the source's own `sce_sys/playgo-chunk.dat` declares
+  (at most 255, and no more than the image's 64 KiB units), as equal slices; else 1. A game asking PlayGo about a
+  chunk id the package lacks waits forever. ponytail: files aren't put back in their original chunks (fix15's
+  hash-table remap).
   A source without `eboot.bin` is built, not refused (vendor patch 0019; its content class: above).
   Vendor patch 0025 (by user request): dumper and tool leftovers left out (`entitlements.txt`,
   `entitlement_key.dat`, `decrypted/`, `.gp5-assets/`, `playgo-languages/`, `*/saved/config/*/*.ini`); the

@@ -167,10 +167,13 @@ export function TransferPane(props: {
     }
   };
   const parent = listing?.parent ?? null;
-  const canUp = trail.length > 1 || parent !== null;
+  // The app's own pane: Up from a filesystem root lists the drives (#94).
+  const toDrives = !web && props.root === null && parent === null && listing?.path != null;
+  const canUp = trail.length > 1 || parent !== null || toDrives;
   const up = () => {
     if (trail.length > 1) go(trail.slice(0, -1), trail[trail.length - 1].row ?? trail[trail.length - 1].path ?? "");
     else if (parent !== null) go([{ path: parent, name: basename(parent) || parent }], here?.path ?? "");
+    else if (toDrives) go([{ path: null, name: "" }], here?.path ?? "");
   };
   const refresh = () => {
     if (refreshing) return;

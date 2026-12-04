@@ -1577,15 +1577,29 @@ fn first_kind(stream: &TcpStream) -> io::Result<u8> {
     }
 }
 
-fn accept_loop(inner: &Arc<Inner>, listener: TcpListener) {
-    for stream in listener.incoming() {
+fn accept_loop(inner: &Arc<Inner>, mut listener: TcpListener) {
+    let addr = match listener.local_addr() {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("connect: listener has no address: {e}");
+            return;
+        }
+    };
+    loop {
+        let stream = listener.accept();
         if inner.stop.load(Ordering::SeqCst) {
             return;
         }
-        let Ok(stream) = stream else {
-            // EMFILE and the like: don't spin.
-            std::thread::sleep(Duration::from_millis(100));
-            continue;
+        let stream = match stream {
+            Ok((stream, _)) => stream,
+            Err(e) => {
+                let stopped = || inner.stop.load(Ordering::SeqCst);
+                match crate::after_accept_error(&e, listener, addr, "connect", stopped) {
+                    Some(l) => listener = l,
+                    None => return,
+                }
+                continue;
+            }
         };
         // Local networks only (by user decision): FLINK doesn't encrypt.
         if !stream.peer_addr().is_ok_and(|a| is_local(a.ip())) {

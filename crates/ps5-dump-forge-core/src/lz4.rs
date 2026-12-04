@@ -367,7 +367,7 @@ pub(crate) fn prepare(
         }
         RuntimeAction::Untouched => None,
     };
-    // Into a `.pkg` the builder indexes what it packages; a non-AMPR title's own index stays listed so it is rebuilt too.
+    // Into a `.pkg` the builder drops the old index itself (a packed source's stays).
     let dropped = |p: &str| {
         p == JOURNAL || LOGS.contains(&p) || (p == INDEX && (ampr || !pkg)) || (p == RUNTIME && pkg)
     };
@@ -540,7 +540,7 @@ fn plain(
     }
     let traces = |f: &SourceFile| f.path == JOURNAL || LOGS.contains(&f.path.as_str());
     if pkg {
-        // The builder indexes what survives its SDK filter; a packed source's index is kept as it is.
+        // The builder drops an unpacked source's index itself; a packed source's is kept as it is.
         let before = all.len();
         for path in leave_out_for_pkg(&mut all, ampr, !(packed || zstd)) {
             ctx.log(format!("{tag}: leaving out {path}"));

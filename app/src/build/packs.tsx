@@ -107,7 +107,7 @@ function indexNote(c: DeriveCtx): string | null {
   const t = msg().convert;
   const lz4 = c.ins?.lz4 ?? null;
   if (!lz4?.imports_ampr || lz4.packed || zstdPacked(c)) return null;
-  if (requestFormat(c.format) === "pkg") return null; // the builder indexes what it packages
+  if (requestFormat(c.format) === "pkg") return null; // a .pkg carries no index
   const index = getPrefs().replaceAmprEmu ? lz4.index : (lz4.keep_index ?? lz4.index);
   // Remove backport leaves fakelib files out before core compares the index, so an ok one goes stale.
   const state = index === "ok" && c.removeBackport ? "stale" : index;

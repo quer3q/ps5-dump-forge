@@ -11,9 +11,9 @@
 //!   renders, `about/right.sprx`, `keystone`, `pfs-version.dat`, `ext_info.dat`); this
 //!   builder regenerates none of those, so it keeps the source's copies — except
 //!   `ext_info.dat`, a stale sidecar of the original package that working builds leave out. The same goes for
-//!   `ampr_emu.index` and `fakelib/libSceAmpr.sprx` / `libScePlayGo.sprx`, which the kit
-//!   strips: in a backported game they are APR Emu's file index and emulation library, and
-//!   the title needs them to run on older firmware.
+//!   `fakelib/libSceAmpr.sprx`, which the kit strips: in a backported game it is APR Emu's
+//!   emulation library, and the title needs it to run on older firmware. A root
+//!   `fakelib/libScePlayGo.sprx` (a PlayGo emulator) is left out, as the kit does.
 //! - **Size class.** `attributePub` declares which large-package level a title needs, and
 //!   `kernel.addcontMountLevel` has to be compatible with it. The level is chosen from the
 //!   unpacked size with a safety allowance, exactly as the kit chooses it.
@@ -23,6 +23,7 @@ use crate::source;
 /// `sce_sys/<name>` files the packaging step generates.
 const GENERATED_SCE_SYS_FILES: &[&str] = &[
     "disc_info.dat",
+    "lem_notification.dat",
     // The original package's install sidecar, which Sony's tool regenerates; PSVIETHOA's
     // working package leaves it out and so do we now.
     "ext_info.dat",
@@ -81,6 +82,9 @@ pub fn excluded(path: &str) -> Option<&'static str> {
         if lower[at + "/saved/config/".len()..].contains('/') && lower.ends_with(".ini") {
             return Some("runtime settings the game wrote");
         }
+    }
+    if lower == "fakelib/libsceplaygo.sprx" {
+        return Some("PlayGo emulator: a package has the console's own PlayGo");
     }
     if lower.ends_with(".playgo-scenario.json") {
         return Some("build-project scenario sidecar");
@@ -406,6 +410,8 @@ mod tests {
         for p in [
             "sce_sys/param.sfo",
             "sce_sys/playgo-chunk.dat",
+            "sce_sys/lem_notification.dat",
+            "fakelib/libSCEPlayGo.sprx",
             "sce_sys/license.dat",
             "sce_sys/target-deltainfo.dat",
             "sce_sys/eboot.bin.auth_info",
@@ -431,9 +437,9 @@ mod tests {
             "sce_sys/nptitle.dat",
             "sce_sys/trophy2/trophy00.ucp",
             "fakelib/libSceAgc.sprx",
-            // APR Emu's library and index: a backported title needs both.
+            // APR Emu's library: a backported title needs it.
             "fakelib/libSceAmpr.sprx",
-            "fakelib/libScePlayGo.sprx",
+            "fakelib2/libScePlayGo.sprx",
             "ampr_emu.index",
             "data/sce_sys/param.sfo",
             "data/ampr_emu.index",

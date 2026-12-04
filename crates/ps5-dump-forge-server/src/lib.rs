@@ -139,6 +139,48 @@ pub fn serve(opts: Options) -> io::Result<()> {
     result
 }
 
+/// What follows an accept error: a transient one (out of descriptors, an aborted connection)
+/// backs off and keeps `listener`; any other (rest mode kills the socket) drops it and binds
+/// `addr` again, retrying every second. `None` once `stop` says so.
+// ponytail: an accept() that blocks forever on a dead socket isn't caught; a self-probe would.
+pub(crate) fn after_accept_error(
+    e: &io::Error,
+    listener: TcpListener,
+    addr: SocketAddr,
+    who: &str,
+    stop: impl Fn() -> bool,
+) -> Option<TcpListener> {
+    use io::ErrorKind::{ConnectionAborted, Interrupted, WouldBlock};
+    #[cfg(unix)]
+    let low = [libc::EMFILE, libc::ENFILE, libc::ENOMEM, libc::ENOBUFS];
+    #[cfg(windows)]
+    let low = [10024, 10055]; // WSAEMFILE, WSAENOBUFS
+    let transient = e.raw_os_error().is_some_and(|n| low.contains(&n))
+        || matches!(e.kind(), Interrupted | ConnectionAborted | WouldBlock);
+    if transient {
+        std::thread::sleep(Duration::from_millis(100));
+        return Some(listener);
+    }
+    drop(listener);
+    eprintln!(
+        "{who}: accept on :{}: {e} (binding the port again)",
+        addr.port()
+    );
+    let mut said = false;
+    while !stop() {
+        match TcpListener::bind(addr) {
+            Ok(l) => return Some(l),
+            Err(e) => {
+                if !std::mem::replace(&mut said, true) {
+                    eprintln!("{who}: bind :{}: {e} (retrying every second)", addr.port());
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+    }
+    None
+}
+
 fn bind(port: u16) -> io::Result<TcpListener> {
     TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))
 }
@@ -236,11 +278,17 @@ pub fn serve_on(listener: TcpListener, opts: Options) -> io::Result<()> {
             })?;
     }
     let active = Arc::new(AtomicUsize::new(0));
-    for stream in listener.incoming() {
-        let Ok(stream) = stream else {
-            // Out of descriptors, say: back off.
-            std::thread::sleep(Duration::from_millis(50));
-            continue;
+    let mut listener = listener;
+    loop {
+        let stream = match listener.accept() {
+            Ok((stream, _)) => stream,
+            Err(e) => match after_accept_error(&e, listener, local, "serve", || false) {
+                Some(l) => {
+                    listener = l;
+                    continue;
+                }
+                None => unreachable!("serve never stops binding"),
+            },
         };
         if active.load(Ordering::SeqCst) >= MAX_HANDLERS {
             http::busy(stream);
@@ -257,7 +305,6 @@ pub fn serve_on(listener: TcpListener, opts: Options) -> io::Result<()> {
                 server.handle(stream);
             });
     }
-    Ok(())
 }
 
 fn started(url: &str, ps5: bool) -> String {

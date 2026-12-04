@@ -820,7 +820,7 @@ pub(crate) fn fold(
         None => Box::new(edited),
     };
     // Into a `.pkg` the runtime always goes, and (unless packed) the journal, logs and old
-    // index: the builder indexes what it packages.
+    // index: a `.pkg` carries none.
     let tree = if pkg {
         for_pkg(tree, had_index, packs.as_ref().map(|p| p.kind), &mut notes)
     } else {

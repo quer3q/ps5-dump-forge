@@ -90,7 +90,7 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
             with --zstd-pack: zstd level, 1 (fastest) to 22 (smallest), default 5
   --zstd-unpack
             decode a zstd-packed game's packs into plain files, for any target but lz4;
-            ampr_emu.index is written anew (into a pkg the builder writes it)
+            ampr_emu.index is written anew (a pkg carries none unless the game is packed)
   --lz4-level
             with --to lz4 or --lz4-pack: 0 fast (default), 3..12 LZ4 HC (9 medium, 12 max)
   --dlc

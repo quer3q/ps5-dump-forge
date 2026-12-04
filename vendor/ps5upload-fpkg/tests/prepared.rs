@@ -123,7 +123,7 @@ fn a_prepared_build_writes_into_the_callers_file_and_its_manifest_is_the_image()
     assert_eq!(origin("sce_sys/param.json"), Some(Origin::Rewritten));
     let param = prepared.generated_bytes("sce_sys/param.json").unwrap();
     assert!(std::str::from_utf8(param).unwrap().contains("standard"));
-    assert_eq!(origin("ampr_emu.index"), Some(Origin::Generated));
+    assert_eq!(origin("ampr_emu.index"), None);
     assert_eq!(origin("sce_sys/keystone"), Some(Origin::Generated));
     assert_eq!(
         prepared.generated_bytes("sce_sys/keystone").unwrap().len(),
@@ -333,10 +333,9 @@ fn the_estimate_covers_container_payloads() {
     assert!(report.size > 8 << 20);
 }
 
-/// A dump's own `ampr_emu.index` lists the folder as it was; the package carries one generated
-/// from what it packages, so the manifest says Generated, not Source.
+/// An unpacked source's own `ampr_emu.index` is left out: ampr-emu-ng builds its own.
 #[test]
-fn a_dumps_own_ampr_index_is_generated_anew() {
+fn a_dumps_own_ampr_index_is_left_out() {
     let src = TempDir::new("index-src");
     write_tree(src.path());
     std::fs::write(src.path().join("ampr_emu.index"), b"stale").unwrap();
@@ -347,40 +346,11 @@ fn a_dumps_own_ampr_index_is_generated_anew() {
         &mut BuildControl::default(),
     )
     .unwrap();
-    let entry = prepared
+    assert!(!prepared
         .manifest()
         .iter()
-        .find(|e| e.path == "ampr_emu.index")
-        .unwrap();
-    assert_eq!(entry.origin, Origin::Generated);
-    let bytes = prepared.generated_bytes("ampr_emu.index").unwrap();
-    assert_ne!(bytes, b"stale");
-    assert_eq!(bytes.len() as u64, entry.size);
-    assert!(prepared.log().iter().any(|l| l.contains("regenerating")));
-}
-
-/// A caller that already scanned `eboot.bin` (`readiness`) passes the answer on, and `prepare`
-/// takes it instead of scanning again: told "no", an AMPR module gets no generated index.
-#[test]
-fn a_known_ampr_answer_is_taken_instead_of_a_scan() {
-    let src = TempDir::new("ampr-known");
-    write_tree(src.path());
-    let mut tree = FolderSource::open(src.path()).unwrap();
-    assert!(ps5upload_fpkg::source::readiness(&mut tree).imports_ampr);
-    let has_index = |imports_ampr: Option<bool>, tree: &mut FolderSource| {
-        let request = BuildRequest {
-            imports_ampr,
-            ..request(src.path())
-        };
-        let prepared = build::prepare(tree, &request, &mut BuildControl::default()).unwrap();
-        prepared
-            .manifest()
-            .iter()
-            .any(|e| e.path == "ampr_emu.index")
-    };
-    assert!(has_index(None, &mut tree));
-    assert!(has_index(Some(true), &mut tree));
-    assert!(!has_index(Some(false), &mut tree));
+        .any(|e| e.path == "ampr_emu.index"));
+    assert!(prepared.log().iter().any(|l| l.contains("leaving out")));
 }
 
 /// The per-file passes of the check and plan stages are counted per file visited, those they
@@ -522,13 +492,13 @@ fn a_packed_sources_own_index_is_packaged_as_is() {
         &own[..]
     );
 
-    // Not packed: generated anew from what the package holds.
+    // Not packed: left out.
     std::fs::write(src.path().join("ampr_assets.index"), b"NOTAPACK").unwrap();
     let prepared = prepare(src.path()).unwrap();
-    assert_ne!(
-        prepared.generated_bytes("ampr_emu.index").unwrap(),
-        &own[..]
-    );
+    assert!(!prepared
+        .manifest()
+        .iter()
+        .any(|e| e.path == "ampr_emu.index"));
 
     // Packed, with no index or an unreadable one: refused.
     std::fs::write(src.path().join("ampr_assets.index"), &manifest).unwrap();
@@ -587,7 +557,7 @@ fn a_zstd_packed_sources_own_index_is_packaged_as_is() {
     );
     assert!(prepared.generated_bytes("ampr_emu.index").is_none());
 
-    // Not the zstd pack magic: generated anew.
+    // Not the zstd pack magic: not packed.
     std::fs::write(src.path().join("ampr_zstd.index"), [0u8; 128]).unwrap();
     let mut tree = FolderSource::open(src.path()).unwrap();
     assert_eq!(
@@ -878,4 +848,96 @@ fn a_package_is_written_into_any_pkg_out() {
             }
         }
     }
+}
+
+/// A param.json with `sdkVersion` 0 takes the executable's version records' highest, and raises
+/// `requiredSystemSoftwareVersion` (unless a firmware is asked for); a non-zero one is left.
+#[test]
+fn a_zero_sdk_version_is_filled_from_the_executable() {
+    let src = TempDir::new("sdk-version");
+    write_tree(src.path());
+    let mut record = vec![0, 0, 22, 0, 8];
+    record.extend_from_slice(b"libc:");
+    record.extend_from_slice(&0x0900_0000_0000_0100u64.to_be_bytes().repeat(2));
+    let mut eboot = vec![0x54, 0x14, 0xF5, 0xEE];
+    eboot.resize(0x100, 0);
+    eboot[0x10..0x18].copy_from_slice(&0x100u64.to_le_bytes());
+    eboot.extend_from_slice(&record);
+    std::fs::write(src.path().join("eboot.bin"), &eboot).unwrap();
+    let param = |sdk: &str| {
+        format!(
+            "{{\"contentId\":\"{CONTENT_ID}\",\"contentVersion\":\"01.001.000\",\"titleId\":\"PPSA01234\",\"sdkVersion\":\"{sdk}\",\"requiredSystemSoftwareVersion\":\"0x0500000000000000\"}}"
+        )
+    };
+    let prepared_param = |sdk: &str| {
+        std::fs::write(src.path().join("sce_sys/param.json"), param(sdk)).unwrap();
+        let mut tree = FolderSource::open(src.path()).unwrap();
+        let prepared = build::prepare(
+            &mut tree,
+            &request(src.path()),
+            &mut BuildControl::default(),
+        )
+        .unwrap();
+        let bytes = prepared.generated_bytes("sce_sys/param.json");
+        bytes.map(|b| String::from_utf8(b.to_vec()).unwrap())
+    };
+    let got = prepared_param("0x0000000000000000").unwrap();
+    assert!(
+        got.contains("\"sdkVersion\":\"0x0900000000000000\""),
+        "{got}"
+    );
+    assert!(
+        got.contains("\"requiredSystemSoftwareVersion\":\"0x0900000000000000\""),
+        "{got}"
+    );
+    let kept = prepared_param("0x0700000000000000").unwrap_or_default();
+    assert!(!kept.contains("0x0900000000000000"), "{kept}");
+}
+
+/// A source's own `playgo-chunk.dat` sets the package's chunk count (issue #87).
+#[test]
+fn the_package_has_as_many_playgo_chunks_as_the_source_declares() {
+    let src = TempDir::new("chunks-src");
+    let out = TempDir::new("chunks-out");
+    write_tree(src.path());
+    // Incompressible, so the package holds at least four 64 KiB blocks of it.
+    let mut x = 1u32;
+    let big: Vec<u8> = (0..1 << 20)
+        .map(|_| {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (x >> 24) as u8
+        })
+        .collect();
+    std::fs::write(src.path().join("data/big.bin"), big).unwrap();
+    let mut dat = vec![0u8; 0x100];
+    dat[..4].copy_from_slice(b"plgx");
+    dat[4..6].copy_from_slice(&0x1000u16.to_le_bytes());
+    dat[0x0a..0x0c].copy_from_slice(&4u16.to_le_bytes());
+    dat[0x10..0x14].copy_from_slice(&0x100u32.to_le_bytes());
+    std::fs::write(src.path().join("sce_sys/playgo-chunk.dat"), dat).unwrap();
+    let mut tree = FolderSource::open(src.path()).unwrap();
+    let request = request(src.path());
+    let prepared = build::prepare(&mut tree, &request, &mut BuildControl::default()).unwrap();
+    let path = out.path().join("game.pkg");
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
+    build::write_package(
+        &prepared,
+        &mut tree,
+        &mut file,
+        &path,
+        &mut |_| {},
+        &mut BuildControl::default(),
+    )
+    .unwrap();
+    let mut pkg = PkgFile::open(&path).unwrap();
+    let parsed = fih::parse(&pkg.read_at(0, fih::HEADER_LEN).unwrap()).unwrap();
+    let container = cnt::read(&mut pkg, parsed.cnt_offset).unwrap();
+    let entry = container.entry(cnt::ids::PLAYGO_CHUNK).unwrap();
+    let chunk = container.payload(entry);
+    assert_eq!(u16::from_le_bytes([chunk[0x0a], chunk[0x0b]]), 4);
 }

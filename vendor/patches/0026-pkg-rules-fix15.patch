@@ -1,0 +1,663 @@
+diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
+index 1a3aca1..0570195 100644
+--- a/ps5upload-fpkg/src/build.rs
++++ b/ps5upload-fpkg/src/build.rs
+@@ -70,8 +70,7 @@ pub struct BuildRequest {
+     pub language: Option<String>,
+     /// Read the game through this instead of as it is on disk: the engine's "unpack the asset
+     /// packs" hands back a packed game's files as plain files, decoded as the package is
+-    /// written. Everything after it (the checks, the `ampr_emu.index` made from the files
+-    /// packaged, the plan) sees only what it gives.
++    /// written. Everything after it (the checks, the plan) sees only what it gives.
+     pub reader: Option<SourceReader>,
+     /// How many threads compress the image: `None` (or `Some(0)`) uses every core, and a cap
+     /// above the core count is the core count. A cap leaves the rest of the machine usable while
+@@ -439,8 +438,7 @@ pub enum Origin {
+     Rewritten,
+     /// A malformed executable served repaired (see [`self_repair`]); its size may differ.
+     Repaired,
+-    /// Made by the build: `ampr_emu.index` for a libSceAmpr title (in place of the source's
+-    /// own, if it has one), `sce_sys/keystone` when the source has none.
++    /// Made by the build: `sce_sys/keystone` when the source has none.
+     Generated,
+ }
+ 
+@@ -789,6 +787,31 @@ fn prepare_with(
+             f.size = repair.new_size(f.size);
+         }
+     }
++    // A dump whose param.json says sdkVersion 0 gets the one its executable's version records name.
++    let eboot_at = source::sdk_version_unset(&param_json)
++        .then(|| checked.iter().position(|&i| files[i].path == "eboot.bin"))
++        .flatten();
++    let filled = eboot_at
++        .and_then(|at| {
++            let f = &files[checked[at]];
++            let size = repairs
++                .get(&f.path)
++                .map_or(f.size, |(_, original)| *original);
++            let mut read = |offset: u64, len: usize| tree.read_range(&f.path, offset, len);
++            self_repair::sdk_version(&heads[at], size, &mut read)
++        })
++        .and_then(|v| {
++            source::sdk_version_rewrite(&param_json, v, request.firmware.is_none()).map(|r| (v, r))
++        });
++    let param_json = match filled {
++        Some((v, rewritten)) => {
++            progress(&format!(
++                "sdkVersion 0 in param.json: set to 0x{v:016X} from eboot.bin's version records"
++            ));
++            rewritten
++        }
++        None => param_json,
++    };
+     check_cancel(control)?;
+     files_done(control, Stage::Check, total, total);
+     // The declared size class, from everything but `param.json` itself.
+@@ -944,17 +967,10 @@ fn prepare_with(
+     files.retain(|f| !container_only_file(f));
+     let time = request.time.unwrap_or_else(now);
+     check_cancel(control)?;
+-    // A libSceAmpr title looks its files up through `ampr_emu.index` at the image root (see
+-    // `ampr_index`), and `ampr_emu` trusts its sizes. It is always generated from exactly the
+-    // files packaged: a dump's own copy lists the folder as it was, before the param.json
+-    // rewrite, executable repairs, left-out files and the icons the container carries. An
+-    // packed source's is the exception (`source::packed_kind`, LZ4 or zstd packs): it lists the
+-    // files inside the packs, which are not on disk to list, so it goes in byte for byte.
++    // A packed source's index lists the files inside its packs, which are not on disk to list, so
++    // it goes in byte for byte; any other source's is left out, ampr-emu-ng builds its own.
+     let mut generated: std::collections::HashMap<String, Vec<u8>> =
+         std::collections::HashMap::new();
+-    let dump_index = files
+-        .iter()
+-        .any(|f| f.path.eq_ignore_ascii_case(AMPR_INDEX));
+     if let Some(packs) = source::packed_kind(tree)? {
+         let at = files
+             .iter()
+@@ -977,29 +993,14 @@ fn prepare_with(
+         progress(&format!(
+             "keeping the {packs}-packed game's {AMPR_INDEX}: it has to match the packs"
+         ));
+-    } else if dump_index || readiness.imports_ampr {
++    } else {
++        let before = files.len();
+         files.retain(|f| !f.path.eq_ignore_ascii_case(AMPR_INDEX));
+-        let mut listed: Vec<(String, u64)> =
+-            files.iter().map(|f| (f.path.clone(), f.size)).collect();
+-        // The plan adds a keystone when the source has none; it is in the image, so listed.
+-        if !files.iter().any(|f| f.path == plan::KEYSTONE) {
+-            listed.push((plan::KEYSTONE.to_string(), plan::KEYSTONE_LEN));
++        if files.len() != before {
++            progress(&format!(
++                "leaving out {AMPR_INDEX}: ampr-emu-ng builds its own"
++            ));
+         }
+-        let index = crate::ampr_index::build(&listed, time.0).map_err(crate::Error::Format)?;
+-        progress(&format!(
+-            "{} {AMPR_INDEX} for libSceAmpr ({} files)",
+-            if dump_index {
+-                "regenerating"
+-            } else {
+-                "generating"
+-            },
+-            listed.len()
+-        ));
+-        files.push(SourceFile {
+-            path: AMPR_INDEX.to_string(),
+-            size: index.len() as u64,
+-        });
+-        generated.insert(AMPR_INDEX.to_string(), index);
+     }
+     // A plaintext package carries the marker where a native one carries its random seed, so the
+     // slot and the mode can never disagree and `request.seed` only has meaning in the native mode.
+diff --git a/ps5upload-fpkg/src/sdk_rules.rs b/ps5upload-fpkg/src/sdk_rules.rs
+index 3c434d9..9ad1b42 100644
+--- a/ps5upload-fpkg/src/sdk_rules.rs
++++ b/ps5upload-fpkg/src/sdk_rules.rs
+@@ -11,9 +11,9 @@
+ //!   renders, `about/right.sprx`, `keystone`, `pfs-version.dat`, `ext_info.dat`); this
+ //!   builder regenerates none of those, so it keeps the source's copies — except
+ //!   `ext_info.dat`, a stale sidecar of the original package that working builds leave out. The same goes for
+-//!   `ampr_emu.index` and `fakelib/libSceAmpr.sprx` / `libScePlayGo.sprx`, which the kit
+-//!   strips: in a backported game they are APR Emu's file index and emulation library, and
+-//!   the title needs them to run on older firmware.
++//!   `fakelib/libSceAmpr.sprx`, which the kit strips: in a backported game it is APR Emu's
++//!   emulation library, and the title needs it to run on older firmware. A root
++//!   `fakelib/libScePlayGo.sprx` (a PlayGo emulator) is left out, as the kit does.
+ //! - **Size class.** `attributePub` declares which large-package level a title needs, and
+ //!   `kernel.addcontMountLevel` has to be compatible with it. The level is chosen from the
+ //!   unpacked size with a safety allowance, exactly as the kit chooses it.
+@@ -23,6 +23,7 @@ use crate::source;
+ /// `sce_sys/<name>` files the packaging step generates.
+ const GENERATED_SCE_SYS_FILES: &[&str] = &[
+     "disc_info.dat",
++    "lem_notification.dat",
+     // The original package's install sidecar, which Sony's tool regenerates; PSVIETHOA's
+     // working package leaves it out and so do we now.
+     "ext_info.dat",
+@@ -82,6 +83,9 @@ pub fn excluded(path: &str) -> Option<&'static str> {
+             return Some("runtime settings the game wrote");
+         }
+     }
++    if lower == "fakelib/libsceplaygo.sprx" {
++        return Some("PlayGo emulator: a package has the console's own PlayGo");
++    }
+     if lower.ends_with(".playgo-scenario.json") {
+         return Some("build-project scenario sidecar");
+     }
+@@ -406,6 +410,8 @@ mod tests {
+         for p in [
+             "sce_sys/param.sfo",
+             "sce_sys/playgo-chunk.dat",
++            "sce_sys/lem_notification.dat",
++            "fakelib/libSCEPlayGo.sprx",
+             "sce_sys/license.dat",
+             "sce_sys/target-deltainfo.dat",
+             "sce_sys/eboot.bin.auth_info",
+@@ -431,9 +437,9 @@ mod tests {
+             "sce_sys/nptitle.dat",
+             "sce_sys/trophy2/trophy00.ucp",
+             "fakelib/libSceAgc.sprx",
+-            // APR Emu's library and index: a backported title needs both.
++            // APR Emu's library: a backported title needs it.
+             "fakelib/libSceAmpr.sprx",
+-            "fakelib/libScePlayGo.sprx",
++            "fakelib2/libScePlayGo.sprx",
+             "ampr_emu.index",
+             "data/sce_sys/param.sfo",
+             "data/ampr_emu.index",
+diff --git a/ps5upload-fpkg/src/self_repair.rs b/ps5upload-fpkg/src/self_repair.rs
+index 84a13d3..ffa2c8c 100644
+--- a/ps5upload-fpkg/src/self_repair.rs
++++ b/ps5upload-fpkg/src/self_repair.rs
+@@ -166,32 +166,66 @@ pub fn plan(
+         padding: 0,
+     });
+     let marker = u64::from_le_bytes(header[0x10..0x18].try_into().ok()?);
++    match find_records(marker, size, read).ok()? {
++        Some((_, _, 0)) if !rewrite_magic => None,
++        Some((_, _, shift)) => Some(SelfRepair {
++            rewrite_magic,
++            insert_at: marker - shift as u64,
++            padding: shift as u64,
++        }),
++        None => only_magic,
++    }
++}
++
++/// The trailer's tail, where `marker` sits in it and how many bytes before the marker the
++/// version records really begin (`tail[marker_at - shift..]`), or `None` when they aren't there.
++fn find_records(
++    marker: u64,
++    size: u64,
++    read: &mut dyn FnMut(u64, usize) -> crate::Result<Vec<u8>>,
++) -> crate::Result<Option<(Vec<u8>, usize, usize)>> {
+     if !(0x20..=size).contains(&marker) {
+-        return only_magic;
++        return Ok(None);
+     }
+     let start = marker.saturating_sub(MAX_SHIFT);
+     let tail_len = size - start;
+     if tail_len == 0 || tail_len > MAX_TRAILER {
+-        return only_magic;
++        return Ok(None);
+     }
+-    let tail = read(start, tail_len as usize).ok()?;
++    let tail = read(start, tail_len as usize)?;
+     if tail.len() as u64 != tail_len {
+-        return only_magic;
++        return Ok(None);
+     }
+     let local = (marker - start) as usize;
+-    for shift in 0..=MAX_SHIFT.min(local as u64) as usize {
+-        if is_version_records(&tail[local - shift..]) {
+-            if shift == 0 && !rewrite_magic {
+-                return None;
+-            }
+-            return Some(SelfRepair {
+-                rewrite_magic,
+-                insert_at: marker - shift as u64,
+-                padding: shift as u64,
+-            });
+-        }
++    let shift = (0..=MAX_SHIFT.min(local as u64) as usize)
++        .find(|&shift| is_version_records(&tail[local - shift..]));
++    Ok(shift.map(|shift| (tail, local, shift)))
++}
++
++/// The package SDK version an executable's `.sceversion` records name: the highest record's
++/// version (big-endian) cut to its major and minor, or `None` when there is none or it is 0.
++pub fn sdk_version(
++    header: &[u8],
++    size: u64,
++    read: &mut dyn FnMut(u64, usize) -> crate::Result<Vec<u8>>,
++) -> Option<u64> {
++    if header.len() < 0x20
++        || ![PROSPERO_MAGIC, LEGACY_MAGIC].contains(&header[..4].try_into().ok()?)
++    {
++        return None;
++    }
++    let marker = u64::from_le_bytes(header[0x10..0x18].try_into().ok()?);
++    let (tail, local, shift) = find_records(marker, size, read).ok()??;
++    // `find_records` ran `is_version_records` over every record, so the indexing below holds.
++    let mut records = &tail[local - shift..];
++    let mut best = 0u64;
++    while !records.is_empty() {
++        let payload = u16::from_le_bytes([records[2], records[3]]) as usize;
++        let at = 5 + payload - 17;
++        best = best.max(u64::from_be_bytes(records[at..at + 8].try_into().ok()?));
++        records = &records[payload + 4..];
+     }
+-    only_magic
++    Some(best & 0xFFFF_0000_0000_0000).filter(|&v| v != 0)
+ }
+ 
+ #[cfg(test)]
+@@ -285,4 +319,37 @@ mod tests {
+             }
+         }
+     }
++
++    #[test]
++    fn sdk_version_is_the_highest_record_cut_to_its_major_and_minor() {
++        let rec = |name, v: u64| {
++            let mut r = record(name, 0);
++            let n = r.len();
++            r[n - 16..n - 8].copy_from_slice(&v.to_be_bytes());
++            r[n - 8..].copy_from_slice(&v.to_be_bytes());
++            r
++        };
++        for shift in [0, 9] {
++            let mut f = exe(PROSPERO_MAGIC, 100, shift);
++            f.truncate(0x20 + 100);
++            f.extend(
++                [
++                    rec("libc:", 0x0500_1234_5678_9ABC),
++                    rec("libkernel:", 0x0610_0000_0000_0001),
++                ]
++                .concat(),
++            );
++            let marker = (0x20 + 100 + shift) as u64;
++            f[0x10..0x18].copy_from_slice(&marker.to_le_bytes());
++            let got = sdk_version(&f[..0x20], f.len() as u64, &mut reader(&f));
++            assert_eq!(got, Some(0x0610_0000_0000_0000), "shift {shift}");
++        }
++        let mut f = exe(PROSPERO_MAGIC, 100, 0);
++        f.truncate(0x20 + 100);
++        f.extend_from_slice(&[7; 40]);
++        assert_eq!(
++            sdk_version(&f[..0x20], f.len() as u64, &mut reader(&f)),
++            None
++        );
++    }
+ }
+diff --git a/ps5upload-fpkg/src/source.rs b/ps5upload-fpkg/src/source.rs
+index daaa586..6c9249a 100644
+--- a/ps5upload-fpkg/src/source.rs
++++ b/ps5upload-fpkg/src/source.rs
+@@ -638,6 +638,55 @@ pub fn firmware_word(version: &str) -> Option<String> {
+     Some(format!("0x{word:016X}"))
+ }
+ 
++/// A `param.json` word: `0x` and 16 hex digits; a missing key is 0. A plain value ("5.10",
++/// which fix15 refuses) is `None`.
++fn param_word(json: &serde_json::Value, key: &str) -> Option<u64> {
++    match json.get(key) {
++        None => Some(0),
++        Some(v) => {
++            let hex = v.as_str()?.strip_prefix("0x")?;
++            (hex.len() == 16).then(|| u64::from_str_radix(hex, 16).ok())?
++        }
++    }
++}
++
++/// True when `param.json`'s `sdkVersion` is missing or 0: the one case [`sdk_version_rewrite`] fills.
++pub fn sdk_version_unset(param_json: &[u8]) -> bool {
++    parse_param_json(param_json).is_some_and(|j| param_word(&j, "sdkVersion") == Some(0))
++}
++
++/// `param.json` with `sdkVersion` set to `version` when it is missing or 0 (and, if `raise`,
++/// `requiredSystemSoftwareVersion` to it when missing or lower), else `None`. Left alone when
++/// not UTF-8 (the edits cut at text offsets).
++pub fn sdk_version_rewrite(param_json: &[u8], version: u64, raise: bool) -> Option<Vec<u8>> {
++    std::str::from_utf8(param_json).ok()?;
++    let word = param_word;
++    let set = |bytes: &[u8], json: &serde_json::Value, key: &str| {
++        let value = format!("0x{version:016X}");
++        match json.get(key) {
++            Some(_) => set_string_value(bytes, &format!("\"{key}\""), &value),
++            None => insert_field(bytes, key, &value),
++        }
++    };
++    let json = parse_param_json(param_json)?;
++    if word(&json, "sdkVersion")? != 0 {
++        return None;
++    }
++    let mut out = set(param_json, &json, "sdkVersion")?;
++    if raise && word(&json, "requiredSystemSoftwareVersion").is_some_and(|w| w < version) {
++        out = set(
++            &out,
++            &parse_param_json(&out)?,
++            "requiredSystemSoftwareVersion",
++        )?;
++    }
++    // A nested key of the same name could take the edit: read both back.
++    let back = parse_param_json(&out)?;
++    let raised =
++        !raise || word(&back, "requiredSystemSoftwareVersion").is_some_and(|w| w >= version);
++    (word(&back, "sdkVersion")? == version && raised).then_some(out)
++}
++
+ pub fn firmware_rewrite(param_json: &[u8], version: &str) -> Option<Vec<u8>> {
+     set_string_value(param_json, "\"requiredSystemSoftwareVersion\"", version)
+ }
+diff --git a/ps5upload-fpkg/tests/prepared.rs b/ps5upload-fpkg/tests/prepared.rs
+index febe7c4..61c2b83 100644
+--- a/ps5upload-fpkg/tests/prepared.rs
++++ b/ps5upload-fpkg/tests/prepared.rs
+@@ -123,7 +123,7 @@ fn a_prepared_build_writes_into_the_callers_file_and_its_manifest_is_the_image()
+     assert_eq!(origin("sce_sys/param.json"), Some(Origin::Rewritten));
+     let param = prepared.generated_bytes("sce_sys/param.json").unwrap();
+     assert!(std::str::from_utf8(param).unwrap().contains("standard"));
+-    assert_eq!(origin("ampr_emu.index"), Some(Origin::Generated));
++    assert_eq!(origin("ampr_emu.index"), None);
+     assert_eq!(origin("sce_sys/keystone"), Some(Origin::Generated));
+     assert_eq!(
+         prepared.generated_bytes("sce_sys/keystone").unwrap().len(),
+@@ -333,10 +333,9 @@ fn the_estimate_covers_container_payloads() {
+     assert!(report.size > 8 << 20);
+ }
+ 
+-/// A dump's own `ampr_emu.index` lists the folder as it was; the package carries one generated
+-/// from what it packages, so the manifest says Generated, not Source.
++/// An unpacked source's own `ampr_emu.index` is left out: ampr-emu-ng builds its own.
+ #[test]
+-fn a_dumps_own_ampr_index_is_generated_anew() {
++fn a_dumps_own_ampr_index_is_left_out() {
+     let src = TempDir::new("index-src");
+     write_tree(src.path());
+     std::fs::write(src.path().join("ampr_emu.index"), b"stale").unwrap();
+@@ -347,40 +346,11 @@ fn a_dumps_own_ampr_index_is_generated_anew() {
+         &mut BuildControl::default(),
+     )
+     .unwrap();
+-    let entry = prepared
++    assert!(!prepared
+         .manifest()
+         .iter()
+-        .find(|e| e.path == "ampr_emu.index")
+-        .unwrap();
+-    assert_eq!(entry.origin, Origin::Generated);
+-    let bytes = prepared.generated_bytes("ampr_emu.index").unwrap();
+-    assert_ne!(bytes, b"stale");
+-    assert_eq!(bytes.len() as u64, entry.size);
+-    assert!(prepared.log().iter().any(|l| l.contains("regenerating")));
+-}
+-
+-/// A caller that already scanned `eboot.bin` (`readiness`) passes the answer on, and `prepare`
+-/// takes it instead of scanning again: told "no", an AMPR module gets no generated index.
+-#[test]
+-fn a_known_ampr_answer_is_taken_instead_of_a_scan() {
+-    let src = TempDir::new("ampr-known");
+-    write_tree(src.path());
+-    let mut tree = FolderSource::open(src.path()).unwrap();
+-    assert!(ps5upload_fpkg::source::readiness(&mut tree).imports_ampr);
+-    let has_index = |imports_ampr: Option<bool>, tree: &mut FolderSource| {
+-        let request = BuildRequest {
+-            imports_ampr,
+-            ..request(src.path())
+-        };
+-        let prepared = build::prepare(tree, &request, &mut BuildControl::default()).unwrap();
+-        prepared
+-            .manifest()
+-            .iter()
+-            .any(|e| e.path == "ampr_emu.index")
+-    };
+-    assert!(has_index(None, &mut tree));
+-    assert!(has_index(Some(true), &mut tree));
+-    assert!(!has_index(Some(false), &mut tree));
++        .any(|e| e.path == "ampr_emu.index"));
++    assert!(prepared.log().iter().any(|l| l.contains("leaving out")));
+ }
+ 
+ /// The per-file passes of the check and plan stages are counted per file visited, those they
+@@ -522,13 +492,13 @@ fn a_packed_sources_own_index_is_packaged_as_is() {
+         &own[..]
+     );
+ 
+-    // Not packed: generated anew from what the package holds.
++    // Not packed: left out.
+     std::fs::write(src.path().join("ampr_assets.index"), b"NOTAPACK").unwrap();
+     let prepared = prepare(src.path()).unwrap();
+-    assert_ne!(
+-        prepared.generated_bytes("ampr_emu.index").unwrap(),
+-        &own[..]
+-    );
++    assert!(!prepared
++        .manifest()
++        .iter()
++        .any(|e| e.path == "ampr_emu.index"));
+ 
+     // Packed, with no index or an unreadable one: refused.
+     std::fs::write(src.path().join("ampr_assets.index"), &manifest).unwrap();
+@@ -587,7 +557,7 @@ fn a_zstd_packed_sources_own_index_is_packaged_as_is() {
+     );
+     assert!(prepared.generated_bytes("ampr_emu.index").is_none());
+ 
+-    // Not the zstd pack magic: generated anew.
++    // Not the zstd pack magic: not packed.
+     std::fs::write(src.path().join("ampr_zstd.index"), [0u8; 128]).unwrap();
+     let mut tree = FolderSource::open(src.path()).unwrap();
+     assert_eq!(
+@@ -879,3 +849,47 @@ fn a_package_is_written_into_any_pkg_out() {
+         }
+     }
+ }
++
++/// A param.json with `sdkVersion` 0 takes the executable's version records' highest, and raises
++/// `requiredSystemSoftwareVersion` (unless a firmware is asked for); a non-zero one is left.
++#[test]
++fn a_zero_sdk_version_is_filled_from_the_executable() {
++    let src = TempDir::new("sdk-version");
++    write_tree(src.path());
++    let mut record = vec![0, 0, 22, 0, 8];
++    record.extend_from_slice(b"libc:");
++    record.extend_from_slice(&0x0900_0000_0000_0100u64.to_be_bytes().repeat(2));
++    let mut eboot = vec![0x54, 0x14, 0xF5, 0xEE];
++    eboot.resize(0x100, 0);
++    eboot[0x10..0x18].copy_from_slice(&0x100u64.to_le_bytes());
++    eboot.extend_from_slice(&record);
++    std::fs::write(src.path().join("eboot.bin"), &eboot).unwrap();
++    let param = |sdk: &str| {
++        format!(
++            "{{\"contentId\":\"{CONTENT_ID}\",\"contentVersion\":\"01.001.000\",\"titleId\":\"PPSA01234\",\"sdkVersion\":\"{sdk}\",\"requiredSystemSoftwareVersion\":\"0x0500000000000000\"}}"
++        )
++    };
++    let prepared_param = |sdk: &str| {
++        std::fs::write(src.path().join("sce_sys/param.json"), param(sdk)).unwrap();
++        let mut tree = FolderSource::open(src.path()).unwrap();
++        let prepared = build::prepare(
++            &mut tree,
++            &request(src.path()),
++            &mut BuildControl::default(),
++        )
++        .unwrap();
++        let bytes = prepared.generated_bytes("sce_sys/param.json");
++        bytes.map(|b| String::from_utf8(b.to_vec()).unwrap())
++    };
++    let got = prepared_param("0x0000000000000000").unwrap();
++    assert!(
++        got.contains("\"sdkVersion\":\"0x0900000000000000\""),
++        "{got}"
++    );
++    assert!(
++        got.contains("\"requiredSystemSoftwareVersion\":\"0x0900000000000000\""),
++        "{got}"
++    );
++    let kept = prepared_param("0x0700000000000000").unwrap_or_default();
++    assert!(!kept.contains("0x0900000000000000"), "{kept}");
++}
+diff --git a/ps5upload-fpkg/tests/writer.rs b/ps5upload-fpkg/tests/writer.rs
+index ef6c2e8..1ddc59e 100644
+--- a/ps5upload-fpkg/tests/writer.rs
++++ b/ps5upload-fpkg/tests/writer.rs
+@@ -345,71 +345,11 @@ fn a_kraken_package_decodes_back_to_its_source() {
+     }
+ }
+ 
+-/// A title whose module imports libSceAmpr gets an `ampr_emu.index` generated into its image
+-/// root when the dump has none, listing every packaged file at its packaged size; a title that
+-/// does not import it gets none.
++/// A dump's own `ampr_emu.index` is left out of the package (ampr-emu-ng builds its own), while
++/// the executable repair and the param.json rewrite still land.
+ #[test]
+-fn a_libsceampr_title_gets_an_ampr_index() {
++fn a_dumps_ampr_index_is_left_out() {
+     use ps5upload_fpkg::kraken_image;
+-    let mount_of = |source: &Path, name: &str| -> Vec<u8> {
+-        let out = TempDir::new(name);
+-        let mut request = BuildRequest::new(source, out.path());
+-        request.time = Some((1_700_000_000, 0));
+-        let mut phases = Vec::new();
+-        let report = build::build(&request, &mut |p| phases.push(p.to_string())).unwrap();
+-        assert!(report.verify.ok(), "{}", report.verify);
+-        let naps = outer_file(&report.path, "naps_pkg_layout.dat");
+-        let image = outer_file(&report.path, "pfs_image.dat");
+-        let blocks = kraken_image::describe(&naps).unwrap();
+-        let size = blocks.last().map(|b| b.logical + b.len).unwrap();
+-        let mut mount = vec![0u8; size as usize];
+-        for b in &blocks {
+-            let bytes = kraken_image::decode_described(&image, b).unwrap();
+-            mount[b.logical as usize..(b.logical + b.len) as usize].copy_from_slice(&bytes);
+-        }
+-        mount
+-    };
+-    let find = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).position(|w| w == needle);
+-
+-    let plain = TempDir::new("ampr-plain");
+-    write_tree(plain.path());
+-    assert!(find(&mount_of(plain.path(), "ampr-plain-out"), b"AMPRIDX3").is_none());
+-
+-    let ampr = TempDir::new("ampr-src");
+-    write_tree(ampr.path());
+-    let mut eboot: Vec<u8> = (0..4096u32).map(|i| (i % 251) as u8).collect();
+-    eboot[1000..1014].copy_from_slice(b"libSceAmpr.prx");
+-    std::fs::write(ampr.path().join("eboot.bin"), &eboot).unwrap();
+-    let mount = mount_of(ampr.path(), "ampr-out");
+-    let at = find(&mount, b"AMPRIDX3").expect("the image carries an ampr_emu.index");
+-    let index = &mount[at..];
+-    let u64_at = |o: usize| u64::from_le_bytes(index[o..o + 8].try_into().unwrap());
+-    let u32_at = |o: usize| u32::from_le_bytes(index[o..o + 4].try_into().unwrap());
+-    let n = u64_at(0x10) as usize;
+-    let paths_at = 0x30 + n * 24;
+-    let listed: Vec<(String, u64)> = (0..n)
+-        .map(|i| {
+-            let r = 0x30 + i * 24;
+-            let (off, len) = (u32_at(r) as usize, u32_at(r + 4) as usize);
+-            let path = std::str::from_utf8(&index[paths_at + off..paths_at + off + len]).unwrap();
+-            (path.to_string(), u64_at(r + 8))
+-        })
+-        .collect();
+-    assert!(
+-        listed.contains(&("/app0/eboot.bin".to_string(), 4096)),
+-        "{listed:?}"
+-    );
+-    assert!(listed.contains(&("/app0/data/large.bin".to_string(), 600 * 1024)));
+-    // The icons the container carries instead of the image are not listed.
+-    assert!(!listed.iter().any(|(p, _)| p == "/app0/sce_sys/icon0.png"));
+-}
+-
+-/// A dump's own `ampr_emu.index` describes the folder as it was dumped. The package carries
+-/// one regenerated from what it actually holds: param.json after its rewrite, an executable
+-/// after its repair, without the files left out — so every listed size is the packaged one.
+-#[test]
+-fn a_dumps_stale_ampr_index_is_regenerated_from_the_packaged_files() {
+-    use ps5upload_fpkg::{ampr_index, kraken_image};
+     let src = TempDir::new("stale-index-src");
+     write_tree(src.path());
+     // "free" DRM is rewritten to "standard", which changes param.json's size.
+@@ -443,17 +383,7 @@ fn a_dumps_stale_ampr_index_is_regenerated_from_the_packaged_files() {
+     std::fs::write(src.path().join("data/mod.sprx"), &module).unwrap();
+     // Left out of every package as a stale packaging sidecar.
+     std::fs::write(src.path().join("sce_sys/ext_info.dat"), [1u8; 40]).unwrap();
+-    // The dump's index, made from the folder as it is on disk.
+-    let on_disk: Vec<(String, u64)> = source::scan(src.path())
+-        .unwrap()
+-        .into_iter()
+-        .map(|f| (f.path, f.size))
+-        .collect();
+-    std::fs::write(
+-        src.path().join("ampr_emu.index"),
+-        ampr_index::build(&on_disk, 0).unwrap(),
+-    )
+-    .unwrap();
++    std::fs::write(src.path().join("ampr_emu.index"), b"stale").unwrap();
+ 
+     let out = TempDir::new("stale-index-out");
+     let mut request = BuildRequest::new(src.path(), out.path());
+@@ -464,7 +394,7 @@ fn a_dumps_stale_ampr_index_is_regenerated_from_the_packaged_files() {
+     assert!(
+         phases
+             .iter()
+-            .any(|p| p.starts_with("regenerating ampr_emu.index")),
++            .any(|p| p.starts_with("leaving out ampr_emu.index")),
+         "{phases:?}"
+     );
+ 
+@@ -488,23 +418,12 @@ fn a_dumps_stale_ampr_index_is_regenerated_from_the_packaged_files() {
+         .unwrap() as u64;
+     let walked = inner::read(&mount, meta_base).unwrap();
+     let file = |path: &str| walked.files.iter().find(|f| f.path == path).unwrap();
+-    let index_file = file("ampr_emu.index");
+-    let index = &mount[index_file.offset as usize..(index_file.offset + index_file.size) as usize];
+-    let mut listed = ampr_index::parse(index).expect("a well-formed index");
+-    let mut packaged: Vec<(String, u64)> = walked
+-        .files
+-        .iter()
+-        .filter(|f| f.path != "ampr_emu.index")
+-        .map(|f| (f.path.clone(), f.size))
+-        .collect();
+-    let mut listed_pairs: Vec<(String, u64)> = listed.drain(..).map(|e| (e.path, e.size)).collect();
+-    packaged.sort();
+-    listed_pairs.sort();
+-    assert_eq!(listed_pairs, packaged, "the index lists exactly the image");
++    assert!(!walked.files.iter().any(|f| f.path == "ampr_emu.index"));
+     assert_eq!(file("data/mod.sprx").size, module.len() as u64 + 3);
+-    assert!(!listed_pairs
++    assert!(!walked
++        .files
+         .iter()
+-        .any(|(p, _)| p == "sce_sys/ext_info.dat"));
++        .any(|f| f.path == "sce_sys/ext_info.dat"));
+     assert_ne!(
+         file("sce_sys/param.json").size,
+         std::fs::metadata(src.path().join("sce_sys/param.json"))
+@@ -512,28 +431,3 @@ fn a_dumps_stale_ampr_index_is_regenerated_from_the_packaged_files() {
+             .len()
+     );
+ }
+-
+-/// Two paths an `ampr_emu.index` cannot tell apart stop the build with a message naming them.
+-#[test]
+-fn a_case_collision_in_an_ampr_title_is_refused() {
+-    let src = TempDir::new("case-src");
+-    write_tree(src.path());
+-    let mut eboot: Vec<u8> = (0..4096u32).map(|i| (i % 251) as u8).collect();
+-    eboot[1000..1014].copy_from_slice(b"libSceAmpr.prx");
+-    std::fs::write(src.path().join("eboot.bin"), &eboot).unwrap();
+-    std::fs::write(src.path().join("data/Case.bin"), b"a").unwrap();
+-    std::fs::write(src.path().join("data/case.bin"), b"b").unwrap();
+-    if source::scan(src.path()).unwrap().len() < 9 {
+-        // A case-insensitive file system kept one file: nothing to test here.
+-        return;
+-    }
+-    let out = TempDir::new("case-out");
+-    let err = match build::build(&BuildRequest::new(src.path(), out.path()), &mut |_| {}) {
+-        Ok(_) => panic!("built a package whose index cannot tell two files apart"),
+-        Err(e) => e.to_string(),
+-    };
+-    assert!(
+-        err.contains("data/Case.bin") && err.contains("data/case.bin"),
+-        "{err}"
+-    );
+-}

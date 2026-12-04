@@ -13,7 +13,7 @@ use ps5_dump_forge_fpkg::FpkgSource;
 use ps5upload_fpkg::build::{self, BuildControl, BuildRequest, Origin, Prepared, Stage};
 use ps5upload_fpkg::kraken::Level;
 use ps5upload_fpkg::source::{self, SourceFile, SourceTree};
-use ps5upload_fpkg::{Error, cnt_write, sdk_rules};
+use ps5upload_fpkg::{Error, sdk_rules};
 use unicode_normalization::is_nfc;
 
 use crate::convert::SourceStamp;
@@ -31,9 +31,15 @@ pub(crate) const CONSOLE: &str =
 /// `param.json` `applicationCategoryType` values v1 packages: a game, and an app.
 const GAME: u64 = 0;
 const APP: u64 = 65536;
-/// The AMPR file index a libSceAmpr title reads from the image root.
-const AMPR_INDEX: &str = "ampr_emu.index";
 const MIB: u64 = 1024 * 1024;
+
+/// The SDK version `eboot.bin`'s version records name, as the builder reads it.
+fn eboot_sdk(tree: &mut dyn SourceTree) -> Option<u64> {
+    let size = tree.files().iter().find(|f| f.path == "eboot.bin")?.size;
+    let header = tree.read_range("eboot.bin", 0, 0x20).ok()?;
+    let mut read = |offset, len| tree.read_range("eboot.bin", offset, len);
+    ps5upload_fpkg::self_repair::sdk_version(&header, size, &mut read)
+}
 
 /// What stops a package build (findings) and what is worth showing either way (notes); last, whether `eboot.bin` imports libSceAmpr.
 pub(crate) fn source_findings(
@@ -63,7 +69,14 @@ pub(crate) fn source_findings(
                 other.map_or_else(|| "not a number".to_string(), |n| n.to_string())
             )),
         }
-        match build::firmware_version(json) {
+        // The builder raises it to eboot.bin's SDK version when param.json's sdkVersion is 0.
+        let bytes = serde_json::to_vec(json).unwrap_or_default();
+        let zero = source::sdk_version_unset(&bytes);
+        let raised = zero.then(|| eboot_sdk(tree)).flatten().and_then(|v| {
+            let out = source::sdk_version_rewrite(&bytes, v, true)?;
+            serde_json::from_slice(&out).ok()
+        });
+        match build::firmware_version(raised.as_ref().unwrap_or(json)) {
             Some(v) => notes.push(format!(
                 "firmware: the package requires system software {v}"
             )),
@@ -111,24 +124,6 @@ pub(crate) fn source_findings(
     findings.extend(listing("package path", &bad));
 
     let ampr = readiness.imports_ampr;
-    // `prepare` indexes a libSceAmpr title or one with its own index, except a packed one (kept as it is); a manifest that doesn't read skips this check (`prepare` fails with it).
-    let own_index = files.iter().any(|p| p.eq_ignore_ascii_case(AMPR_INDEX));
-    if (ampr || own_index) && matches!(source::packed_kind(tree), Ok(None)) {
-        let listed: Vec<String> = files
-            .iter()
-            .filter(|p| !p.eq_ignore_ascii_case(AMPR_INDEX))
-            .filter(|p| !cnt_write::CONTAINER_ONLY.contains(&p.as_str()))
-            .cloned()
-            .collect();
-        let clashes = case_clashes(&listed);
-        if !clashes.is_empty() {
-            findings.push(format!(
-                "the package's {AMPR_INDEX} cannot be generated, because these paths differ \
-                 only in case:"
-            ));
-            findings.extend(listing("same path but for case", &clashes));
-        }
-    }
     (findings, notes, ampr)
 }
 
@@ -144,32 +139,6 @@ fn bad_package_path(path: &str) -> Option<&'static str> {
         _ if c.len() > 255 => Some("component longer than 255 bytes"),
         _ => None,
     })
-}
-
-/// Paths the AMPR index can't tell apart (`a = b`): its key folds ASCII case and reads `\` as `/`.
-fn case_clashes(files: &[String]) -> Vec<String> {
-    let key = |p: &str| p.replace('\\', "/").to_ascii_lowercase();
-    let mut seen: HashMap<String, &str> = HashMap::new();
-    let mut clashes = Vec::new();
-    for path in files {
-        match seen.get(&key(path)) {
-            Some(other) => clashes.push(format!("{other} = {path}")),
-            None => {
-                seen.insert(key(path), path);
-            }
-        }
-    }
-    clashes
-}
-
-/// `prepare`'s error as the job reports it: its AMPR index case clash is a preflight finding.
-fn prepare_error(e: Error) -> anyhow::Error {
-    match e {
-        Error::Format(m) if m.contains(&format!("which {AMPR_INDEX} cannot tell apart")) => {
-            anyhow!("preflight failed:\n  {m}")
-        }
-        e => fpkg("preparing the package")(e),
-    }
 }
 
 /// The vendored error as the job reports it (a stop asked for is `cancelled`); it stays in the chain for U7.
@@ -286,11 +255,7 @@ pub(crate) fn size(
     let request = build_request(req, dir, imports_ampr);
     match build::prepare(tree, &request, &mut control) {
         Ok(prepared) => Ok(prepared.estimated_size()),
-        Err(e) => Err(vec![
-            format!("{:#}", prepare_error(e))
-                .trim_start_matches("preflight failed:\n  ")
-                .to_string(),
-        ]),
+        Err(e) => Err(vec![format!("{:#}", fpkg("preparing the package")(e))]),
     }
 }
 
@@ -384,7 +349,8 @@ pub(crate) fn run(
             Mode::Full => None,
         },
     };
-    let prepared = build::prepare(tree.as_mut(), &request, &mut control).map_err(prepare_error)?;
+    let prepared = build::prepare(tree.as_mut(), &request, &mut control)
+        .map_err(fpkg("preparing the package"))?;
     for line in prepared.log() {
         ctx.log(format!("fpkg: {line}"));
     }
@@ -866,51 +832,23 @@ mod tests {
     }
 
     #[test]
-    fn ampr_case_collision_is_refused_before_and_by_prepare() {
+    fn unpacked_ampr_title_package_holds_no_index() {
         let files = [
             ("eboot.bin", ampr_eboot()),
             ("sce_sys/param.json", PARAM.as_bytes().to_vec()),
             ("data/Level.bin", vec![1; 10]),
-            ("data/level.bin", vec![2; 10]),
+            ("ampr_emu.index", vec![0; 8]),
         ];
         let mut tree = Mem::new(&files);
-        let (findings, notes, ampr) = findings_of(&mut tree);
-        assert!(
-            findings
-                .iter()
-                .any(|f| f.contains("data/Level.bin = data/level.bin")),
-            "{findings:?}"
-        );
-        assert!(ampr);
-        assert!(
-            notes
-                .iter()
-                .any(|n| n.contains("ampr_emu.index for a libSceAmpr title")),
-            "{notes:?}"
-        );
-
-        // The backstop: prepare itself refuses the index, as a preflight finding too.
+        let (findings, _, ampr) = findings_of(&mut tree);
+        assert!(findings.is_empty() && ampr, "{findings:?}");
         let request = BuildRequest::production("unused", "unused");
-        let Err(e) = build::prepare(&mut tree, &request, &mut BuildControl::default()) else {
-            panic!("prepare built an index for a case clash");
-        };
-        let text = prepare_error(e).to_string();
-        assert!(text.starts_with("preflight failed:"), "{text}");
-        assert!(text.contains("data/Level.bin"), "{text}");
-
-        // A source's own index is rebuilt too, so it doesn't help; without libSceAmpr or an index the collision never mattered.
-        let mut plain = files.to_vec();
-        plain[0].1 = vec![0x7f; 4096];
-        let (findings, _, ampr) = findings_of(&mut Mem::new(&plain));
-        assert!(findings.is_empty() && !ampr, "{findings:?}");
-        let mut own = plain.clone();
-        own.push((AMPR_INDEX, vec![0; 8]));
-        let (findings, ..) = findings_of(&mut Mem::new(&own));
+        let prepared = build::prepare(&mut tree, &request, &mut BuildControl::default()).unwrap();
         assert!(
-            findings
+            !prepared
+                .manifest()
                 .iter()
-                .any(|f| f.contains("data/Level.bin = data/level.bin")),
-            "{findings:?}"
+                .any(|e| e.path == "ampr_emu.index")
         );
     }
 }

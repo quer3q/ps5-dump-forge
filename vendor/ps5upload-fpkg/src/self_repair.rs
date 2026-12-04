@@ -166,32 +166,66 @@ pub fn plan(
         padding: 0,
     });
     let marker = u64::from_le_bytes(header[0x10..0x18].try_into().ok()?);
+    match find_records(marker, size, read).ok()? {
+        Some((_, _, 0)) if !rewrite_magic => None,
+        Some((_, _, shift)) => Some(SelfRepair {
+            rewrite_magic,
+            insert_at: marker - shift as u64,
+            padding: shift as u64,
+        }),
+        None => only_magic,
+    }
+}
+
+/// The trailer's tail, where `marker` sits in it and how many bytes before the marker the
+/// version records really begin (`tail[marker_at - shift..]`), or `None` when they aren't there.
+fn find_records(
+    marker: u64,
+    size: u64,
+    read: &mut dyn FnMut(u64, usize) -> crate::Result<Vec<u8>>,
+) -> crate::Result<Option<(Vec<u8>, usize, usize)>> {
     if !(0x20..=size).contains(&marker) {
-        return only_magic;
+        return Ok(None);
     }
     let start = marker.saturating_sub(MAX_SHIFT);
     let tail_len = size - start;
     if tail_len == 0 || tail_len > MAX_TRAILER {
-        return only_magic;
+        return Ok(None);
     }
-    let tail = read(start, tail_len as usize).ok()?;
+    let tail = read(start, tail_len as usize)?;
     if tail.len() as u64 != tail_len {
-        return only_magic;
+        return Ok(None);
     }
     let local = (marker - start) as usize;
-    for shift in 0..=MAX_SHIFT.min(local as u64) as usize {
-        if is_version_records(&tail[local - shift..]) {
-            if shift == 0 && !rewrite_magic {
-                return None;
-            }
-            return Some(SelfRepair {
-                rewrite_magic,
-                insert_at: marker - shift as u64,
-                padding: shift as u64,
-            });
-        }
+    let shift = (0..=MAX_SHIFT.min(local as u64) as usize)
+        .find(|&shift| is_version_records(&tail[local - shift..]));
+    Ok(shift.map(|shift| (tail, local, shift)))
+}
+
+/// The package SDK version an executable's `.sceversion` records name: the highest record's
+/// version (big-endian) cut to its major and minor, or `None` when there is none or it is 0.
+pub fn sdk_version(
+    header: &[u8],
+    size: u64,
+    read: &mut dyn FnMut(u64, usize) -> crate::Result<Vec<u8>>,
+) -> Option<u64> {
+    if header.len() < 0x20
+        || ![PROSPERO_MAGIC, LEGACY_MAGIC].contains(&header[..4].try_into().ok()?)
+    {
+        return None;
     }
-    only_magic
+    let marker = u64::from_le_bytes(header[0x10..0x18].try_into().ok()?);
+    let (tail, local, shift) = find_records(marker, size, read).ok()??;
+    // `find_records` ran `is_version_records` over every record, so the indexing below holds.
+    let mut records = &tail[local - shift..];
+    let mut best = 0u64;
+    while !records.is_empty() {
+        let payload = u16::from_le_bytes([records[2], records[3]]) as usize;
+        let at = 5 + payload - 17;
+        best = best.max(u64::from_be_bytes(records[at..at + 8].try_into().ok()?));
+        records = &records[payload + 4..];
+    }
+    Some(best & 0xFFFF_0000_0000_0000).filter(|&v| v != 0)
 }
 
 #[cfg(test)]
@@ -284,5 +318,38 @@ mod tests {
                 assert_eq!(got, want[start..end], "range {start}+{len}");
             }
         }
+    }
+
+    #[test]
+    fn sdk_version_is_the_highest_record_cut_to_its_major_and_minor() {
+        let rec = |name, v: u64| {
+            let mut r = record(name, 0);
+            let n = r.len();
+            r[n - 16..n - 8].copy_from_slice(&v.to_be_bytes());
+            r[n - 8..].copy_from_slice(&v.to_be_bytes());
+            r
+        };
+        for shift in [0, 9] {
+            let mut f = exe(PROSPERO_MAGIC, 100, shift);
+            f.truncate(0x20 + 100);
+            f.extend(
+                [
+                    rec("libc:", 0x0500_1234_5678_9ABC),
+                    rec("libkernel:", 0x0610_0000_0000_0001),
+                ]
+                .concat(),
+            );
+            let marker = (0x20 + 100 + shift) as u64;
+            f[0x10..0x18].copy_from_slice(&marker.to_le_bytes());
+            let got = sdk_version(&f[..0x20], f.len() as u64, &mut reader(&f));
+            assert_eq!(got, Some(0x0610_0000_0000_0000), "shift {shift}");
+        }
+        let mut f = exe(PROSPERO_MAGIC, 100, 0);
+        f.truncate(0x20 + 100);
+        f.extend_from_slice(&[7; 40]);
+        assert_eq!(
+            sdk_version(&f[..0x20], f.len() as u64, &mut reader(&f)),
+            None
+        );
     }
 }

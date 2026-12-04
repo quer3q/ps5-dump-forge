@@ -26,22 +26,26 @@ pub const DEFAULT_CHUNKS: u16 = 1;
 /// The most chunks the format's scenario table and the SDK allow.
 pub const MAX_CHUNKS: u16 = 255;
 
+/// The chunk count a source's `playgo-chunk.dat` declares; `None` when it doesn't read as one.
+pub fn source_chunk_count(chunk_dat: &[u8]) -> Option<u16> {
+    let le16 = |at: usize| u16::from_le_bytes([chunk_dat[at], chunk_dat[at + 1]]);
+    let le32 = |at: usize| u32::from_le_bytes(chunk_dat[at..at + 4].try_into().unwrap()) as usize;
+    (chunk_dat.len() >= 0x100
+        && &chunk_dat[..4] == b"plgx"
+        && (le16(4), le16(6)) == (0x1000, 0)
+        && le32(0x10) == chunk_dat.len()
+        && le16(0x0a) > 0)
+        .then(|| le16(0x0a))
+}
+
 /// The languages a source's own `playgo-chunk.dat` gives its chunks (`plgx` version `0x1000`:
 /// each chunk's attribute entry, `0x20` bytes from the table at header `0xC0`, holds a `u64`
 /// language mask at `+0x10`, bit 63 the first of [`crate::cnt_write::SCENARIO_LANGUAGES`]),
 /// in that list's order. `None` when the file doesn't read as one, or when its chunks name
 /// every language or none of the known ones: nothing to narrow.
 pub fn source_languages(chunk_dat: &[u8]) -> Option<Vec<&'static str>> {
-    let le16 = |at: usize| u16::from_le_bytes([chunk_dat[at], chunk_dat[at + 1]]);
+    let chunks = source_chunk_count(chunk_dat)? as usize;
     let le32 = |at: usize| u32::from_le_bytes(chunk_dat[at..at + 4].try_into().unwrap()) as usize;
-    if chunk_dat.len() < 0x100
-        || &chunk_dat[..4] != b"plgx"
-        || (le16(4), le16(6)) != (0x1000, 0)
-        || le32(0x10) != chunk_dat.len()
-    {
-        return None;
-    }
-    let chunks = le16(0x0a) as usize;
     let (at, size) = (le32(0xc0), le32(0xc4));
     if chunks == 0 || size != chunks * 0x20 || at < 0x100 || at.checked_add(size)? > chunk_dat.len()
     {

@@ -70,8 +70,7 @@ pub struct BuildRequest {
     pub language: Option<String>,
     /// Read the game through this instead of as it is on disk: the engine's "unpack the asset
     /// packs" hands back a packed game's files as plain files, decoded as the package is
-    /// written. Everything after it (the checks, the `ampr_emu.index` made from the files
-    /// packaged, the plan) sees only what it gives.
+    /// written. Everything after it (the checks, the plan) sees only what it gives.
     pub reader: Option<SourceReader>,
     /// How many threads compress the image: `None` (or `Some(0)`) uses every core, and a cap
     /// above the core count is the core count. A cap leaves the rest of the machine usable while
@@ -439,8 +438,7 @@ pub enum Origin {
     Rewritten,
     /// A malformed executable served repaired (see [`self_repair`]); its size may differ.
     Repaired,
-    /// Made by the build: `ampr_emu.index` for a libSceAmpr title (in place of the source's
-    /// own, if it has one), `sce_sys/keystone` when the source has none.
+    /// Made by the build: `sce_sys/keystone` when the source has none.
     Generated,
 }
 
@@ -789,6 +787,31 @@ fn prepare_with(
             f.size = repair.new_size(f.size);
         }
     }
+    // A dump whose param.json says sdkVersion 0 gets the one its executable's version records name.
+    let eboot_at = source::sdk_version_unset(&param_json)
+        .then(|| checked.iter().position(|&i| files[i].path == "eboot.bin"))
+        .flatten();
+    let filled = eboot_at
+        .and_then(|at| {
+            let f = &files[checked[at]];
+            let size = repairs
+                .get(&f.path)
+                .map_or(f.size, |(_, original)| *original);
+            let mut read = |offset: u64, len: usize| tree.read_range(&f.path, offset, len);
+            self_repair::sdk_version(&heads[at], size, &mut read)
+        })
+        .and_then(|v| {
+            source::sdk_version_rewrite(&param_json, v, request.firmware.is_none()).map(|r| (v, r))
+        });
+    let param_json = match filled {
+        Some((v, rewritten)) => {
+            progress(&format!(
+                "sdkVersion 0 in param.json: set to 0x{v:016X} from eboot.bin's version records"
+            ));
+            rewritten
+        }
+        None => param_json,
+    };
     check_cancel(control)?;
     files_done(control, Stage::Check, total, total);
     // The declared size class, from everything but `param.json` itself.
@@ -887,13 +910,35 @@ fn prepare_with(
     )
     .unwrap_or_default();
     let game_languages = cnt_write::game_languages(&own_scenario, &param_json);
+    let chunk_dat = source::read_small(tree, "sce_sys/playgo-chunk.dat", 1 << 20).ok();
+    // The default count means the game's own: games ask PlayGo about chunk ids past 0 (issue #87).
+    let mut prepared_request = request.clone();
+    if request.playgo_chunks == crate::playgo::DEFAULT_CHUNKS
+        && !(request.env_overrides && std::env::var_os("PS5UPLOAD_FPKG_CHUNKS").is_some())
+    {
+        if let Some(n) = chunk_dat
+            .as_deref()
+            .and_then(crate::playgo::source_chunk_count)
+        {
+            let used = n.min(crate::playgo::MAX_CHUNKS);
+            if used < n {
+                progress(&format!(
+                    "the game's playgo-chunk.dat has {n} chunks; a package holds at most {used}"
+                ));
+            }
+            progress(&format!(
+                "PlayGo: {used} chunks, as the game's playgo-chunk.dat (equal slices)"
+            ));
+            prepared_request.playgo_chunks = used;
+        }
+    }
     // No scenario of the game's own naming fewer than all 31, but a chunk table of its own that
     // does (`playgo::source_languages`): those languages, the default kept where it is one.
     let game_languages = match game_languages {
         Some(g) if g.supported.len() < cnt_write::SCENARIO_LANGUAGES.len() => Some(g),
-        other => match source::read_small(tree, "sce_sys/playgo-chunk.dat", 1 << 20)
-            .ok()
-            .and_then(|b| crate::playgo::source_languages(&b))
+        other => match chunk_dat
+            .as_deref()
+            .and_then(crate::playgo::source_languages)
         {
             Some(supported) => {
                 let default = [other.as_ref().map(|g| g.default), Some("en-US")]
@@ -944,17 +989,10 @@ fn prepare_with(
     files.retain(|f| !container_only_file(f));
     let time = request.time.unwrap_or_else(now);
     check_cancel(control)?;
-    // A libSceAmpr title looks its files up through `ampr_emu.index` at the image root (see
-    // `ampr_index`), and `ampr_emu` trusts its sizes. It is always generated from exactly the
-    // files packaged: a dump's own copy lists the folder as it was, before the param.json
-    // rewrite, executable repairs, left-out files and the icons the container carries. An
-    // packed source's is the exception (`source::packed_kind`, LZ4 or zstd packs): it lists the
-    // files inside the packs, which are not on disk to list, so it goes in byte for byte.
+    // A packed source's index lists the files inside its packs, which are not on disk to list, so
+    // it goes in byte for byte; any other source's is left out, ampr-emu-ng builds its own.
     let mut generated: std::collections::HashMap<String, Vec<u8>> =
         std::collections::HashMap::new();
-    let dump_index = files
-        .iter()
-        .any(|f| f.path.eq_ignore_ascii_case(AMPR_INDEX));
     if let Some(packs) = source::packed_kind(tree)? {
         let at = files
             .iter()
@@ -977,29 +1015,14 @@ fn prepare_with(
         progress(&format!(
             "keeping the {packs}-packed game's {AMPR_INDEX}: it has to match the packs"
         ));
-    } else if dump_index || readiness.imports_ampr {
+    } else {
+        let before = files.len();
         files.retain(|f| !f.path.eq_ignore_ascii_case(AMPR_INDEX));
-        let mut listed: Vec<(String, u64)> =
-            files.iter().map(|f| (f.path.clone(), f.size)).collect();
-        // The plan adds a keystone when the source has none; it is in the image, so listed.
-        if !files.iter().any(|f| f.path == plan::KEYSTONE) {
-            listed.push((plan::KEYSTONE.to_string(), plan::KEYSTONE_LEN));
+        if files.len() != before {
+            progress(&format!(
+                "leaving out {AMPR_INDEX}: ampr-emu-ng builds its own"
+            ));
         }
-        let index = crate::ampr_index::build(&listed, time.0).map_err(crate::Error::Format)?;
-        progress(&format!(
-            "{} {AMPR_INDEX} for libSceAmpr ({} files)",
-            if dump_index {
-                "regenerating"
-            } else {
-                "generating"
-            },
-            listed.len()
-        ));
-        files.push(SourceFile {
-            path: AMPR_INDEX.to_string(),
-            size: index.len() as u64,
-        });
-        generated.insert(AMPR_INDEX.to_string(), index);
     }
     // A plaintext package carries the marker where a native one carries its random seed, so the
     // slot and the mode can never disagree and `request.seed` only has meaning in the native mode.
@@ -1108,7 +1131,7 @@ fn prepare_with(
         .collect();
     empty_dirs.sort();
     Ok(Prepared {
-        request: request.clone(),
+        request: prepared_request,
         plan,
         sizes,
         param_json,

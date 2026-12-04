@@ -1021,7 +1021,7 @@ fn the_runtime_rule() {
         ampr_emu
     );
 
-    // A `.pkg` leaves it out, and its fresh index doesn't list it.
+    // A `.pkg` leaves it out, and carries no index at all (ampr-emu-ng builds its own).
     let pkg = root.join("plain.pkg");
     let (events, result) = run(request(&src, Format::Pkg, &pkg));
     result.unwrap();
@@ -1033,17 +1033,13 @@ fn the_runtime_rule() {
     assert_eq!(facts.runtime, "none");
     let out = root.join("plain.pkg.dir");
     std::fs::create_dir(&out).unwrap();
-    run(ConvertRequest {
+    let err = run(ConvertRequest {
         extract: vec!["ampr_emu.index".into()],
         ..request(&pkg, Format::Folder, &out)
     })
     .1
-    .unwrap();
-    let listed = index_paths(&out);
-    assert!(
-        !listed.iter().any(|(p, _)| p.starts_with("fakelib/")),
-        "{listed:?}"
-    );
+    .unwrap_err();
+    assert!(err.contains("ampr_emu.index is not in the game"), "{err}");
     // A packed game goes into a `.pkg` unpacked, without being asked (issue #73).
     let pkg = root.join("packed.pkg");
     let (events, result) = run(request(&packed, Format::Pkg, &pkg));
