@@ -23,6 +23,7 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
                          [--kraken fast|balanced|smallest|stored]
                          [--level 0..9] [--lz4-unpack | --lz4-pack]
                          [--lz4-level 0|3..12] [--keep-ampr-emu]
+                         [--patch-base <base.pkg>] [--strip-dlc-emu]
        ps5-dump-forge convert <game> --to pkg --dlc <content id>... [-o <folder>]
        ps5-dump-forge convert <source> --to folder|exfat|ffpkg|ffpfs|ffpfsc --zstd-pack
                          [--zstd-level 1..22]
@@ -30,6 +31,7 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
        ps5-dump-forge convert <zstd_packed> --to <format> --zstd-unpack
        ps5-dump-forge edit <image> [--add <from>:<to>]... [--delete <path>]...
                          [--rename <from>:<to>]... [--mkdir <path>]... [--rebuild] [--check]
+                         [--kraken fast|balanced|smallest|stored]
                          [--restore-metadata [--metadata-url <url>] [--original-runtime]]
        ps5-dump-forge serve [--port N] --root <dir> [--root <dir>]...
        ps5-dump-forge update [--install]
@@ -65,13 +67,17 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
             once the output is verified and in place, delete the source (every part of a
             multi-part archive) as the app's Delete does; if it can't, the source stays and
             the job still succeeds (a source kept: <reason> check line)
+  --patch-base <base.pkg>
+            with a patch .pkg (LIH) as the source: the package it was made from; the
+            whole updated game is converted (every base block is checked against its SHA3)
   --restore-metadata
             with convert: the output gets Sony's metadata for this version where the game's
             differs (needs the internet); the source is not changed. When that fails, a warning
             and the conversion goes on as it is
   --level   with --to ffpfsc: zlib level, 0 (store) to 9 (smallest), default 6
-  --kraken  with --to pkg: compression level (default fast). balanced and smallest make a
-            package ~2.6% smaller but take ~6x and ~9x longer, every core busy throughout;
+  --kraken  with --to pkg: compression level (default smallest, fast on the PS5). Smallest is the
+            closest to Sony's level 7 (no preset equals it); balanced and smallest make a
+            package ~2.6% smaller than fast but take ~6x and ~9x longer, every core busy;
             stored compresses nothing (a far larger package), for a console that refuses
             to start a compressed one
   --lz4-pack
@@ -118,6 +124,10 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
   --mkdir   with edit: a new empty game folder (parents created too)
   --rebuild with edit on an image: write a new image from the source plus the edits beside it,
             then rename it over the source, instead of editing the image in place
+  --kraken  with edit --rebuild of a .pkg: the compression level, as with convert
+  --strip-dlc-emu
+            with --to pkg: leave the DLC emulator out of a game's package (dlc_emu.ini, its
+            fakelib modules and the DLC folders); build the DLC with Workbench's DLC packages
   --check   with edit: report whether the edits fit, in place or rebuilt (EditCheck JSON on
             stdout); exits 1 when the mode the command would run doesn't. Nothing is edited,
             but an interrupted edit's undo journal beside the image is settled first
@@ -208,6 +218,8 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
     let (mut zstd_pack, mut zstd_level, mut zstd_unpack) = (false, None, false);
     let mut pack_profile = None;
     let mut dlc = Vec::new();
+    let mut patch_base = None;
+    let mut strip_dlc_emu = false;
     let mut password_stdin = false;
     while let Some(arg) = args.next() {
         let mut value = |flag: &str| args.next().ok_or(format!("{flag} needs a value"));
@@ -220,6 +232,8 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
             "--full-verify" => full_verify = true,
             "--delete-source" => delete_source = true,
             "--restore-metadata" => restore_metadata = true,
+            "--strip-dlc-emu" => strip_dlc_emu = true,
+            "--patch-base" => patch_base = Some(PathBuf::from(value("--patch-base")?)),
             "--to" => to = Some(parse_format(&text(value("--to")?)?)?),
             "--inner" => inner = Some(parse_format(&text(value("--inner")?)?)?),
             "--level" => {
@@ -231,15 +245,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                         .ok_or("--level takes 0 through 9")?,
                 )
             }
-            "--kraken" => {
-                kraken_level = Some(match text(value("--kraken")?)?.as_str() {
-                    "fast" => KrakenLevel::Fast,
-                    "balanced" => KrakenLevel::Balanced,
-                    "smallest" => KrakenLevel::Smallest,
-                    "stored" => KrakenLevel::Stored,
-                    _ => return Err("--kraken takes fast, balanced, smallest or stored".into()),
-                })
-            }
+            "--kraken" => kraken_level = Some(parse_kraken(&text(value("--kraken")?)?)?),
             "--lz4-unpack" => lz4_unpack = true,
             "--lz4-pack" => lz4_pack = true,
             "--lz4-level" => {
@@ -388,6 +394,8 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                     check: false,
                     compare: None,
                     leave_out: Vec::new(),
+                    patch_base,
+                    strip_dlc_emu,
                 },
                 password_stdin,
             })
@@ -422,10 +430,21 @@ fn parse_serve(mut args: impl Iterator<Item = OsString>) -> Result<Cli, String> 
     Ok(Cli::Serve { port, roots })
 }
 
+fn parse_kraken(v: &str) -> Result<KrakenLevel, String> {
+    Ok(match v {
+        "fast" => KrakenLevel::Fast,
+        "balanced" => KrakenLevel::Balanced,
+        "smallest" => KrakenLevel::Smallest,
+        "stored" => KrakenLevel::Stored,
+        _ => return Err("--kraken takes fast, balanced, smallest or stored".into()),
+    })
+}
+
 fn parse_edit(mut args: impl Iterator<Item = OsString>) -> Result<Cli, String> {
     let (mut rebuild, mut check, mut edits, mut positional) =
         (false, false, Vec::new(), Vec::new());
     let (mut restore, mut url, mut original_runtime) = (false, None, false);
+    let mut kraken = None;
     while let Some(arg) = args.next() {
         let mut value = |flag: &str| args.next().ok_or(format!("{flag} needs a value"));
         let text = |v: OsString| v.into_string().map_err(|_| "option values must be text");
@@ -435,6 +454,7 @@ fn parse_edit(mut args: impl Iterator<Item = OsString>) -> Result<Cli, String> {
             "--json" => {}
             "--rebuild" => rebuild = true,
             "--check" => check = true,
+            "--kraken" => kraken = Some(parse_kraken(&text(value("--kraken")?)?)?),
             "--restore-metadata" => restore = true,
             "--metadata-url" => url = Some(text(value("--metadata-url")?)?),
             "--original-runtime" => original_runtime = true,
@@ -491,10 +511,14 @@ fn parse_edit(mut args: impl Iterator<Item = OsString>) -> Result<Cli, String> {
         return Err("--check doesn't download: run it without --restore-metadata".into());
     }
     let format = format_of(&image);
+    if kraken.is_some() && !(rebuild && format == Format::Pkg) {
+        return Err("--kraken goes with --rebuild of a .pkg".into());
+    }
     Ok(Cli::Edit {
         request: ConvertRequest {
             edits,
             edit_rebuild: rebuild,
+            kraken_level: kraken.unwrap_or_default(),
             recover_metadata: restore.then_some(MetadataRecovery {
                 url,
                 original_runtime,
@@ -539,6 +563,8 @@ fn base_request(source: PathBuf, format: Format) -> ConvertRequest {
         check: false,
         compare: None,
         leave_out: Vec::new(),
+        patch_base: None,
+        strip_dlc_emu: false,
     }
 }
 

@@ -4,7 +4,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, buildable, errorText, type ConvertRequest, type EstimateKind, type InspectFile, type Inspection, type JobId, type KrakenLevel, type PackEstimate } from "../api";
 import { LEVEL_OF, size, TARGETS } from "./formats";
-import { classify, Dots, isNas, isWithin, onDeleted, Prose, type SourceSelection, SourceCard, useFreeSpace, usePeerPath } from "../common";
+import { classify, Dots, isNas, isWithin, onDeleted, Prose, type SourceSelection, SourceCard, useFreeSpace, useKrakenLevel, usePeerPath } from "../common";
 import { dateTime, useMessages } from "../i18n";
 import { Icon } from "../icons";
 import { jobType, type Action, type Job } from "../jobs";
@@ -27,6 +27,7 @@ const KRAKEN_LEVEL: Record<KrakenLevel, number> = { stored: 0, fast: 1, balanced
 
 /** What core's `pack_estimate` compresses for this build: the packs made, else the whole tree for an fpkg or ffpfsc. */
 function estimateOf(
+  krakenLevel: KrakenLevel,
   d: { packKind: string | null; unpackKind: string | null; format: string },
   p: PacksState,
 ): { kind: EstimateKind; level: number; unpack: boolean; sizeOnly?: boolean } | null {
@@ -34,7 +35,7 @@ function estimateOf(
   // ponytail: no estimate with custom rules (they pick other files); pass the profile to `pack_estimate` if that matters.
   if ((d.packKind === "zstd" || d.packKind === "lz4") && p.rules !== null) return null;
   if (d.packKind === "zstd" || d.packKind === "lz4") return { kind: d.packKind, level: LEVEL_OF[d.packKind][p.levels[d.packKind]], unpack: false };
-  if (d.format === "pkg") return { kind: "kraken", level: KRAKEN_LEVEL[p.krakenLevel], unpack };
+  if (d.format === "pkg") return { kind: "kraken", level: KRAKEN_LEVEL[krakenLevel], unpack };
   if (d.format === "ffpfsc") return { kind: "zlib", level: p.ffpfscLevel, unpack };
   // An unpack into a target that doesn't compress needs only the decoded size. ponytail: zlib 0 still samples 64 MiB.
   if (unpack) return { kind: "zlib", level: 0, unpack, sizeOnly: true };
@@ -364,9 +365,11 @@ export function Build(props: {
   // A source into its own format (pkg -> pkg, an image rebuilt) keeps about its size: nothing to estimate.
   // Stored (Kraken stored, zlib 0) is no longer "about the same": every block is raw, so it is estimated.
   const p0 = states["packs"] as PacksState;
-  const stored = (derived.format === "pkg" && p0.krakenLevel === "stored") || (derived.format === "ffpfsc" && p0.ffpfscLevel === 0);
+  // Called every render: a hook can't sit behind `??`.
+  const krakenLevel = useKrakenLevel(p0.krakenLevel);
+  const stored = (derived.format === "pkg" && krakenLevel === "stored") || (derived.format === "ffpfsc" && p0.ffpfscLevel === 0);
   const same = !!ins && ins.kind === derived.format && derived.unpackKind === null && derived.packKind === null && ins.file_bytes != null && !stored;
-  const want = ins && source && !same ? estimateOf(derived, states["packs"] as PacksState) : null;
+  const want = ins && source && !same ? estimateOf(krakenLevel, derived, states["packs"] as PacksState) : null;
   const wantKey = want && source ? JSON.stringify([source, want.kind, want.level, want.unpack, password]) : null;
   const [estimate, setEstimate] = useState<{ key: string; value: PackEstimate | null } | null>(null);
   const estimateSeq = useRef(0);
@@ -549,6 +552,12 @@ export function Build(props: {
                   <button type="button" className="small" onClick={() => props.openWorkbench("edit", source)}>
                     <Icon name="pencil" />
                     {t.openInEdit}
+                  </button>
+                )}
+                {ins?.patch && source && (
+                  <button type="button" className="small" onClick={() => props.openWorkbench("patch", source)}>
+                    <Icon name="package" />
+                    {wb.tools.patch.name}
                   </button>
                 )}
               </div>

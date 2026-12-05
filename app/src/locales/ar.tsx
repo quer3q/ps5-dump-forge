@@ -572,14 +572,14 @@ const ar: Messages = {
     levels: { fast: "سريع", medium: "متوسط", max: "أقصى" },
     levelNotes: {
       zstd: {
-        fast: { tone: "good", text: "مستحسن. ZSTD 5: سريع، وحجم جيد." },
-        medium: { text: "ZSTD 9: أصغر، وأبطأ." },
-        max: { text: "ZSTD 19: الأصغر؛ أبطأ بكثير، وذاكرة أكثر." },
+        fast: { text: "ZSTD 5. سريع، وحجم جيد. الافتراضي." },
+        medium: { text: "ZSTD 9. أصغر، وأبطأ." },
+        max: { text: "ZSTD 19. الأصغر؛ أبطأ بكثير، وذاكرة أكثر." },
       },
       lz4: {
-        fast: { tone: "good", text: "مستحسن. LZ4 الافتراضي: الأسرع." },
-        medium: { text: "LZ4 HC 9: أصغر، وأبطأ." },
-        max: { text: "LZ4 HC 12: الأصغر، والأبطأ." },
+        fast: { text: "LZ4 الافتراضي. الأسرع. الافتراضي." },
+        medium: { text: "LZ4 HC 9. أصغر، وأبطأ." },
+        max: { text: "LZ4 HC 12. الأصغر، والأبطأ." },
       },
     },
     freshIndex: (state: "stale" | "damaged" | "missing") =>
@@ -829,26 +829,13 @@ const ar: Messages = {
   // target.tsx
   target: {
     kraken: {
-      fast: { label: "سريع", note: { tone: "good", text: "مستحسن. أسرع بناء." } },
-      balanced: {
-        label: "متوازن",
-        note: {
-          text: "أصغر من «سريع» بنحو 2.6%، لكن الضغط يستغرق نحو 6 أضعاف الوقت، مع انشغال كل الأنوية طوال الوقت.",
-        },
-      },
-      smallest: {
-        label: "الأصغر",
-        note: {
-          text: "أصغر من «سريع» بنحو 2.7%، لكن الضغط يستغرق نحو 9 أضعاف الوقت، مع انشغال كل الأنوية طوال الوقت.",
-        },
-      },
-      stored: {
-        label: "دون ضغط",
-        note: {
-          text: "تكون الحزمة بحجم اللعبة تقريبًا. جرّبه إذا ثُبّتت حزمة مضغوطة لكنها لم تبدأ (أُبلغ عن ذلك على البرنامج الثابت 8.60 و10.40).",
-        },
-      },
+      fast: { label: "سريع", note: { text: `أسرع بناء. الافتراضي على ${iso("PS5")}.` } },
+      balanced: { label: "متوازن", note: { text: "أصغر بنحو 2.6%، وأبطأ بنحو 6 أضعاف." } },
+      smallest: { label: "الأصغر", note: { text: `أصغر بنحو 2.7%، وأبطأ بنحو 9 أضعاف. الأقرب إلى المستوى 7 في ${iso("Sony")}. الافتراضي على الحاسوب.` } },
+      stored: { label: "دون ضغط", note: { text: "دون ضغط. لحزمة تُثبَّت لكنها لا تبدأ." } },
     },
+    zlibHint: (n: number) =>
+      n === 0 ? "المستوى 0: تُخزَّن كل الكتل كما هي." : n === 6 ? "المستوى 6: الافتراضي." : n < 6 ? `المستوى ${n}: أسرع، وأكبر قليلًا.` : `المستوى ${n}: أصغر، وأبطأ.`,
     imageInside: "الصورة الداخلية",
     imageInsideLabel: "الصورة داخل ffpfsc",
     compressionLevel: "مستوى الضغط",
@@ -858,6 +845,7 @@ const ar: Messages = {
     deleteSource: "حذف المصدر",
     deleteSourceHint: "لا يمكن التراجع. لا يُحذف المصدر إلا بعد نجاح التحويل.",
     deleteSourceNas: "لا يمكن حذف لعبة على NAS من هنا.",
+    deleteSourceStrip: "غير متاح أثناء استبعاد محاكي DLC: المصدر يحوي النسخة الوحيدة من بيانات DLC.",
     separator: "لا يمكن أن يحتوي الاسم على فاصل مجلدات؛ استخدم «تغيير» لاختيار المجلد.",
     badName: "لا يمكن أن يكون الاسم فارغًا أو أن يبدأ بنقطة أو ينتهي بنقطة أو مسافة أو أن يحتوي على محارف تحكم.",
     tooLong: (bytes, max, folder) =>
@@ -1137,10 +1125,44 @@ const ar: Messages = {
         line: `حزمة FPKG منفصلة لكل DLC في ${iso("dlc_emu.ini")}. تبقى اللعبة كما هي.`,
         empty: "اختر لعبة لبناء حزم DLC الخاصة بها.",
       },
+      patch: {
+        name: "تطبيق التصحيح",
+        line: "حزمة تصحيح ولعبتها الأساسية، تُبنيان في اللعبة المحدَّثة.",
+        empty: `اختر حزمة تصحيح (${iso(".pkg")}) لتطبيقها على لعبتها الأساسية.`,
+      },
     },
     /** The Queue's tags of a Dump check and a Compare job. */
+    patchTag: "تصحيح",
     checkTag: "فحص اللعبة",
     compareTag: "المقارنة",
+  },
+  // workbench/Patch.tsx: the Apply patch tool
+  wbPatch: {
+    heading: "اللعبة الأساسية",
+    lead: `الحزمة الأساسية التي صُنع منها هذا التصحيح: اللعبة نفسها، بالإصدار الذي سبق التحديث. يحتوي التصحيح على ما تغيّر فقط؛ ويُقرأ الباقي من الحزمة الأساسية.`,
+    pick: `اختيار ${iso(".pkg")} الأساسي`,
+    pickTitle: `${iso(".pkg")} الخاص باللعبة الأساسية`,
+    changeBase: "تغيير",
+    pickFirst: "اختر الحزمة الأساسية أولًا",
+    isPatch: `هذه الحزمة هي نفسها تصحيح؛ والأساس هو ${iso(".pkg")} الخاص باللعبة نفسها.`,
+    otherGame: (base: string, patch: string) => `هذه الحزمة هي ${iso(base)} وليست ${iso(patch)}: يُطبَّق التصحيح على لعبته فقط.`,
+    noContentId: `ليس لهذه الحزمة ${iso("Content ID")}.`,
+    onDevice: "يجب أن تكون الحزمة الأساسية على هذا الجهاز.",
+    baseLine: (title: string, id: string, version: string) => `${iso(title)} · ${iso(id)} · ${iso(version)}`,
+    target: "الصيغة",
+    output: "الناتج",
+    outputPending: "جارٍ تسمية الناتج…",
+    pickOutput: "مجلد الحزمة الجديدة",
+    sumBuilds: (title: string, version: string) => `يبني ${iso(title)} ${iso(version)} من التصحيح وحزمته الأساسية.`,
+    space: (free: string | null, dir: string) =>
+      free === null ? null : (
+        <>
+          متاح {iso(free)} في <span className="path">{iso(dir)}</span>. حجم التصحيح نفسه غير معروف قبل المهمة.
+        </>
+      ),
+    go: "تطبيق التصحيح",
+    running: "جارٍ تطبيق التصحيح",
+    failed: (why: string) => `فشل التصحيح: ${iso(why)}`,
   },
   // workbench/Dlc.tsx: the DLC packages tool
   wbDlc: {
@@ -1504,7 +1526,6 @@ const ar: Messages = {
     ),
     choices: { none: "بلا", zstd: "ZSTD", lz4: "LZ4" },
     levelLabel: (level: string, engine: string, n: number) => `${level}، ${engine} ${n}`,
-    levelTip: (engine: string, n: number, note: string) => `${engine} ${n}. ${note}`,
     sumKeepZstd: "تُبقى حزم ZSTD بايتًا ببايت.",
     sumKeepLz4: "تُبقى حزم LZ4 بايتًا ببايت.",
     sumKeepPlain: "لا تُنشأ حزم: تُحوَّل ملفات اللعبة كما هي.",
@@ -1521,6 +1542,9 @@ const ar: Messages = {
     ngSame: (v: string) => `يُبقى ${iso(`ampr-emu-ng${v}`)} الخاص باللعبة.`,
     pkgNoRuntime: "تُستبعد بيئة تشغيل AMPR من FPKG: يوفّرها مُحمِّل الجهاز.",
     recommended: "موصى به",
+    stripDlcEmu: "استبعاد مُحاكي DLC",
+    stripDlcEmuHint: `يستبعد ${iso("dlc_emu.ini")} ووحدات مُحاكي DLC في ${iso("fakelib")} ومجلدات DLC. ابنِ حزم DLC من «حزم DLC» في ${iso("Workbench")}.`,
+    stripDlcEmuSummary: "يُستبعد مُحاكي DLC ومجلدات DLC.",
     resultTitle: "تقريبًا، بعد البناء",
     resultNow: "اللعبة الآن",
     resultCustomRules: "قواعد مخصصة: بلا تقدير",

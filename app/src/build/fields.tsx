@@ -1,11 +1,12 @@
 // Build's own setting fields: target.tsx's without their notes (explanations in tooltips only).
 
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { InnerFormat, KrakenLevel } from "../api";
 import { basename, FormatPicker, PathLine } from "../common";
 import { pick } from "../api";
 import { useMessages } from "../i18n";
 import { Icon, type IconName } from "../icons";
-import { LEVEL_OF, type Engine, type PackLevel } from "./formats";
+import { type Engine, type PackLevel } from "./formats";
 
 const PACK_LEVELS: PackLevel[] = ["fast", "medium", "max"];
 const PACK_ICON: Record<PackLevel, IconName> = { fast: "bolt", medium: "scale", max: "compress" };
@@ -13,17 +14,41 @@ const KRAKEN_LEVELS: KrakenLevel[] = ["fast", "balanced", "smallest", "stored"];
 const KRAKEN_ICON: Record<KrakenLevel, IconName> = { fast: "bolt", balanced: "scale", smallest: "compress", stored: "file" };
 const INNER_FORMATS: InnerFormat[] = ["exfat", "ffpkg", "ffpfs"];
 
-/** A compression level's tone: fast green, the middle one yellow, the smallest red, stored gray. */
+/** A level's tone by package size: smallest green, the middle teal, quickest amber, stored gray. */
 const TONE: Record<PackLevel | KrakenLevel, string> = {
-  fast: "b-green",
-  medium: "b-yellow",
-  balanced: "b-yellow",
-  max: "b-red",
-  smallest: "b-red",
-  stored: "b-gray",
+  fast: "lv-amber",
+  medium: "lv-teal",
+  balanced: "lv-teal",
+  max: "lv-green",
+  smallest: "lv-green",
+  stored: "lv-gray",
 };
+const ZLIB_TONE = (n: number) => (n === 0 ? "lv-gray" : n <= 3 ? "lv-amber" : n <= 6 ? "lv-teal" : "lv-green");
 
-/** A labelled row of level chips (one pressed). */
+/** The callout's bubble: `x` is the anchor's centre from the row's left edge (null: no arrow, the anchor isn't on the
+ *  row right above it); the arrow points at it, the bubble stays inside the row. */
+function useCallout(row: RefObject<HTMLElement | null>, bubble: RefObject<HTMLElement | null>, x: () => number | null, deps: unknown[]) {
+  useLayoutEffect(() => {
+    const place = () => {
+      const r = row.current, b = bubble.current;
+      if (!r || !b) return;
+      const at = x();
+      b.classList.toggle("no-arrow", at === null);
+      b.style.maxWidth = `${r.clientWidth}px`;
+      const left = at === null ? 0 : Math.max(0, Math.min(at - b.offsetWidth / 2, r.clientWidth - b.offsetWidth));
+      b.style.marginLeft = `${left}px`;
+      if (at !== null) b.style.setProperty("--ax", `${Math.max(14, Math.min(at - left, b.offsetWidth - 14))}px`);
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(row.current!);
+    if (bubble.current) ro.observe(bubble.current);
+    return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+}
+
+/** A labelled row of level chips (one pressed) and a callout with the shown level's hint. */
 function LevelRow<T extends PackLevel | KrakenLevel>(props: {
   label: string;
   groupLabel: string;
@@ -32,28 +57,54 @@ function LevelRow<T extends PackLevel | KrakenLevel>(props: {
   onChange: (v: T) => void;
   icon: (v: T) => IconName;
   text: (v: T) => string;
-  tip?: (v: T) => string;
+  hint: (v: T) => string;
 }) {
+  const id = useId();
+  const [focus, setFocus] = useState<T | null>(null);
+  const row = useRef<HTMLDivElement>(null);
+  const bubble = useRef<HTMLSpanElement>(null);
+  const chips = useRef<(HTMLButtonElement | null)[]>([]);
+  const shown = focus ?? props.value;
+  useCallout(
+    row,
+    bubble,
+    () => {
+      const c = chips.current[props.options.indexOf(shown)];
+      const last = chips.current[chips.current.length - 1];
+      // Chips wrapped onto more rows: an arrow from under the last row would point at the wrong chip.
+      if (!c || (last && c.offsetTop < last.offsetTop)) return null;
+      return c.offsetLeft + c.offsetWidth / 2;
+    },
+    [shown, props.hint(shown)],
+  );
   return (
-    <div className="b-field">
+    <div className="b-field b-lvrow" ref={row}>
       <span className="label" aria-hidden="true">
         {props.label}
       </span>
       <div className="b-chips" role="group" aria-label={props.groupLabel}>
-        {props.options.map((v) => (
+        {props.options.map((v, i) => (
           <button
             key={v}
+            ref={(el) => {
+              chips.current[i] = el;
+            }}
             type="button"
             className={`b-chip b-lv ${TONE[v]}`}
             aria-pressed={props.value === v}
-            title={props.tip?.(v)}
+            aria-describedby={id}
             onClick={() => props.onChange(v)}
+            onFocus={() => setFocus(v)}
+            onBlur={() => setFocus(null)}
           >
             <Icon name={props.icon(v)} />
             {props.text(v)}
           </button>
         ))}
       </div>
+      <span id={id} ref={bubble} className={`b-callout ${TONE[shown]}`} aria-live="polite">
+        {props.hint(shown)}
+      </span>
     </div>
   );
 }
@@ -62,7 +113,6 @@ function LevelRow<T extends PackLevel | KrakenLevel>(props: {
 export function PackLevelField(props: { engine: Engine; value: PackLevel; onChange: (l: PackLevel) => void }) {
   const p = useMessages().pack;
   const t = useMessages().target;
-  const bm = useMessages().build;
   return (
     <LevelRow
       label={t.compression}
@@ -72,7 +122,7 @@ export function PackLevelField(props: { engine: Engine; value: PackLevel; onChan
       onChange={props.onChange}
       icon={(l) => PACK_ICON[l]}
       text={(l) => p.levels[l]}
-      tip={(l) => bm.levelTip(props.engine === "zstd" ? "ZSTD" : "LZ4", LEVEL_OF[props.engine][l], p.levelNotes[props.engine][l].text)}
+      hint={(l) => p.levelNotes[props.engine][l].text}
     />
   );
 }
@@ -89,32 +139,54 @@ export function KrakenLevelField(props: { value: KrakenLevel; onChange: (l: Krak
       onChange={props.onChange}
       icon={(l) => KRAKEN_ICON[l]}
       text={(l) => t.kraken[l].label}
-      tip={(l) => t.kraken[l].note.text}
+      hint={(l) => t.kraken[l].note.text}
     />
   );
 }
 
-/** ffpfsc: the zlib level slider. */
+/** ffpfsc: the zlib level slider, tinted by zone, its hint in a callout under the thumb. */
 export function ZlibLevelField(props: { value: number; onChange: (n: number) => void }) {
   const t = useMessages().target;
+  const id = useId();
+  const row = useRef<HTMLDivElement>(null);
+  const bubble = useRef<HTMLSpanElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const thumb = 22; // the webkit thumb's width: keep equal to the `.b-zl` thumb rule in build.css
+  const f = props.value / 9;
+  const hint = t.zlibHint(props.value);
+  useCallout(
+    row,
+    bubble,
+    () => {
+      const i = input.current!, rtl = getComputedStyle(i).direction === "rtl";
+      return i.offsetLeft + thumb / 2 + (rtl ? 1 - f : f) * (i.offsetWidth - thumb);
+    },
+    [props.value, hint],
+  );
   return (
-    <div className="field inner">
-      <label className="label range-label" htmlFor="b-ffpfsc-level">
+    <div className={`field inner b-zl ${ZLIB_TONE(props.value)}`} ref={row}>
+      <label className="label range-label" htmlFor={`${id}-r`}>
         <span>{t.compressionLevel}</span>
         <span className="range-value" aria-hidden="true">
           {props.value}
         </span>
       </label>
       <input
-        id="b-ffpfsc-level"
+        id={`${id}-r`}
+        ref={input}
         type="range"
         className="range"
         min={0}
         max={9}
         step={1}
         value={props.value}
+        style={{ "--pct": `calc(${thumb / 2}px + ${f} * (100% - ${thumb}px))` } as CSSProperties}
+        aria-describedby={id}
         onChange={(e) => props.onChange(Number(e.target.value))}
       />
+      <span id={id} ref={bubble} className="b-callout" aria-live="polite">
+        {hint}
+      </span>
     </div>
   );
 }

@@ -3,9 +3,10 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { api, errorText, prettyBytes, prettyDuration, runtimePlatform, type ConvertRequest, type RuntimePlatform, type EditCheck, type Format, type Inspection } from "./api";
+import { KrakenLevelField } from "./build/fields";
+import { api, errorText, prettyBytes, prettyDuration, type ConvertRequest, type RuntimePlatform, type KrakenLevel, type EditCheck, type Format, type Inspection } from "./api";
 import type { SummaryLine } from "./build/steps";
-import { Modal, openOverlay } from "./common";
+import { Modal, openOverlay, usePlatform, useKrakenLevel } from "./common";
 import type { AddSource, Pending } from "./EditChanges";
 import { checkable, toEdits, type CoreEdit } from "./explorer";
 import { useMessages } from "./i18n";
@@ -26,7 +27,7 @@ export function hostPath(src: { path: string }, rel: string | null): string {
 }
 
 /** An edit job (`output` and `format` are ignored by core). */
-export function editRequest(source: string, kind: string, edits: CoreEdit[], rebuild: boolean): ConvertRequest {
+export function editRequest(source: string, kind: string, edits: CoreEdit[], rebuild: boolean, kraken?: KrakenLevel | null): ConvertRequest {
   return {
     source,
     format: kind as Format,
@@ -37,6 +38,8 @@ export function editRequest(source: string, kind: string, edits: CoreEdit[], reb
     full_verify: false,
     edits,
     edit_rebuild: kind !== "folder" && rebuild,
+    // A .pkg rebuild only; null: core's default for the device.
+    ...(kind === "pkg" && rebuild && kraken && { kraken_level: kraken }),
   };
 }
 
@@ -118,24 +121,6 @@ export function chosenMode(state: CheckState | null, current: boolean, kind: str
 const REBUILD_PS5_PKG = 26e6; // bytes/s: a .pkg's Kraken on a PS5
 const REBUILD_RATE: Record<RuntimePlatform, number> = { ps5: 60e6, host: 200e6 };
 
-let platformOnce: Promise<RuntimePlatform> | null = null;
-function usePlatform(): RuntimePlatform | null {
-  const [p, setP] = useState<RuntimePlatform | null>(null);
-  useEffect(() => {
-    let live = true;
-    (platformOnce ??= runtimePlatform()).then(
-      (v) => live && setP(v),
-      () => {
-        platformOnce = null; // the next mount asks again
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, []);
-  return p;
-}
-
 /** Issue #43: how long a rebuild takes, said before Apply. `size`: the game's bytes. */
 function rebuildTime(t: Messages["edit"], platform: RuntimePlatform | null, kind: string, size: number): string | null {
   if (size <= 0) return null;
@@ -165,6 +150,9 @@ export function ApplyCard(props: {
   current: boolean;
   want: Mode;
   onWant: (m: Mode) => void;
+  /** A .pkg rebuild's Kraken level; null: the device's default. */
+  level?: KrakenLevel | null;
+  onLevel?: (l: KrakenLevel) => void;
   onRetry: () => void;
   disabled?: boolean;
   /** The game's bytes, for the rebuild's time. */
@@ -181,13 +169,15 @@ export function ApplyCard(props: {
   extra?: ReactNode;
 }) {
   const t = useMessages().edit;
-  const platform = usePlatform();
   const { state, kind, n } = props;
+  const platform = usePlatform();
+  const level = useKrakenLevel(props.level ?? null);
   const shown = n > 0 && !props.wait;
   const lines: SummaryLine[] = n > 0 ? [{ text: t.pending(n) }] : [];
   let choice: ReactNode = null;
   let detail: ReactNode = null;
   let done = "";
+  let rebuilding = false;
   const slow = () => {
     const text = rebuildTime(t, platform, kind, props.size ?? 0);
     if (text) lines.push({ text, tone: "warn" });
@@ -228,6 +218,7 @@ export function ApplyCard(props: {
       choice = tag("red", t.cantApply);
       detail = <Lines lines={[...(c?.in_place ?? []), ...(kind === "folder" ? [] : (c?.rebuild ?? []))]} label={t.cantApply} />;
     } else if (m.inPlace && m.rebuild) {
+      rebuilding = props.want === "rebuild";
       done = props.want === "in_place" ? t.inPlace : t.rebuild;
       choice = (
         <div className="seg formats inner" role="radiogroup" aria-label={t.modeLabel}>
@@ -257,6 +248,7 @@ export function ApplyCard(props: {
       // Every reason but the room one, which the line says.
       const why = c ? (noRoom ? c.in_place.filter((l) => !l.includes("the changes need ")) : c.in_place) : [];
       const always = kind === "ffpfsc" || kind === "pkg";
+      rebuilding = true;
       choice = tag("red", t.rebuildNeeded);
       if (always) lines.push({ text: t.alwaysRebuilt });
       else if (noRoom) lines.push({ text: t.noRoom(need, free) });
@@ -272,6 +264,11 @@ export function ApplyCard(props: {
       left={
         n > 0 && (
           <>
+            {rebuilding && kind === "pkg" && props.onLevel && (
+              <div className="edit-apply-detail b-scope">
+                <KrakenLevelField value={level} onChange={props.onLevel} />
+              </div>
+            )}
             {(detail || props.extra) && (
               <div className="edit-apply-detail">
                 {detail}

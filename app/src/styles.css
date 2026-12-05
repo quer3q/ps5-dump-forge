@@ -1,4 +1,6 @@
 /* Themes (prefs.tsx): <html data-theme data-scheme>; kraken's palette, forge's tokens re-pointed onto it in :root (kraken's --accent-ink / --danger-ink are --on-accent / --on-danger here). Hex/rgba only: the PS5 WebKit has no oklch() or color-mix(). */
+:root { --lv-teal: #4fd1c5; --lv-teal-bg: #0d2f2d; }
+html[data-theme="light"] { --lv-teal: #0b6b63; --lv-teal-bg: #d3f1ee; }
 :root {
   --vh: 1vh;
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;

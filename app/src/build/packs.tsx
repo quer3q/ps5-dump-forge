@@ -4,7 +4,7 @@ import { createContext, Fragment, useContext, useState, type ReactNode } from "r
 
 import type { Format, InnerFormat, KrakenLevel } from "../api";
 import { AC_TARGETS, LEVEL_OF, LZ4_PACK_FORMATS, TARGETS, ZSTD_PACK_FORMATS, type Engine, type PackLevel } from "./formats";
-import { basename, classify, kindLabel, usePeerPath } from "../common";
+import { basename, classify, kindLabel, useKrakenLevel, usePeerPath } from "../common";
 import { msg, useMessages } from "../i18n";
 import { Icon, type IconName } from "../icons";
 import { jobType } from "../jobs";
@@ -24,7 +24,8 @@ export interface PacksState {
   format: Format;
   /** The image inside a `.ffpfsc`; kept while other targets are picked. */
   inner: InnerFormat;
-  krakenLevel: KrakenLevel;
+  /** null: the device's default (`useKrakenLevel`), sent as nothing. */
+  krakenLevel: KrakenLevel | null;
   ffpfscLevel: number;
 }
 
@@ -159,7 +160,7 @@ function packsFacts(c: DeriveCtx, s: PacksState): Partial<DeriveCtx> {
 export const ResultSlot = createContext<ReactNode>(null);
 
 /** One big chip; `best`: the recommended mark (a green dot, said to screen readers). */
-function BChip(props: {
+export function BChip(props: {
   pressed: boolean;
   title?: string;
   disabled?: string;
@@ -192,7 +193,7 @@ function MoreChip(props: { open: boolean; onClick: () => void }) {
   );
 }
 
-const formatIcon = (f: Format): IconName => (f === "folder" || f === "lz4" ? "folder" : f === "pkg" ? "package" : "drive");
+export const formatIcon = (f: Format): IconName => (f === "folder" || f === "lz4" ? "folder" : f === "pkg" ? "package" : "drive");
 
 /** The basic chips, then More and the rest (closed, it still shows the chosen one). */
 function FormatRow(props: { ctx: DeriveCtx; value: Format; onChange: (f: Format) => void; all: boolean }) {
@@ -238,7 +239,7 @@ export const packsStep = defineStep<PacksState>({
     rules: null,
     format: "pkg",
     inner: "exfat",
-    krakenLevel: "fast",
+    krakenLevel: null,
     ffpfscLevel: DEFAULT_FFPFSC_LEVEL,
   },
   available: (c) => c.ins !== null,
@@ -276,6 +277,7 @@ export const packsStep = defineStep<PacksState>({
     const fmt = ctx.format;
     const ffpfsc = !engine && fmt === "ffpfsc";
     const kraken = !engine && fmt === "pkg";
+    const krakenLevel = useKrakenLevel(state.krakenLevel);
     const fold = ffpfsc || !!engine;
     const changed = (ffpfsc && state.inner !== "exfat") || (!!engine && state.rules !== null);
     // Settings' "Always show advanced options": every chip, no More, no How pack works.
@@ -319,7 +321,7 @@ export const packsStep = defineStep<PacksState>({
               <PackLevelField engine={engine} value={state.levels[engine]} onChange={(l) => set({ levels: { ...state.levels, [engine]: l } })} />
             )}
             {ffpfsc && <ZlibLevelField value={state.ffpfscLevel} onChange={(n) => set({ ffpfscLevel: n })} />}
-            {kraken && <KrakenLevelField value={state.krakenLevel} onChange={(l) => set({ krakenLevel: l })} />}
+            {kraken && <KrakenLevelField value={krakenLevel} onChange={(l) => set({ krakenLevel: l })} />}
           </div>
           {result}
         </div>
@@ -347,7 +349,7 @@ export const packsStep = defineStep<PacksState>({
             ...r,
             format,
             inner: format === "ffpfsc" ? s.inner : null,
-            kraken_level: s.krakenLevel,
+            ...(s.krakenLevel && { kraken_level: s.krakenLevel }),
             ffpfsc_level: s.ffpfscLevel,
           };
     const choice = c.packs;

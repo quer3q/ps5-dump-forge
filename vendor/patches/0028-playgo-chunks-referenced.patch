@@ -1,0 +1,179 @@
+diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
+index 931d131..5d1705e 100644
+--- a/ps5upload-fpkg/src/build.rs
++++ b/ps5upload-fpkg/src/build.rs
+@@ -617,6 +617,21 @@ pub fn prepare(
+     prepare_with(tree, request, &mut |_| {}, control)
+ }
+ 
++/// A small file the tree may lack: empty when it is not listed, and when it can't be read (a warning line).
++fn optional_small(
++    tree: &mut dyn source::SourceTree,
++    path: &str,
++    progress: &mut dyn FnMut(&str),
++) -> Vec<u8> {
++    if !tree.files().iter().any(|f| f.path == path) {
++        return Vec::new();
++    }
++    source::read_small(tree, path, 4 << 20).unwrap_or_else(|e| {
++        progress(&format!("warning: {path}: {e}"));
++        Vec::new()
++    })
++}
++
+ /// [`prepare`], with its phase lines passed on to `progress` as they happen.
+ fn prepare_with(
+     tree: &mut dyn source::SourceTree,
+@@ -911,24 +926,37 @@ fn prepare_with(
+     .unwrap_or_default();
+     let game_languages = cnt_write::game_languages(&own_scenario, &param_json);
+     let chunk_dat = source::read_small(tree, "sce_sys/playgo-chunk.dat", 1 << 20).ok();
+-    // The default count means the game's own: games ask PlayGo about chunk ids past 0 (issue #87).
++    // The game's own count (chunk.dat's, or past the highest chunk id its files name): games ask
++    // PlayGo about chunk ids past 0 (issue #87).
+     let mut prepared_request = request.clone();
+     if request.playgo_chunks == crate::playgo::DEFAULT_CHUNKS
+         && !(request.env_overrides && std::env::var_os("PS5UPLOAD_FPKG_CHUNKS").is_some())
+     {
+-        if let Some(n) = chunk_dat
++        let from_dat = chunk_dat
+             .as_deref()
+             .and_then(crate::playgo::source_chunk_count)
+-        {
+-            let used = n.min(crate::playgo::MAX_CHUNKS);
+-            if used < n {
++            .map(u32::from);
++        let named = crate::playgo::referenced_chunks(
++            &optional_small(tree, "playgo-chunkdefs.xml", &mut progress),
++            &optional_small(tree, "titlechunks.json", &mut progress),
++        );
++        if let Some(n) = from_dat.max(named) {
++            let used = n.min(u32::from(crate::playgo::MAX_CHUNKS)) as u16;
++            let from = if from_dat >= named {
++                "playgo-chunk.dat"
++            } else {
++                "the chunk ids its files name"
++            };
++            progress(&format!(
++                "PlayGo: {used} chunks, from the game's {from} (equal slices)"
++            ));
++            let units = tree.files().iter().map(|f| f.size).sum::<u64>() / BLOCK;
++            if u32::from(used) < n || u64::from(used) > units.max(1) {
+                 progress(&format!(
+-                    "the game's playgo-chunk.dat has {n} chunks; a package holds at most {used}"
++                    "warning: the game uses {n} PlayGo chunks; the package gets {}",
++                    u64::from(used).min(units.max(1))
+                 ));
+             }
+-            progress(&format!(
+-                "PlayGo: {used} chunks, as the game's playgo-chunk.dat (equal slices)"
+-            ));
+             prepared_request.playgo_chunks = used;
+         }
+     }
+diff --git a/ps5upload-fpkg/src/playgo.rs b/ps5upload-fpkg/src/playgo.rs
+index 4aa9772..7e9cfa8 100644
+--- a/ps5upload-fpkg/src/playgo.rs
++++ b/ps5upload-fpkg/src/playgo.rs
+@@ -38,6 +38,69 @@ pub fn source_chunk_count(chunk_dat: &[u8]) -> Option<u16> {
+         .then(|| le16(0x0a))
+ }
+ 
++/// How many chunks a game's own files reference: the highest chunk id in its
++/// `playgo-chunkdefs.xml` (`<chunk id="N">`) or `titlechunks.json` (numbers under chunk-named
++/// keys), plus one. Read leniently: what doesn't parse names nothing.
++pub fn referenced_chunks(chunkdefs: &[u8], titlechunks: &[u8]) -> Option<u32> {
++    let xml = String::from_utf8_lossy(chunkdefs);
++    let mut top: Option<u32> = None;
++    for tag in xml.split("<chunk").skip(1) {
++        // `<chunkset` and `<chunks` are other elements.
++        let Some(tag) = tag.strip_prefix(|c: char| c.is_ascii_whitespace()) else {
++            continue;
++        };
++        let tag = &tag[..tag.find('>').unwrap_or(tag.len())];
++        let id = tag
++            .split_once("id=")
++            .filter(|(before, _)| {
++                before.ends_with(|c: char| c.is_ascii_whitespace()) || before.is_empty()
++            })
++            .map(|(_, v)| v.trim_start_matches(['"', '\'']))
++            .and_then(|v| {
++                v.split(|c: char| !c.is_ascii_digit())
++                    .next()?
++                    .parse::<u32>()
++                    .ok()
++            });
++        top = top.max(id);
++    }
++    use serde_json::Value;
++    fn take(v: Option<&Value>, top: &mut Option<u32>) {
++        if let Some(n) = v
++            .and_then(Value::as_u64)
++            .and_then(|n| u32::try_from(n).ok())
++        {
++            *top = (*top).max(Some(n));
++        }
++    }
++    // Only numbers under chunk-id keys: a `size` or `offset` is not a chunk.
++    fn walk(v: &Value, top: &mut Option<u32>) {
++        match v {
++            Value::Array(a) => a.iter().for_each(|v| walk(v, top)),
++            Value::Object(o) => {
++                for (k, v) in o {
++                    match (k.to_ascii_lowercase().as_str(), v) {
++                        ("chunk" | "chunkid" | "chunk_id", _) => take(Some(v), top),
++                        ("chunks", Value::Array(a)) => {
++                            for c in a {
++                                take(Some(c).filter(|c| c.is_number()), top);
++                                take(c.get("id"), top);
++                            }
++                        }
++                        _ => {}
++                    }
++                    walk(v, top);
++                }
++            }
++            _ => {}
++        }
++    }
++    if let Ok(v) = serde_json::from_slice(titlechunks) {
++        walk(&v, &mut top);
++    }
++    top.map(|id| id.saturating_add(1))
++}
++
+ /// The languages a source's own `playgo-chunk.dat` gives its chunks (`plgx` version `0x1000`:
+ /// each chunk's attribute entry, `0x20` bytes from the table at header `0xC0`, holds a `u64`
+ /// language mask at `+0x10`, bit 63 the first of [`crate::cnt_write::SCENARIO_LANGUAGES`]),
+@@ -255,10 +318,10 @@ pub fn chunk_dat(
+         put64(&mut d, offsets[3] + i * 0x10, *offset);
+         put64(&mut d, offsets[3] + i * 0x10 + 8, *size);
+     }
+-    // One scenario: every chunk, the first one initial.
++    // One scenario: every chunk, all of them initial (a retail one with fewer failed CE-108111-2).
+     let s = offsets[4];
+     d[s] = 0x21;
+-    put16(&mut d, s + 0x14, 1);
++    put16(&mut d, s + 0x14, n as u16);
+     put16(&mut d, s + 0x16, n as u16);
+     for k in 0..n {
+         put16(&mut d, offsets[5] + k * 2, k as u16);
+@@ -298,6 +361,18 @@ fn ficm(entries: &[(u64, u16)]) -> Vec<u8> {
+ 
+ #[cfg(test)]
+ mod tests {
++    /// Demon's Souls' chunk definitions and MGS Delta's title chunks name chunk ids past 0.
++    #[test]
++    fn referenced_chunks_read_both_files_leniently() {
++        let defs = br#"<psproject><chunks><chunk id="0" label="a"/><chunk id="23" label="b"/>
++            </chunks><chunkset name="x" chunks="0,1"/></psproject>"#;
++        let json =
++            br#"{"size":77777,"files":{"a.bin":{"chunk":0},"b.bin":{"chunk":3,"size":99999}},"chunks":[0,{"id":2,"size":88888}],"chunk_info":{"size":66666}}"#;
++        assert_eq!(referenced_chunks(defs, b""), Some(24));
++        assert_eq!(referenced_chunks(b"", json), Some(4));
++        assert_eq!(referenced_chunks(b"\xff<chunk", b"{"), None);
++    }
++
+     /// A source table's chunk masks narrow the languages; one naming them all doesn't.
+     #[test]
+     fn source_languages_follow_the_chunk_masks() {

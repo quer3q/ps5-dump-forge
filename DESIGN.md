@@ -215,11 +215,16 @@ bottom rail. A card has none.
 - **Format chips in one colour.** Build's format row (`button.b-chip`, no `.fmt-*` class) and its
   packs row choose in the accent's soft fill, as every other choice does. A format keeps its hue where
   it is shown as a fact (`.tag.fmt`, About).
-- **Level chips are toned.** The compression levels (`button.b-lv`, 36px, the existing level icons: the
-  pack preset and the FPKG Kraken level) take a tone: fast green (`.b-green`, `--ok`), medium/balanced
-  yellow (`.b-yellow`, `--warn`), max/smallest red (`.b-red`, `--danger`), stored gray (`.b-gray`,
-  `--muted`); the icon in the tone, pressed = the tone's bg, text and border. The image inside an ffpfsc
-  uses pills in its own format's hue (`FormatPicker`); the ffpfsc zlib level stays a `.range`.
+- **Level chips are toned by package size** (`button.b-lv`, 36px, the existing level icons: the pack preset
+  and the FPKG Kraken level): the smallest output green (`.lv-green`, `--ok`), the middle teal (`.lv-teal`,
+  `--lv-teal`, styles.css), the quickest amber (`.lv-amber`, `--warn`), stored gray (`.lv-gray`, `--muted`);
+  Kraken fast amber, balanced teal, smallest green, stored gray; packs fast amber, medium teal, max green.
+  The icon in the tone, pressed = the tone's bg, text and border (text 4.5:1, border and icon 3:1). No hover
+  tooltip: a **callout** (`.b-callout`) under the row shows the hint in the shown chip's tone, its arrow on
+  that chip (`offsetLeft`, recomputed by a `ResizeObserver`; physical left, so RTL needs no mirror); the
+  chosen chip, or the keyboard-focused one until blur; `aria-live="polite"`, the chips `aria-describedby` it;
+  no slide under `prefers-reduced-motion`. The image inside an ffpfsc uses pills in its own format's hue
+  (`FormatPicker`).
 - **Result panel** (`.b-result`, beside the choices in `.b-split`: choices | its content's width, at least
   200px, the choices' full height; one column under 1000px with the rail open, under 760px collapsed; `hr.b-sep`,
   a 1px `--line`, under both): an `--inset` box, a 14px gauge (`.b-track`, `--raise`; `.b-fill` an accent
@@ -229,7 +234,7 @@ bottom rail. A card has none.
 - **Switch** (`.switch`, `.switch-track` over a native checkbox): 34x20, `--switch-off` off (light:
   `--line-strong`, >= 3:1), `--accent` on;
   a refused one dims its track only, the label keeps its contrast.
-- **Range** (`.range`): native, `accent-color: var(--accent)`, its value in `.range-value` (tabular).
+- **Range** (`.range`): native, `accent-color: var(--accent)`, its value in `.range-value` (tabular). The ffpfsc zlib level (`.b-zl`) tints fill and thumb by zone (0 gray, 1-3 amber, 4-6 teal, 7-9 green; `--pct` the fill) and shows the same callout under the thumb (RTL: the fill and the thumb position mirrored).
 - **Menu** (`.menu-wrap` > `.menu`): a floating `--raise` list with `--shadow`, 32px items; `.up` /
   `.start` when the scroller would clip it (`ChooseMenu` measures).
 - **Focus**: a 2px `--focus` outline at 2px offset on `:focus-visible` only; inside a row or a tight

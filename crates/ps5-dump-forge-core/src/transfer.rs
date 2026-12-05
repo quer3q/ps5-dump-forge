@@ -16,7 +16,7 @@ use crate::extract_paths::{
     target_findings, verify, write,
 };
 use crate::jobs::Ctx;
-use crate::remote::{FlinkPath, RemoteDir, is_remote};
+use crate::remote::{FlinkPath, RemoteDir, get_for, is_remote};
 use crate::{ConvertRequest, JobReport, VerifyMode, VerifySummary};
 
 pub(crate) const STAGES: [&str; 4] = crate::extract_paths::STAGES;
@@ -38,6 +38,58 @@ pub(crate) fn targets(req: &ConvertRequest) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The deepest folder of `output`'s path that exists (a typed link to a folder counts, as macOS
+/// `/tmp`): a missing output is made below it.
+fn local_base(output: &Path) -> Result<PathBuf, String> {
+    let base = crate::preflight::existing_ancestor(output);
+    let base = if base.is_dir() { base } else { Path::new(".") };
+    // A non-folder just below the base (a file, a broken link) blocks the path.
+    let tail = output.strip_prefix(base).unwrap_or(output);
+    if let Some(c) = tail.components().next() {
+        let next = base.join(c);
+        if std::fs::symlink_metadata(&next).is_ok() {
+            return Err(format!("{} is not a folder", next.display()));
+        }
+    }
+    Ok(base.to_path_buf())
+}
+
+/// Whether the device has nothing at `output` (a failed lookup is not "missing").
+fn remote_missing(output: &Path) -> bool {
+    let Ok(at) = FlinkPath::parse(output) else {
+        return false;
+    };
+    get_for(&at).is_ok_and(|r| {
+        r.stat(&at)
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
+/// `output` on a device, its missing levels made first.
+fn make_remote(output: &Path) -> anyhow::Result<RemoteDir> {
+    let at = FlinkPath::parse(output)?;
+    let remote = get_for(&at)?;
+    let mut missing = Vec::new();
+    let mut level = at;
+    loop {
+        match remote.stat(&level) {
+            Ok(s) if s.dir => break,
+            Ok(_) => bail!("{} is not a folder", level.shown()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let up = level.parent().context("no folder of the path exists")?;
+                missing.push(std::mem::replace(&mut level, up));
+            }
+            Err(e) => return Err(e).with_context(|| level.shown()),
+        }
+    }
+    for l in missing.iter().rev() {
+        remote
+            .mkdir(l)
+            .with_context(|| format!("creating {}", l.shown()))?;
+    }
+    RemoteDir::open(output)
+}
+
 fn request_findings(req: &ConvertRequest) -> Vec<String> {
     let mut findings = Vec::new();
     if !req.edits.is_empty()
@@ -55,7 +107,9 @@ fn request_findings(req: &ConvertRequest) -> Vec<String> {
     findings
         .extend(crate::edit_job::installed_here(&req.output).map(|why| format!("transfer: {why}")));
     if is_remote(&req.output) {
-        if let Err(e) = RemoteDir::open(&req.output) {
+        if !remote_missing(&req.output)
+            && let Err(e) = RemoteDir::open(&req.output)
+        {
             findings.push(format!("transfer: {e:#}"));
         }
     } else if let Some(why) = crate::net::output_refusal(&req.output) {
@@ -67,8 +121,28 @@ fn request_findings(req: &ConvertRequest) -> Vec<String> {
                 "transfer: {} is not a folder",
                 req.output.display()
             )),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                findings.extend(
+                    local_base(&req.output)
+                        .err()
+                        .map(|e| format!("transfer: {e}")),
+                );
+            }
             Err(e) => findings.push(format!("transfer: {}: {e}", req.output.display())),
         }
+    }
+    // The missing tail is joined unresolved onto its canonical ancestor, so `..` would slip past `inside`.
+    if !is_remote(&req.output)
+        && let Ok(base) = local_base(&req.output)
+        && let Ok(tail) = req.output.strip_prefix(&base)
+        && tail
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        findings.push(format!(
+            "transfer: the destination {} has a missing part with `..` or `.`: spell the folder out",
+            req.output.display()
+        ));
     }
     for source in &req.transfer {
         if name_of(source).is_none() {
@@ -111,8 +185,13 @@ fn inside(output: &Path, source: &Path) -> bool {
             _ => false,
         };
     }
-    match (dunce::canonicalize(output), dunce::canonicalize(source)) {
-        (Ok(o), Ok(s)) => o.starts_with(s),
+    // A missing output is judged at its deepest existing folder plus the missing tail.
+    let resolved = local_base(output).ok().and_then(|base| {
+        let tail = output.strip_prefix(&base).unwrap_or(output);
+        dunce::canonicalize(&base).ok().map(|b| b.join(tail))
+    });
+    match (resolved, dunce::canonicalize(source)) {
+        (Some(o), Ok(s)) => o.starts_with(s),
         _ => false,
     }
 }
@@ -303,14 +382,28 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
 
     ctx.progress("preflight", 0, 1);
     let mut peer = if is_remote(&req.output) {
-        Some(RemoteDir::open(&req.output)?)
+        if remote_missing(&req.output) {
+            None
+        } else {
+            Some(RemoteDir::open(&req.output)?)
+        }
     } else {
         None
     };
     let root = match &peer {
         Some(dir) => dir.path().to_path_buf(),
-        None => dunce::canonicalize(&req.output)
-            .with_context(|| format!("opening {}", req.output.display()))?,
+        None if is_remote(&req.output) => FlinkPath::parse(&req.output)?.url(),
+        None => match dunce::canonicalize(&req.output) {
+            Ok(root) => root,
+            // A missing output: its deepest existing folder, then the missing levels.
+            Err(_) => {
+                let base = local_base(&req.output).map_err(|e| preflight_failed(vec![e]))?;
+                let tail = req.output.strip_prefix(&base).unwrap_or(&req.output);
+                dunce::canonicalize(&base)
+                    .with_context(|| format!("opening {}", base.display()))?
+                    .join(tail)
+            }
+        },
     };
     let mut findings = Vec::new();
     let mut names = std::collections::HashMap::new();
@@ -324,16 +417,27 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
             ));
         }
     }
-    let (found, replacing) = target_findings("transfer", &root, &selections, req.replace, ctx);
+    // ponytail: a device folder still to be made has no free-space reading; the write reports a full disk.
+    let making = is_remote(&req.output) && peer.is_none();
+    let (found, replacing) =
+        target_findings("transfer", &root, &selections, req.replace, !making, ctx);
     findings.extend(found);
     ctx.check()?;
     if !findings.is_empty() {
         return Err(preflight_failed(findings));
     }
+    if is_remote(&req.output) && peer.is_none() {
+        peer = Some(make_remote(&req.output)?);
+        ctx.log(format!("transfer: created {}", req.output.display()));
+    } else if !is_remote(&req.output) && !root.exists() {
+        std::fs::create_dir_all(&root)
+            .with_context(|| format!("creating {}", req.output.display()))?;
+        ctx.log(format!("transfer: created {}", root.display()));
+    }
     #[cfg(target_os = "freebsd")]
     {
         let local = req.transfer.iter().filter(|s| !crate::net::is_network(s));
-        for path in local.chain(peer.is_none().then_some(&root)) {
+        for path in local.chain((!is_remote(&req.output)).then_some(&root)) {
             ctx.watch(path);
         }
     }
@@ -495,6 +599,24 @@ mod tests {
             run(&request(std::slice::from_ref(&src), &src.join("x"))).unwrap_err(),
             "is inside",
         );
+        // A missing folder inside the source is refused too, and not made.
+        has(
+            run(&request(
+                std::slice::from_ref(&src),
+                &src.join("new/deeper"),
+            ))
+            .unwrap_err(),
+            "is inside",
+        );
+        assert!(!src.join("new").exists());
+        has(
+            run(&request(
+                &[src.join("f.bin")],
+                &other.join("gone/../../src/new"),
+            ))
+            .unwrap_err(),
+            "spell the folder out",
+        );
         let mut req = request(&[src.join("f.bin")], &other);
         req.extract = vec!["eboot.bin".into()];
         has(
@@ -531,6 +653,17 @@ mod tests {
             "is inside",
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_output_is_made_with_its_parents() {
+        let dir = crate::test_dir("transfer-mkdir");
+        let src = dir.join("src");
+        put(&src, "f.bin", b"one file");
+        let out = dir.join("a/b/c");
+        run(&request(&[src.join("f.bin")], &out)).unwrap();
+        assert_eq!(std::fs::read(out.join("f.bin")).unwrap(), b"one file");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

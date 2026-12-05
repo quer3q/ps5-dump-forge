@@ -127,18 +127,30 @@ pub enum Lz4Runtime {
 }
 
 /// How hard a `.pkg` build compresses its image: the encoder's `kraken::Level`, named the same.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// The default is `Smallest` on a computer and `Fast` on the PS5.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum KrakenLevel {
     /// A lazy parse. On a third-party package's blocks: 331 MB/s on 14 cores, 36.8% of the bytes.
-    #[default]
     Fast,
     /// An optimal parse priced twice: ~6x slower than `Fast`, ~2.6% smaller (57 MB/s, 35.8%).
     Balanced,
-    /// ~9x slower than `Fast` (38 MB/s, 35.7%).
+    /// ~9x slower than `Fast` (38 MB/s, 35.7%). The closest to Sony's Publishing Tools level 7
+    /// (Oodle Optimal3); no preset equals it.
     Smallest,
     /// Every block raw: the fallback for a console that won't start a compressed package.
     Stored,
+}
+
+impl Default for KrakenLevel {
+    fn default() -> Self {
+        if cfg!(target_os = "freebsd") {
+            Self::Fast
+        } else {
+            Self::Smallest
+        }
+    }
 }
 
 /// An archive's password. `Debug` prints `<redacted>` and [`ConvertRequest`] never serializes
@@ -275,6 +287,14 @@ pub struct ConvertRequest {
     /// For a conversion or a pack: game files left out of the output; each must be in the source.
     #[serde(default)]
     pub leave_out: Vec<String>,
+    /// With a LIH patch `.pkg` as the source: the package it was made from, so the whole
+    /// updated game is converted.
+    #[serde(default)]
+    pub patch_base: Option<PathBuf>,
+    /// For an FPKG of a game: leave out the DLC emulator (`dlc_emu.ini`, its `fakelib` modules and
+    /// the folders of the DLC `dlc::package` packages).
+    #[serde(default)]
+    pub strip_dlc_emu: bool,
     /// For an archive source that needs one. Never serialized.
     #[serde(default, skip_serializing)]
     pub archive_password: Option<ArchivePassword>,

@@ -455,14 +455,14 @@ const ja: Messages = {
     levels: { fast: "高速", medium: "標準", max: "最大" },
     levelNotes: {
       zstd: {
-        fast: { tone: "good", text: "推奨。ZSTD 5：速く、サイズも十分。" },
-        medium: { text: "ZSTD 9：より小さく、より遅い。" },
-        max: { text: "ZSTD 19：最小。かなり遅く、メモリも多く使います。" },
+        fast: { text: "ZSTD 5。高速で、サイズも良好。既定。" },
+        medium: { text: "ZSTD 9。より小さく、より遅い。" },
+        max: { text: "ZSTD 19。最小。大幅に遅く、メモリも多く使う。" },
       },
       lz4: {
-        fast: { tone: "good", text: "推奨。LZ4 の既定：最速。" },
-        medium: { text: "LZ4 HC 9：より小さく、より遅い。" },
-        max: { text: "LZ4 HC 12：最小、最も遅い。" },
+        fast: { text: "LZ4 既定。最速。既定。" },
+        medium: { text: "LZ4 HC 9。より小さく、より遅い。" },
+        max: { text: "LZ4 HC 12。最小で、最も遅い。" },
       },
     },
     freshIndex: (state: "stale" | "damaged" | "missing") =>
@@ -691,26 +691,13 @@ const ja: Messages = {
   // target.tsx
   target: {
     kraken: {
-      fast: { label: "高速", note: { tone: "good", text: "推奨。最も速くビルドできます。" } },
-      balanced: {
-        label: "バランス",
-        note: {
-          text: "「高速」より約 2.6% 小さくなりますが、圧縮に約 6 倍の時間がかかり、その間すべてのコアが使用されます。",
-        },
-      },
-      smallest: {
-        label: "最小",
-        note: {
-          text: "「高速」より約 2.7% 小さくなりますが、圧縮に約 9 倍の時間がかかり、その間すべてのコアが使用されます。",
-        },
-      },
-      stored: {
-        label: "無圧縮",
-        note: {
-          text: "パッケージはゲームとほぼ同じサイズになります。圧縮したパッケージがインストールできても起動しない場合に試してください（ファームウェア 8.60 と 10.40 で報告あり）。",
-        },
-      },
+      fast: { label: "高速", note: { text: "最速のビルド。PS5 では既定。" } },
+      balanced: { label: "バランス", note: { text: "約 2.6% 小さく、約 6× 遅い。" } },
+      smallest: { label: "最小", note: { text: "約 2.7% 小さく、約 9× 遅い。Sony のレベル 7 に最も近い。コンピューターでは既定。" } },
+      stored: { label: "無圧縮", note: { text: "圧縮なし。インストールできても起動しないパッケージ向け。" } },
     },
+    zlibHint: (n: number) =>
+      n === 0 ? "レベル 0：すべてのブロックをそのまま保存します。" : n === 6 ? "レベル 6：既定です。" : n < 6 ? `レベル ${n}：より速く、やや大きくなります。` : `レベル ${n}：より小さく、より遅くなります。`,
     imageInside: "内部のイメージ",
     imageInsideLabel: "ffpfsc 内部のイメージ",
     compressionLevel: "圧縮レベル",
@@ -720,6 +707,7 @@ const ja: Messages = {
     deleteSource: "ソースを削除",
     deleteSourceHint: "元に戻せません。ソースは変換が成功した後にのみ削除されます。",
     deleteSourceNas: "NAS 上のゲームはここから削除できません。",
+    deleteSourceStrip: "DLC エミュレーターを除外している間は使えません。DLC のデータはソースにしかありません。",
     separator: "名前にフォルダーの区切り文字は使えません。フォルダーは「変更」で指定してください。",
     badName: "名前は空にできず、ドットで始めることも、ドットや空白で終えることも、制御文字を含めることもできません。",
     tooLong: (bytes, max, folder) =>
@@ -999,10 +987,44 @@ const ja: Messages = {
         line: "dlc_emu.ini の DLC ごとに別々の FPKG を作ります。ゲーム自体は変わりません。",
         empty: "ゲームを選ぶと、その DLC パッケージを作成できます。",
       },
+      patch: {
+        name: "パッチを適用",
+        line: "パッチパッケージとそのベースゲームから、更新済みのゲームを作成します。",
+        empty: "パッチパッケージ（.pkg）を選ぶと、そのベースゲームに適用します。",
+      },
     },
     /** The Queue's tags of a Dump check and a Compare job. */
+    patchTag: "パッチ",
     checkTag: "ゲームチェック",
     compareTag: "比較",
+  },
+  // workbench/Patch.tsx: the Apply patch tool
+  wbPatch: {
+    heading: "ベースゲーム",
+    lead: "このパッチの作成元のベースパッケージです。同じゲームの、アップデート前のバージョンを選びます。パッチには変更部分だけが入っており、残りはベースから読み込みます。",
+    pick: "ベースの .pkg を選ぶ",
+    pickTitle: "ベースゲームの .pkg",
+    changeBase: "変更",
+    pickFirst: "先にベースパッケージを選んでください",
+    isPatch: "このパッケージ自体がパッチです。ベースにはゲーム本体の .pkg を選んでください。",
+    otherGame: (base: string, patch: string) => `このパッケージは ${patch} ではなく ${base} です。パッチは対応するゲームにのみ適用できます。`,
+    noContentId: "このパッケージにはコンテンツ ID がありません。",
+    onDevice: "ベースはこのデバイス上にある必要があります。",
+    baseLine: (title: string, id: string, version: string) => `${title} · ${id} · ${version}`,
+    target: "形式",
+    output: "出力",
+    outputPending: "出力名を作成中…",
+    pickOutput: "新しいパッケージのフォルダー",
+    sumBuilds: (title: string, version: string) => `パッチとそのベースから ${title} ${version} を作成します。`,
+    space: (free: string | null, dir: string) =>
+      free === null ? null : (
+        <>
+          空き {free}: <span className="path">{dir}</span>。パッチ自体のサイズはジョブの前には分かりません。
+        </>
+      ),
+    go: "パッチを適用",
+    running: "パッチを適用中",
+    failed: (why: string) => `パッチに失敗しました: ${why}`,
   },
   // workbench/Dlc.tsx: the DLC packages tool
   wbDlc: {
@@ -1364,7 +1386,6 @@ const ja: Messages = {
     ),
     choices: { none: "なし", zstd: "ZSTD", lz4: "LZ4" },
     levelLabel: (level: string, engine: string, n: number) => `${level}、${engine} ${n}`,
-    levelTip: (engine: string, n: number, note: string) => `${engine} ${n}。${note}`,
     sumKeepZstd: "ZSTD パックはバイト単位でそのまま残ります。",
     sumKeepLz4: "LZ4 パックはバイト単位でそのまま残ります。",
     sumKeepPlain: "パックは作られません。ゲームのファイルはそのまま変換されます。",
@@ -1381,6 +1402,9 @@ const ja: Messages = {
     ngSame: (v: string) => `ゲームの ampr-emu-ng${v} はそのまま残ります。`,
     pkgNoRuntime: "AMPR ランタイムは FPKG に含めません。本体のローダーが提供します。",
     recommended: "推奨",
+    stripDlcEmu: "DLC エミュレーターを除く",
+    stripDlcEmuHint: "dlc_emu.ini、fakelib 内の DLC エミュレーターのモジュール、DLC フォルダーを除きます。DLC は Workbench の DLC パッケージで作成してください。",
+    stripDlcEmuSummary: "DLC エミュレーターと DLC フォルダーは除外されます。",
     resultTitle: "ビルド後の目安",
     resultNow: "現在のゲーム",
     resultCustomRules: "カスタムルール：推定なし",

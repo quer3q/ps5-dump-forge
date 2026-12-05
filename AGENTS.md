@@ -236,9 +236,9 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   Build screen (`app/src/build/`; Convert and Pack merged): `Build.tsx` (folds `STEPS`, the summary, the space
   line, Build / Add to queue), `steps.ts` (the step contract), `packs.tsx` (the Target step: packs and format,
   levels, the result panel, output), `backport.tsx` (the Backport step), `options.tsx` (Restore metadata,
-  Delete the source, full verification), `fromWorkbench.tsx` (the From Workbench step: Languages' hand-off as `leave_out`), `build.css`, `fields.tsx` (Build's fields, explanations in tooltips), `formats.ts` (targets,
+  Delete the source, full verification), `fromWorkbench.tsx` (the From Workbench step: Languages' hand-off as `leave_out`), `build.css`, `fields.tsx` (Build's fields, explanations in tooltips; the level chips' callout), `formats.ts` (targets,
   pack levels); `PackHelp.tsx` (How pack works).
-  Workbench (`app/src/workbench/`): `Workbench.tsx` (the hub: game slot, tool tiles in the groups Check / Change / Package; mounts `Edit` always, it loads the shared game), `parts.tsx` (`ToolId`, the one `TOOL` table (icon, group, New tag), `ToolProps`, `readRequest`, `useToolJob` and its `Running` line, `ToolHeader`, `ToolEmpty`, `ClosingCard`), `store.ts` (memory-only stores: `Handoff`, the last `Checked`, pending count, `queueEdits`), `Check.tsx`, `Compare.tsx`, `Languages.tsx`, `Dlc.tsx` (Build's old DLC step, now its own job), `Metadata.tsx`, `workbench.css`.
+  Workbench (`app/src/workbench/`): `Workbench.tsx` (the hub: game slot, tool tiles in the groups Check / Change / Package; mounts `Edit` always, it loads the shared game), `parts.tsx` (`ToolId`, the one `TOOL` table (icon, group, New tag), `ToolProps`, `readRequest`, `useToolJob` and its `Running` line, `ToolHeader`, `ToolEmpty`, `ClosingCard`), `store.ts` (memory-only stores: `Handoff`, the last `Checked`, pending count, `queueEdits`), `Check.tsx`, `Compare.tsx`, `Languages.tsx`, `Dlc.tsx` (Build's old DLC step, now its own job), `Metadata.tsx`, `Patch.tsx`, `workbench.css`.
   Edit files tool (the Edit screen's code): `Edit.tsx` (card, explorer, row actions, drops), `EditChanges.tsx` (pending bar, conflict
   and Discard questions, what an add brings: `fromHost`, `dropped`), `EditApply.tsx` (mode, `edit_check`,
   confirm, uploads), `explorer.ts` (pure: the tree, the pending changes' fold, a port of core's `Edited`
@@ -581,7 +581,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `<game> - <label>`; nothing else of the game reads through it: the builder reads `sce_sys/icon0.*` by name),
   which the PS5 installs as an add-on (checked on a console: The Quarry's `[PSAL]` entry listed as installed); the
   builder adds the debug licence as for any package (`cnt_write::license_extras`). The game's own
-  package is built as it is (emulator, `dlc_emu.ini` and `addcontN` kept). Workbench's DLC packages tool (`workbench/Dlc.tsx`; it was Build's DLC step, `build/dlc.tsx`, gone): the picked game's buildable DLC
+  package is built as it is (emulator, `dlc_emu.ini` and `addcontN` kept) unless `ConvertRequest.strip_dlc_emu` (CLI `--strip-dlc-emu`; FPKG of a game only, else a preflight finding; Build's **Leave out the DLC emulator**, shown with `dlc_emu.ini` DLC, on by default; `dlc::strip_emu`): `dlc_emu.ini`, root `fakelib/` and `fakelib2/` `libSceAppContent`, `libSceNpEntitlementAccess` and `libSceGameUpdate` (`.sprx`/`.prx`) and the data folders of the DLC `dlc::package` packages are left out, one log line lists them; refused with `delete_source` (the source holds the only copy of that DLC data; Build turns Delete the source off while it's on, `deleteSourceStrip`). Workbench's DLC packages tool (`workbench/Dlc.tsx`; it was Build's DLC step, `build/dlc.tsx`, gone): the picked game's buildable DLC
   (`Dlc.section`), each checked by default, an output folder (beside the game, or picked) with its free space, a closing card whose
   **Build N packages** starts this one job (FPKG; no password for a locked archive, its job fails saying so). Build keeps no DLC step:
   an FPKG build of a game with DLC shows a note linking the tool (`bm.dlcMoved`); `BuildStep.extraJobs` stays in the contract, unused. Job rows: a violet **DLC · N** tag, named by the game (the PS5 toast too: `<game> DLC`). An existing
@@ -695,13 +695,18 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   **More** shows exfat, ffpkg, ffpfs and ffpfsc in the same row (More toggles on every click; closed, it still
   shows the chosen chip behind it); packs go into a folder, exfat, ffpkg or ffpfs (all shown at once, no More, while a pack is chosen)
   (`ZSTD_PACK_FORMATS`, `LZ4_PACK_FORMATS`), an unpack into any target (`TARGETS`). The compression level is
-  shown as chips toned fast green, medium yellow, max red, stored gray: the pack preset (Fast / Medium / Max,
-  `LEVEL_OF`: zstd 5/9/19, LZ4 0/9/12), FPKG's Kraken level; ffpfsc's zlib level is a slider. The **Advanced** fold (`prefs.tsx` `Advanced`) holds only the chosen format's
+  shown as chips toned by package size (by user decision: smallest output green, the middle teal, quickest amber, stored
+  gray; DESIGN.md): the pack preset (Fast / Medium / Max,
+  `LEVEL_OF`: zstd 5/9/19, LZ4 0/9/12), FPKG's Kraken level (Edit's `.pkg` rebuild and Apply patch show the same chips, CLI
+  `edit --kraken`); ffpfsc's zlib level is a slider tinted by the same zones (0 gray, 1-3 amber, 4-6 teal, 7-9 green). The
+  chosen (or focused) level's hint shows at once in a callout under the chips, its arrow at the chip (`fields.tsx`
+  `useCallout`; no arrow when the chips wrap and the chip isn't on the last row), not in a hover tooltip (the PS5 and phones
+  have no hover). The **Advanced** fold (`prefs.tsx` `Advanced`) holds only the chosen format's
   or mode's own options: ffpfsc's inner image, a pack's custom TOML rules (`RulesPick`, any device, in memory
   only, sent as `pack_profile`), full verification; it is gone when nothing applies, and Settings' "Always show
   advanced options" (off by default) shows every pack and format chip (no More, no How pack works) and keeps
   every fold open. Delete the source is shown, not folded. No
-  description text (explanations in tooltips): blocking findings, the summary (what the job does to packs,
+  description text (explanations in tooltips, the level hints excepted): blocking findings, the summary (what the job does to packs,
   the runtime (an FPKG: left out), the index (not for an FPKG: it carries none), the unsigned executables,
   verification), the space line, the result panel, and one warning stays: Delete the source. The space line: the output folder's
   free space (`api.freeSpace`, 300 ms after it or a finished job last changed; `null` unknown) against about what
@@ -719,9 +724,9 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   Tauri `free_space {path}`; server `POST /api/pack_estimate {source, kind, level, password?}` → `PackEstimate`
   (`kind` zstd/lz4/kraken/zlib; the 2-read cap; 400 with the error's text), Tauri `pack_estimate`; `GET
   /api/session` `bundled_ng_version` and Tauri `bundled_ng_version` (Settings).
-- Workbench (by user decision, it replaced the Edit rail item and screen; `app/src/workbench/`): one picked game shared by six
-  tools: Edit files (the primary tile), then in groups Check (Dump check, Compare), Change (Languages, Restore metadata) and Package (DLC packages), each opened from a tile of the hub (`Workbench.tsx`; `ToolId` `edit` `dlc` `check` `compare` `languages`
-  `metadata`; the tool is in memory, back or Escape returns to its tile, Check, Compare and Languages carry a **New** tag). The game slot
+- Workbench (by user decision, it replaced the Edit rail item and screen; `app/src/workbench/`): one picked game shared by seven
+  tools: Edit files (the primary tile), then in groups Check (Dump check, Compare), Change (Languages, Restore metadata) and Package (DLC packages, Apply patch), each opened from a tile of the hub (`Workbench.tsx`; `ToolId` `edit` `dlc` `check` `compare` `languages`
+  `metadata` `patch`; the tool is in memory, back or Escape returns to its tile, Check, Compare and Languages carry a **New** tag). The game slot
   holds the game `Edit` loaded (`onLoaded`; Edit stays mounted whatever tool shows); picking another game while Edit has changes asks
   first (`confirmDiscard`). A Storage hand-off opens Workbench on Edit files; Build's notes open a tool (`openWorkbench(tool, path?)`). Each tool is mounted `key={source}`: a tool job running when the game changes is followed only in the Queue. Every other tool
   has a `ToolHeader` (name, the game's chips, Back, Pick) and, empty, a `ToolEmpty` pick prompt; the closing card (`ClosingCard`:
@@ -936,8 +941,15 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
     both modes); Build and every conversion refuse it (`preflight::PATCH_SOURCE`, Build's
     `patchBlocked` with **Open in Edit**; a conversion refuses it before opening it, since opening reads
     and hashes the whole patch); its root isn't judged (no findings, never additional content); `lz4`
-    facts `None`. Applying a patch
-    to its base needs the base package's own blocks (a dump has none of them): not done.
+    facts `None`. Applying: `ConvertRequest.patch_base` (CLI `convert --patch-base <base.pkg>`, a local patch and
+    base of the same content id, the base not itself a patch) opens `FpkgSource::open_patched`: a block the patch
+    doesn't carry is found in the base by its SHA3 in the base's `imagedigs` and checked against it on every read;
+    a base lacking some is refused ("is not the package this patch was made from: N of M blocks it needs are not in
+    it"). Refused with edits, extract, transfer, install, dlc, recover_metadata, check, compare, leave_out,
+    delete_source, a network base or patch ("copy it to this device first"); the job reserves (`used_paths`) and
+    stamps the base. Workbench's Apply patch tool (`workbench/Patch.tsx`, Package group, New tag; Queue tag **Patch**).
+    Building a patch: not done (needs Sony's NAPS metadata and the undecoded relocation tables; PSVIETHOA uses
+    Sony's Publishing Tools).
 - Storage (the screen after Edit, `app/src/Storage.tsx`; by user decision the Library view and its backend
   are gone: no game scan, no covers): on a computer the File explorer alone; on the PS5 one card (design "D")
   whose head is the view switch (`.seg.view-switch`, `role="radiogroup"`, smaller than the rail's items so it
@@ -1365,7 +1377,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   (`transferRequest`; `ConvertRequest.transfer`, core `transfer.rs`; peer to peer relayed through this
   device; stages scan, preflight, write, verify as Extract; the copy asks `existing_targets` first and a name
   there is replaced only once the user confirms (Replace, above); a nameless root refused; no rollback: "N of M files were copied before
-  it and stay", or, with none finished, "<folder> was created and stays"; a peer's link is never read). Transfers (and installs) run in a second slot beside the one heavy job (convert, edit, pack, extract): at
+  it and stay", or, with none finished, "<folder> was created and stays"; a missing output folder is created at the write stage, never in preflight (`create_dir_all`, or `Remote::mkdir` per level on a peer or NAS; log line `transfer: created <folder>`; the output refusals still apply); a peer's link is never read). Transfers (and installs) run in a second slot beside the one heavy job (convert, edit, pack, extract): at
   most one of each, each FIFO; a job whose paths are at, in or above an unfinished job's of the other kind
   is refused at start ("<path> is in use by another job", or "is being written by another device"). The
   old send/fetch/transfers/cancel/remote_list (routes, Tauri commands and their capability entries, the list) are gone (by user
@@ -1480,10 +1492,12 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   sdk-fpkg279-fix15, issue #90; by user decision): `fakelib/libScePlayGo.sprx` and `sce_sys/lem_notification.dat`
   left out; `sdkVersion` 0 filled from eboot.bin's `.sceversion` records, `requiredSystemSoftwareVersion` raised
   unless a firmware is requested (core's preflight note shows the raised one).
-  PlayGo chunks (issue #87, vendor patch 0027): as many as the source's own `sce_sys/playgo-chunk.dat` declares
-  (at most 255, and no more than the image's 64 KiB units), as equal slices; else 1. A game asking PlayGo about a
+  PlayGo chunks (issue #87, vendor patches 0027, 0028): the larger of the source's own `sce_sys/playgo-chunk.dat`
+  count and the highest chunk id its `playgo-chunkdefs.xml` / `titlechunks.json` name + 1 (at most 255, and no
+  more than the image's 64 KiB units), as equal slices; else 1; a `warning:` line when the package gets fewer than
+  the game uses; every chunk initial in the scenario. A game asking PlayGo about a
   chunk id the package lacks waits forever. ponytail: files aren't put back in their original chunks (fix15's
-  hash-table remap).
+  hash-table remap), the source's chunk labels and language masks aren't carried.
   A source without `eboot.bin` is built, not refused (vendor patch 0019; its content class: above).
   Vendor patch 0025 (by user request): dumper and tool leftovers left out (`entitlements.txt`,
   `entitlement_key.dat`, `decrypted/`, `.gp5-assets/`, `playgo-languages/`, `*/saved/config/*/*.ini`); the
@@ -1546,8 +1560,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   defaults) and the PS5 Settings notification switch (kept by the server on the console as `notifications.off`; by
   user decision). Defaults: Build's None + fpkg (`.pkg`) for every source (D8: a packed game is decoded unless its
   own kind is picked; picker order Folder, fpkg, then under More exfat, ffpkg, ffpfsc, ffpfs), exfat inside a `.ffpfsc` in the UI (by user decision; core and CLI keep ffpkg; Build's Advanced fold), at zlib
-  level 6, all cores for compression (`serve`: cores − 1; PS5: its 5 CPUs − 2), `.pkg` Kraken level `fast` (also `balanced`,
-  `smallest`, and `stored`: every block raw, the fallback for a console that won't start a compressed
+  level 6, all cores for compression (`serve`: cores − 1; PS5: its 5 CPUs − 2), `.pkg` Kraken level `smallest` on a computer, `fast` on the PS5 (core `KrakenLevel::default` by `cfg(target_os = "freebsd")`, the UI by platform; `smallest` is the closest to Sony's level 7, Oodle Optimal3; also `balanced`, `fast`, and `stored`: every block raw, the fallback for a console that won't start a compressed
   package; tests use `fast` only), no extra free space beyond each format's built-in spare, output next
   to the source (an empty output `dir` is the source's folder, never the process's working directory).
 - Progress is one bar per job: `Event::Progress` `done`/`total` span every pass (write, verify,
@@ -1714,6 +1727,8 @@ cargo run -p ps5-dump-forge-cli -- convert <game_dir> --to folder --zstd-pack [-
 cargo run -p ps5-dump-forge-cli -- convert <zstd_packed_dir> --to folder --zstd-unpack   # back to the loose files (any target but lz4)
 cargo run -p ps5-dump-forge-cli -- convert <game_dir> --to pkg --keep-ampr-emu   # keep a game's ampr_emu (by default ampr-emu-ng replaces it)
 cargo run -p ps5-dump-forge-cli -- convert <game_dir> --to pkg --dlc <content id>... [-o <folder>]   # DLC's own fpkgs, from the game's dlc_emu.ini
+cargo run -p ps5-dump-forge-cli -- convert <game_dir> --to pkg --strip-dlc-emu   # FPKG without dlc_emu.ini, its fakelib modules and the DLC data folders
+cargo run -p ps5-dump-forge-cli -- convert <patch.pkg> --patch-base <base.pkg> --to folder   # a LIH patch applied to its base (any target)
 cargo run -p ps5-dump-forge-cli -- edit <game_or_image> --restore-metadata [--metadata-url <version.xml|manifest.json|_sc.pkg>] [--original-runtime]   # needs the internet
 cargo run -p ps5-dump-forge-cli -- edit <game_or_image> --add <file>:<game path> [--delete|--mkdir <path>] [--rename a:b] [--rebuild] [--check]
 scripts/check-lz4.sh <lz4_out_dir> <orig_dir> | --reverse   # upstream Python tools (Docker) inspect/verify our packs, unpack theirs

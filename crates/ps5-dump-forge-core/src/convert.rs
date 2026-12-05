@@ -675,11 +675,7 @@ fn conversion_stages(format: Format, packing: bool) -> Vec<&'static str> {
 
 /// Why a read-only mode (check, compare, metadata preview) or `leave_out` can't go with the rest of `req`.
 fn mode_refusal(req: &ConvertRequest) -> Option<&'static str> {
-    let job = req.install.is_some()
-        || !req.transfer.is_empty()
-        || !req.extract.is_empty()
-        || !req.edits.is_empty()
-        || !req.dlc.is_empty();
+    let job = job_modes(req);
     let recovery = req.recover_metadata.as_ref();
     let preview = recovery.is_some_and(|m| m.preview);
     let modes =
@@ -710,8 +706,76 @@ fn mode_refusal(req: &ConvertRequest) -> Option<&'static str> {
     None
 }
 
+/// An install, transfer, extract, edit or DLC job.
+fn job_modes(req: &ConvertRequest) -> bool {
+    req.install.is_some()
+        || !req.transfer.is_empty()
+        || !req.extract.is_empty()
+        || !req.edits.is_empty()
+        || !req.dlc.is_empty()
+}
+
+/// Any job or read-only mode other than a conversion.
+fn other_modes(req: &ConvertRequest) -> bool {
+    job_modes(req) || req.recover_metadata.is_some() || req.check || req.compare.is_some()
+}
+
+/// Why `patch_base` can't go with this request (a conversion of a local LIH patch only).
+fn patch_base_refusal(req: &ConvertRequest) -> Option<&'static str> {
+    let base = req.patch_base.as_ref()?;
+    if crate::net::is_network(base) || crate::net::is_network(&req.source) {
+        return Some("a patch and its base must be on this device: copy them here first");
+    }
+    if !(Kind::of(&req.source).is_ok_and(|k| k == Kind::Pkg)
+        && ps5_dump_forge_fpkg::is_patch(&req.source))
+    {
+        return Some("a base package goes only with a patch package (LIH) as the source");
+    }
+    let other = other_modes(req) || !req.leave_out.is_empty() || req.delete_source;
+    other.then_some(
+        "a patch is applied to its base by a conversion only: no edit, extract, transfer, \
+         install, DLC, metadata recovery, check, compare, leave-out or delete option",
+    )
+}
+
+/// Why `strip_dlc_emu` can't go with this request (an FPKG of a game only).
+fn strip_dlc_refusal(req: &ConvertRequest) -> Option<&'static str> {
+    let other = other_modes(req);
+    // The strip reads dlc_emu.ini after the packs are decoded, so a left-out copy would hide it.
+    let ini_out = (req.leave_out.iter()).any(|p| p.eq_ignore_ascii_case(crate::dlc::DLC_EMU));
+    (req.strip_dlc_emu && (other || ini_out || req.format != Format::Pkg))
+        .then_some("strip_dlc_emu: only for an FPKG of a game, and it leaves out dlc_emu.ini itself")
+        // The package leaves the DLC data out: the source is its only copy.
+        .or((req.strip_dlc_emu && req.delete_source).then_some(
+            "strip_dlc_emu: the source is kept (no delete_source): it holds the DLC data the package leaves out",
+        ))
+}
+
+/// A patch over its base, opened as the whole updated game; both files are stamped.
+fn open_patched(source: &Path, base: &Path) -> anyhow::Result<(Box<dyn SourceTree>, SourceStamp)> {
+    let stamp = SourceStamp::take(source, Kind::Pkg)?.with_parts(&[base.to_path_buf()])?;
+    let tree = FpkgSource::open_patched(source, base, None)
+        .map_err(|e| anyhow::anyhow!("{}: {e}", source.display()))?;
+    Ok((Box::new(JunkFiltered::new(Box::new(tree))), stamp))
+}
+
+fn strip_dlc(source: Box<dyn SourceTree>, ctx: &Ctx) -> anyhow::Result<Box<dyn SourceTree>> {
+    let (tree, out) = crate::dlc::strip_emu(source)?;
+    if !out.is_empty() {
+        ctx.log(format!(
+            "DLC emulator: leaving out {} files: {}; build the DLC with Workbench's DLC packages",
+            out.len(),
+            crate::lz4::first_ten(&out)
+        ));
+    }
+    Ok(tree)
+}
+
 pub(crate) fn convert(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> {
-    if let Some(why) = mode_refusal(req) {
+    if let Some(why) = mode_refusal(req)
+        .or_else(|| patch_base_refusal(req))
+        .or_else(|| strip_dlc_refusal(req))
+    {
         return Err(preflight_failed(vec![why.to_string()]));
     }
     if req.check {
@@ -816,7 +880,11 @@ pub(crate) fn build(
     ctx.progress("scan", 0, 1);
     let kind = Kind::of(&req.source)?;
     // Before the open, which reads all of a patch (an edit's rebuild is refused by its scan).
-    if kind == Kind::Pkg && !rebuild && ps5_dump_forge_fpkg::is_patch(&req.source) {
+    if kind == Kind::Pkg
+        && !rebuild
+        && req.patch_base.is_none()
+        && ps5_dump_forge_fpkg::is_patch(&req.source)
+    {
         return Err(preflight_failed(vec![preflight::PATCH_SOURCE.to_string()]));
     }
     // A rebuilt `.ffpfsc` keeps its inner image's format.
@@ -839,6 +907,9 @@ pub(crate) fn build(
                 let read = ReadSource::Folder(req.source.clone(), listing);
                 *ctx.read.borrow_mut() = Some(read);
                 (tree, stamp)
+            }
+            Kind::Pkg if req.patch_base.is_some() => {
+                open_patched(&req.source, req.patch_base.as_deref().unwrap())?
             }
             _ => open_stamped(&req.source, kind, req.archive_password.as_ref(), ctx)?,
         };
@@ -899,6 +970,12 @@ pub(crate) fn build(
         (source, crate::lz4::Packs::default())
     } else {
         crate::lz4::open(req, source, ctx)?
+    };
+    // After the packs are decoded: a DLC folder or emulator file inside them goes too.
+    let source = if req.strip_dlc_emu {
+        strip_dlc(source, ctx)?
+    } else {
+        source
     };
     ctx.progress("scan", 1, 1);
     ctx.check()?;

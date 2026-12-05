@@ -444,14 +444,14 @@ const zh: Messages = {
     levels: { fast: "快速", medium: "中等", max: "最大" },
     levelNotes: {
       zstd: {
-        fast: { tone: "good", text: "推荐。ZSTD 5：快速，体积适中。" },
-        medium: { text: "ZSTD 9：更小，更慢。" },
-        max: { text: "ZSTD 19：最小；慢得多，占用更多内存。" },
+        fast: { text: "ZSTD 5。快速，体积适中。默认。" },
+        medium: { text: "ZSTD 9。更小，更慢。" },
+        max: { text: "ZSTD 19。最小；慢得多，占用更多内存。" },
       },
       lz4: {
-        fast: { tone: "good", text: "推荐。LZ4 默认：最快。" },
-        medium: { text: "LZ4 HC 9：更小，更慢。" },
-        max: { text: "LZ4 HC 12：最小，最慢。" },
+        fast: { text: "LZ4 默认。最快。默认。" },
+        medium: { text: "LZ4 HC 9。更小，更慢。" },
+        max: { text: "LZ4 HC 12。最小，最慢。" },
       },
     },
     freshIndex: (state: "stale" | "damaged" | "missing") =>
@@ -672,26 +672,13 @@ const zh: Messages = {
   // target.tsx
   target: {
     kraken: {
-      fast: { label: "快速", note: { tone: "good", text: "推荐。构建最快。" } },
-      balanced: {
-        label: "均衡",
-        note: {
-          text: "比“快速”约小 2.6%，但压缩耗时约为 6 倍，且全程占满所有核心。",
-        },
-      },
-      smallest: {
-        label: "最小",
-        note: {
-          text: "比“快速”约小 2.7%，但压缩耗时约为 9 倍，且全程占满所有核心。",
-        },
-      },
-      stored: {
-        label: "仅存储",
-        note: {
-          text: "不压缩：软件包与游戏大小相当。如果压缩的软件包能安装却无法启动（有 8.60 和 10.40 固件上的报告），请试试这个。",
-        },
-      },
+      fast: { label: "快速", note: { text: "最快的构建。PS5 上的默认选项。" } },
+      balanced: { label: "均衡", note: { text: "约小 2.6%，约慢 6×。" } },
+      smallest: { label: "最小", note: { text: "约小 2.7%，约慢 9×。最接近 Sony 的级别 7。电脑上的默认选项。" } },
+      stored: { label: "仅存储", note: { text: "不压缩。适用于能安装却无法启动的软件包。" } },
     },
+    zlibHint: (n: number) =>
+      n === 0 ? "级别 0：所有块原样存储。" : n === 6 ? "级别 6：默认。" : n < 6 ? `级别 ${n}：更快，稍大。` : `级别 ${n}：更小，更慢。`,
     imageInside: "内部镜像",
     imageInsideLabel: "ffpfsc 内部的镜像",
     compressionLevel: "压缩级别",
@@ -701,6 +688,7 @@ const zh: Messages = {
     deleteSource: "删除源",
     deleteSourceHint: "无法撤销。只有在转换成功后才会删除源。",
     deleteSourceNas: "无法从这里删除 NAS 上的游戏。",
+    deleteSourceStrip: "排除 DLC 模拟器时不可用：源游戏中有 DLC 数据的唯一副本。",
     separator: "名称中不能包含文件夹分隔符；请用“更改”选择文件夹。",
     badName: "名称不能为空，不能以点开头，不能以点或空格结尾，也不能包含控制字符。",
     tooLong: (bytes, max, folder) =>
@@ -978,10 +966,44 @@ const zh: Messages = {
         line: "为 dlc_emu.ini 中的每个 DLC 生成单独的 FPKG。游戏本身不变。",
         empty: "选择游戏后即可构建其 DLC 包。",
       },
+      patch: {
+        name: "应用补丁",
+        line: "把补丁包和它的基础游戏构建为更新后的游戏。",
+        empty: "选择一个补丁包（.pkg），把它应用到其基础游戏上。",
+      },
     },
     /** The Queue's tags of a Dump check and a Compare job. */
+    patchTag: "补丁",
     checkTag: "游戏检查",
     compareTag: "比较",
+  },
+  // workbench/Patch.tsx: the Apply patch tool
+  wbPatch: {
+    heading: "基础游戏",
+    lead: "这个补丁所基于的基础包：同一款游戏，更新前的版本。补丁只包含改动的部分，其余从基础包读取。",
+    pick: "选择基础 .pkg",
+    pickTitle: "基础游戏的 .pkg",
+    changeBase: "更改",
+    pickFirst: "请先选择基础包",
+    isPatch: "该包本身就是补丁；基础应是游戏自己的 .pkg。",
+    otherGame: (base: string, patch: string) => `该包是 ${base}，不是 ${patch}：补丁只能应用于它自己的游戏。`,
+    noContentId: "该包没有内容 ID。",
+    onDevice: "基础包必须在本设备上。",
+    baseLine: (title: string, id: string, version: string) => `${title} · ${id} · ${version}`,
+    target: "格式",
+    output: "输出",
+    outputPending: "正在命名输出…",
+    pickOutput: "新包的文件夹",
+    sumBuilds: (title: string, version: string) => `用补丁及其基础包构建 ${title} ${version}。`,
+    space: (free: string | null, dir: string) =>
+      free === null ? null : (
+        <>
+          {free} 可用，位于 <span className="path">{dir}</span>。补丁本身的大小在任务开始前未知。
+        </>
+      ),
+    go: "应用补丁",
+    running: "正在应用补丁",
+    failed: (why: string) => `补丁失败：${why}`,
   },
   // workbench/Dlc.tsx: the DLC packages tool
   wbDlc: {
@@ -1343,7 +1365,6 @@ const zh: Messages = {
     ),
     choices: { none: "无", zstd: "ZSTD", lz4: "LZ4" },
     levelLabel: (level: string, engine: string, n: number) => `${level}，${engine} ${n}`,
-    levelTip: (engine: string, n: number, note: string) => `${engine} ${n}。${note}`,
     sumKeepZstd: "ZSTD 包逐字节保留。",
     sumKeepLz4: "LZ4 包逐字节保留。",
     sumKeepPlain: "不生成包：游戏文件按原样转换。",
@@ -1360,6 +1381,9 @@ const zh: Messages = {
     ngSame: (v: string) => `保留游戏的 ampr-emu-ng${v}。`,
     pkgNoRuntime: "AMPR 运行时不放入 FPKG：由主机的加载器提供。",
     recommended: "推荐",
+    stripDlcEmu: "不含 DLC 模拟器",
+    stripDlcEmuHint: "不包含 dlc_emu.ini、fakelib 中的 DLC 模拟器模块和 DLC 文件夹。请用 Workbench 的 DLC 包来构建 DLC。",
+    stripDlcEmuSummary: "不含 DLC 模拟器和 DLC 文件夹。",
     resultTitle: "构建后大约",
     resultNow: "当前游戏",
     resultCustomRules: "自定义规则：无估算",

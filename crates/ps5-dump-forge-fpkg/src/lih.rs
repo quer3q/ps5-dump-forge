@@ -16,7 +16,7 @@ use ps5upload_fpkg::crypto::sha3;
 use ps5upload_fpkg::{BLOCK, ReadSeek, Result};
 
 use crate::pfs::{Pkg, le64};
-use crate::{CORRUPT, IN_BASE, err};
+use crate::{CORRUPT, IN_BASE, WRONG_BASE, err};
 
 pub(crate) const MAGIC: &[u8; 4] = b"\x7FLIH";
 const FIH_LEN: u64 = 0x100;
@@ -29,9 +29,31 @@ const DIGEST_CHUNK: usize = 1 << 20;
 const HASH_BATCH: usize = 256;
 
 pub(crate) struct Facts {
-    /// The outer blocks it carries (a block of zeros it stores once may stand for many).
-    pub present: HashSet<u64>,
+    /// The outer blocks the patch itself carries (a block of zeros it stores once may stand for many);
+    /// `None` with a base: every outer block is present (the patch's or the base's).
+    pub present: Option<HashSet<u64>>,
     pub outer_blocks: u64,
+}
+
+impl Facts {
+    pub fn has(&self, block: u64) -> bool {
+        (self.present.as_ref()).is_none_or(|p| p.contains(&block))
+    }
+
+    pub fn count(&self) -> u64 {
+        (self.present.as_ref()).map_or(self.outer_blocks, |p| p.len() as u64)
+    }
+}
+
+/// No more blocks than a `u32` index holds (`u32::MAX` itself marks "none").
+fn block_count(blocks: u64, what: &str) -> Result<()> {
+    match blocks < u64::from(u32::MAX) {
+        true => Ok(()),
+        false => Err(err(
+            CORRUPT,
+            format!("{what} has {blocks} outer blocks, more than this reader handles"),
+        )),
+    }
 }
 
 /// The patched package, as bytes: FIH at 0, the outer image at `pfs_offset`, CNT at `cnt_offset`.
@@ -46,12 +68,118 @@ pub(crate) struct View {
     cnt_size: u64,
     /// Outer block index → its offset in the patch.
     blocks: HashMap<u64, u64>,
+    /// With a base, by outer block: the base block index holding it (`u32::MAX`: the patch's own).
+    from_base: Vec<u32>,
+    base: Option<Base>,
+    /// The base block last read: its index and bytes.
+    cached: Option<(u64, Vec<u8>)>,
     len: u64,
     pos: u64,
 }
 
+/// The package a patch was made from: its blocks by SHA3.
+pub(crate) struct Base {
+    pkg: Pkg,
+    label: String,
+    content_id: String,
+    pfs_offset: u64,
+    /// SHA3 of each outer block, in block order.
+    digests: Vec<[u8; 32]>,
+    /// Block indexes sorted by digest (about 36 bytes per 64 KiB block).
+    order: Vec<u32>,
+}
+
+impl Base {
+    /// The base block with this SHA3, if any.
+    fn find(&self, want: &[u8; 32]) -> Option<u32> {
+        let at = self
+            .order
+            .binary_search_by(|&i| self.digests[i as usize].cmp(want))
+            .ok()?;
+        Some(self.order[at])
+    }
+
+    /// Opens the base of the patch whose content ID is `patch_id`, refusing another package
+    /// before its digest table is read.
+    pub fn open(file: Box<dyn ReadSeek>, len: u64, label: String, patch_id: &str) -> Result<Self> {
+        let mut pkg = Pkg::new(file, len);
+        if is_lih_at(&mut pkg)? {
+            return Err(err(
+                WRONG_BASE,
+                format!("{label} is itself a patch package"),
+            ));
+        }
+        let h = crate::pfs::header(&mut pkg)?;
+        block_count(h.outer_blocks, &label)?;
+        let cnt = crate::pfs::container(&mut pkg, h.cnt_offset)?;
+        if cnt.content_id != patch_id {
+            return Err(wrong_id(&label, &cnt.content_id, patch_id));
+        }
+        let digests = cnt
+            .entry(crate::ids::IMAGE_DIGESTS)
+            .filter(|d| d.size == h.outer_blocks * 32)
+            .ok_or_else(|| {
+                err(
+                    CORRUPT,
+                    format!("{label}: imagedigs does not fit its blocks"),
+                )
+            })?;
+        if digests.at.checked_add(digests.size).is_none_or(|e| e > len) {
+            return Err(err(
+                CORRUPT,
+                format!("{label}: imagedigs lies outside the file"),
+            ));
+        }
+        let mut list: Vec<[u8; 32]> = Vec::with_capacity(h.outer_blocks as usize);
+        each_digest(&mut pkg, digests.at, h.outer_blocks, |d| list.push(d))?;
+        let mut order: Vec<u32> = (0..list.len() as u32).collect();
+        order.sort_unstable_by_key(|&i| list[i as usize]);
+        Ok(Self {
+            pkg,
+            label,
+            content_id: cnt.content_id,
+            pfs_offset: h.pfs_offset,
+            digests: list,
+            order,
+        })
+    }
+}
+
 pub(crate) fn is_lih(head: &[u8]) -> bool {
     head.starts_with(MAGIC)
+}
+
+/// The package starts with a patch's magic (a file under 4 bytes does not).
+pub(crate) fn is_lih_at(pkg: &mut Pkg) -> Result<bool> {
+    let mut magic = [0u8; 4];
+    if pkg.len >= 4 {
+        pkg.read_at(0, &mut magic)?;
+    }
+    Ok(is_lih(&magic))
+}
+
+pub(crate) fn wrong_id(label: &str, base_id: &str, patch_id: &str) -> crate::Error {
+    err(
+        WRONG_BASE,
+        format!("{label} is {base_id}, the patch is for {patch_id}"),
+    )
+}
+
+/// `count` digests of `imagedigs` at `at`, each reversed to SHA3 order, to `f` in block order.
+fn each_digest(pkg: &mut Pkg, at: u64, count: u64, mut f: impl FnMut([u8; 32])) -> Result<()> {
+    let mut chunk = vec![0u8; DIGEST_CHUNK];
+    let mut done = 0u64;
+    while done < count {
+        let n = ((count - done) * 32).min(DIGEST_CHUNK as u64) as usize;
+        pkg.read_at(at + done * 32, &mut chunk[..n])?;
+        for d in chunk[..n].as_chunks::<32>().0 {
+            let mut d = *d;
+            d.reverse();
+            f(d);
+            done += 1;
+        }
+    }
+    Ok(())
 }
 
 /// The patched package's container offset in the patch, from its header alone.
@@ -72,7 +200,7 @@ pub(crate) fn container_at(pkg: &mut Pkg) -> Result<u64> {
 }
 
 impl View {
-    pub fn open(file: Box<dyn ReadSeek>, len: u64) -> Result<(Self, Facts)> {
+    pub fn open(file: Box<dyn ReadSeek>, len: u64, base: Option<Base>) -> Result<(Self, Facts)> {
         let mut pkg = Pkg::new(file, len);
         let mut head = vec![0u8; BLOCK as usize];
         if len < BLOCK {
@@ -117,6 +245,7 @@ impl View {
         let (pfs_offset, pfs_size, cnt_offset) =
             (parsed.pfs_offset, parsed.pfs_size, parsed.cnt_offset);
         let outer_blocks = pfs_size / BLOCK;
+        block_count(outer_blocks, "the patched package")?;
         let image_end = pfs_offset.checked_add(pfs_size);
         let cnt_end = cnt_offset.checked_add(cnt_size);
         let (Some(image_end), Some(cnt_end)) = (image_end, cnt_end) else {
@@ -133,6 +262,12 @@ impl View {
             ));
         }
 
+        if let Some(b) = &base {
+            let id = crate::pfs::container(&mut pkg, cnt_at)?.content_id;
+            if id != b.content_id {
+                return Err(wrong_id(&b.label, &b.content_id, &id));
+            }
+        }
         let digests = image_digests(&mut pkg, cnt_at, cnt_size)?;
         if digests.1 != outer_blocks * 32 {
             return Err(err(
@@ -158,20 +293,28 @@ impl View {
             stored.extend(crate::par_map(raw, |(off, b)| (sha3(&b), off)));
         }
         let mut blocks = HashMap::new();
-        let mut chunk = vec![0u8; DIGEST_CHUNK];
+        let mut from_base = Vec::new();
+        let mut found = 0u64;
+        let mut missing = 0u64;
         let mut index = 0u64;
-        while index < outer_blocks {
-            let n = ((outer_blocks - index) * 32).min(DIGEST_CHUNK as u64) as usize;
-            pkg.read_at(digests.0 + index * 32, &mut chunk[..n])?;
-            for d in chunk[..n].as_chunks::<32>().0 {
-                let mut want = *d;
-                want.reverse();
-                if let Some(&off) = stored.get(&want) {
-                    blocks.insert(index, off);
+        each_digest(&mut pkg, digests.0, outer_blocks, |want| {
+            let mut at = u32::MAX;
+            if let Some(&off) = stored.get(&want) {
+                blocks.insert(index, off);
+            } else if let Some(b) = &base {
+                match b.find(&want) {
+                    Some(i) => {
+                        at = i;
+                        found += 1;
+                    }
+                    None => missing += 1,
                 }
-                index += 1;
             }
-        }
+            if base.is_some() {
+                from_base.push(at);
+            }
+            index += 1;
+        })?;
         // Identical stored blocks share one digest (and one offset): count digests, not blocks.
         let placed: HashSet<u64> = blocks.values().copied().collect();
         if placed.len() != stored.len() {
@@ -185,8 +328,19 @@ impl View {
                 ),
             ));
         }
+        if let (Some(b), true) = (&base, missing > 0) {
+            return Err(err(
+                WRONG_BASE,
+                format!(
+                    "{} is not the package this patch was made from: {missing} of {} blocks it \
+                     needs are not in it",
+                    b.label,
+                    missing + found
+                ),
+            ));
+        }
         let facts = Facts {
-            present: blocks.keys().copied().collect(),
+            present: base.is_none().then(|| blocks.keys().copied().collect()),
             outer_blocks,
         };
         Ok((
@@ -199,6 +353,9 @@ impl View {
                 cnt_at,
                 cnt_size,
                 blocks,
+                from_base,
+                base,
+                cached: None,
                 len: image_end.max(cnt_end),
                 pos: 0,
             },
@@ -237,10 +394,53 @@ impl View {
     }
 }
 
+impl View {
+    /// A read inside a block the base holds (SHA3-checked), or `None`.
+    fn read_base(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>> {
+        let (Some(base), Some(rel)) = (self.base.as_mut(), self.pos.checked_sub(self.pfs_offset))
+        else {
+            return Ok(None);
+        };
+        let index = rel / BLOCK;
+        let Some(&at) = self
+            .from_base
+            .get(index as usize)
+            .filter(|&&a| a != u32::MAX && rel < self.pfs_size)
+        else {
+            return Ok(None);
+        };
+        let (off, want) = (
+            base.pfs_offset + u64::from(at) * BLOCK,
+            base.digests[at as usize],
+        );
+        if self.cached.as_ref().is_none_or(|c| c.0 != index) {
+            let mut b = (self.cached.take()).map_or_else(|| vec![0u8; BLOCK as usize], |c| c.1);
+            base.pkg
+                .read_at(off, &mut b)
+                .map_err(|e| io::Error::other(e.to_string()))?;
+            if sha3(&b) != want {
+                return Err(io::Error::other(format!(
+                    "{CORRUPT}: {} block {index} does not match its digest",
+                    base.label
+                )));
+            }
+            self.cached = Some((index, b));
+        }
+        let within = (rel % BLOCK) as usize;
+        let n = buf.len().min(BLOCK as usize - within);
+        buf[..n].copy_from_slice(&self.cached.as_ref().unwrap().1[within..within + n]);
+        self.pos += n as u64;
+        Ok(Some(n))
+    }
+}
+
 impl Read for View {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if self.pos >= self.len || buf.is_empty() {
             return Ok(0);
+        }
+        if let Some(n) = self.read_base(buf)? {
+            return Ok(n);
         }
         let (at, run) = self.locate(self.pos)?;
         let n = (buf.len() as u64).min(run) as usize;

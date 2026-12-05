@@ -291,6 +291,13 @@ pub(crate) struct Destination {
     pub dest: Option<crate::dest::Dest>,
 }
 
+/// `dir`, or its deepest existing folder when it is still to be made.
+pub(crate) fn existing_ancestor(dir: &Path) -> &Path {
+    (dir.ancestors())
+        .find(|a| !a.as_os_str().is_empty() && a.is_dir())
+        .unwrap_or(dir)
+}
+
 /// Free space and the 4 GiB file limit, on the folder the output goes to. `largest` is the
 /// biggest single file the output creates.
 #[cfg(not(target_os = "freebsd"))]
@@ -298,7 +305,7 @@ pub(crate) fn destination(dir: &Path, need: u64, largest: u64, _: &AtomicBool) -
     let mut findings = Vec::new();
     let mut notes = Vec::new();
     let mut room = None;
-    match fs_stat(dir) {
+    match fs_stat(existing_ancestor(dir)) {
         Ok((free, fat)) => {
             room = Some(free);
             if need > free {
@@ -336,7 +343,7 @@ pub(crate) fn destination(dir: &Path, need: u64, largest: u64, _: &AtomicBool) -
 /// The same checks on what the destination probe saw (U1); a failed probe refuses the job.
 #[cfg(target_os = "freebsd")]
 pub(crate) fn destination(dir: &Path, need: u64, largest: u64, cancel: &AtomicBool) -> Destination {
-    let dest = match crate::dest::probe(dir, cancel) {
+    let dest = match crate::dest::probe(existing_ancestor(dir), cancel) {
         Ok(dest) => dest,
         Err(e) => {
             return Destination {

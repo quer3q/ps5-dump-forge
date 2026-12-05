@@ -449,14 +449,14 @@ const ko: Messages = {
     levels: { fast: "빠름", medium: "보통", max: "최대" },
     levelNotes: {
       zstd: {
-        fast: { tone: "good", text: "권장. ZSTD 5: 빠르고 크기도 적당합니다." },
-        medium: { text: "ZSTD 9: 더 작고 더 느립니다." },
-        max: { text: "ZSTD 19: 가장 작습니다. 훨씬 느리고 메모리를 더 씁니다." },
+        fast: { text: "ZSTD 5. 빠르고 크기도 좋습니다. 기본값." },
+        medium: { text: "ZSTD 9. 더 작고 더 느립니다." },
+        max: { text: "ZSTD 19. 가장 작습니다. 훨씬 느리고 메모리를 더 씁니다." },
       },
       lz4: {
-        fast: { tone: "good", text: "권장. LZ4 기본값: 가장 빠릅니다." },
-        medium: { text: "LZ4 HC 9: 더 작고 더 느립니다." },
-        max: { text: "LZ4 HC 12: 가장 작고 가장 느립니다." },
+        fast: { text: "LZ4 기본. 가장 빠릅니다. 기본값." },
+        medium: { text: "LZ4 HC 9. 더 작고 더 느립니다." },
+        max: { text: "LZ4 HC 12. 가장 작고 가장 느립니다." },
       },
     },
     freshIndex: (state: "stale" | "damaged" | "missing") =>
@@ -684,26 +684,13 @@ const ko: Messages = {
   // target.tsx
   target: {
     kraken: {
-      fast: { label: "빠름", note: { tone: "good", text: "권장. 가장 빠른 빌드입니다." } },
-      balanced: {
-        label: "균형",
-        note: {
-          text: "‘빠름’보다 약 2.6% 작지만 압축 시간이 약 6배 걸리며, 그동안 모든 코어를 사용합니다.",
-        },
-      },
-      smallest: {
-        label: "최소 크기",
-        note: {
-          text: "‘빠름’보다 약 2.7% 작지만 압축 시간이 약 9배 걸리며, 그동안 모든 코어를 사용합니다.",
-        },
-      },
-      stored: {
-        label: "압축 안 함",
-        note: {
-          text: "패키지 크기가 게임과 비슷합니다. 압축된 패키지가 설치는 되지만 실행되지 않을 때 사용해 보세요(펌웨어 8.60, 10.40에서 보고됨).",
-        },
-      },
+      fast: { label: "빠름", note: { text: "가장 빠른 빌드. PS5에서는 기본값." } },
+      balanced: { label: "균형", note: { text: "약 2.6% 작고, 약 6× 느립니다." } },
+      smallest: { label: "최소 크기", note: { text: "약 2.7% 작고, 약 9× 느립니다. Sony의 레벨 7에 가장 가깝습니다. 컴퓨터에서는 기본값." } },
+      stored: { label: "압축 안 함", note: { text: "압축 없음. 설치는 되지만 실행되지 않는 패키지용." } },
     },
+    zlibHint: (n: number) =>
+      n === 0 ? "레벨 0: 모든 블록을 그대로 저장합니다." : n === 6 ? "레벨 6: 기본값입니다." : n < 6 ? `레벨 ${n}: 더 빠르고, 조금 더 큽니다.` : `레벨 ${n}: 더 작고, 더 느립니다.`,
     imageInside: "내부 이미지",
     imageInsideLabel: "ffpfsc 내부 이미지",
     compressionLevel: "압축 수준",
@@ -713,6 +700,7 @@ const ko: Messages = {
     deleteSource: "소스 삭제",
     deleteSourceHint: "되돌릴 수 없습니다. 소스는 변환에 성공한 뒤에만 삭제됩니다.",
     deleteSourceNas: "NAS에 있는 게임은 여기서 삭제할 수 없습니다.",
+    deleteSourceStrip: "DLC 에뮬레이터를 제외하는 동안에는 사용할 수 없습니다. DLC 데이터는 원본에만 있습니다.",
     separator: "이름에는 폴더 구분자를 넣을 수 없습니다. 폴더는 ‘변경’으로 바꾸세요.",
     badName: "이름은 비워 둘 수 없으며, 점으로 시작하거나 점이나 공백으로 끝나거나 제어 문자를 포함할 수 없습니다.",
     tooLong: (bytes, max, folder) =>
@@ -993,10 +981,44 @@ const ko: Messages = {
         line: "dlc_emu.ini의 DLC마다 별도의 FPKG를 만듭니다. 게임은 그대로입니다.",
         empty: "게임을 선택하면 그 DLC 패키지를 만들 수 있습니다.",
       },
+      patch: {
+        name: "패치 적용",
+        line: "패치 패키지와 그 기본 게임을 합쳐 업데이트된 게임을 만듭니다.",
+        empty: "패치 패키지(.pkg)를 선택하면 기본 게임에 적용합니다.",
+      },
     },
     /** The Queue's tags of a Dump check and a Compare job. */
+    patchTag: "패치",
     checkTag: "게임 검사",
     compareTag: "비교",
+  },
+  // workbench/Patch.tsx: the Apply patch tool
+  wbPatch: {
+    heading: "기본 게임",
+    lead: "이 패치를 만든 기준이 된 기본 패키지입니다: 같은 게임의 업데이트 이전 버전입니다. 패치에는 바뀐 부분만 들어 있고 나머지는 기본 패키지에서 읽습니다.",
+    pick: "기본 .pkg 선택",
+    pickTitle: "기본 게임의 .pkg",
+    changeBase: "변경",
+    pickFirst: "먼저 기본 패키지를 선택하세요",
+    isPatch: "이 패키지는 그 자체가 패치입니다. 기본은 게임 자체의 .pkg입니다.",
+    otherGame: (base: string, patch: string) => `이 패키지는 ${patch}이(가) 아니라 ${base}입니다. 패치는 해당 게임에만 적용할 수 있습니다.`,
+    noContentId: "이 패키지에는 콘텐츠 ID가 없습니다.",
+    onDevice: "기본 패키지는 이 기기에 있어야 합니다.",
+    baseLine: (title: string, id: string, version: string) => `${title} · ${id} · ${version}`,
+    target: "형식",
+    output: "출력",
+    outputPending: "출력 이름을 정하는 중…",
+    pickOutput: "새 패키지 폴더",
+    sumBuilds: (title: string, version: string) => `패치와 기본 패키지로 ${title} ${version}을(를) 만듭니다。`,
+    space: (free: string | null, dir: string) =>
+      free === null ? null : (
+        <>
+          여유 공간 {free}: <span className="path">{dir}</span>. 패치 자체의 크기는 작업 전에는 알 수 없습니다.
+        </>
+      ),
+    go: "패치 적용",
+    running: "패치 적용 중",
+    failed: (why: string) => `패치에 실패했습니다: ${why}`,
   },
   // workbench/Dlc.tsx: the DLC packages tool
   wbDlc: {
@@ -1360,7 +1382,6 @@ const ko: Messages = {
     ),
     choices: { none: "없음", zstd: "ZSTD", lz4: "LZ4" },
     levelLabel: (level: string, engine: string, n: number) => `${level}, ${engine} ${n}`,
-    levelTip: (engine: string, n: number, note: string) => `${engine} ${n}. ${note}`,
     sumKeepZstd: "ZSTD 팩을 바이트 단위로 그대로 유지합니다.",
     sumKeepLz4: "LZ4 팩을 바이트 단위로 그대로 유지합니다.",
     sumKeepPlain: "팩을 만들지 않습니다: 게임 파일을 그대로 변환합니다.",
@@ -1377,6 +1398,9 @@ const ko: Messages = {
     ngSame: (v: string) => `이 게임의 ampr-emu-ng${v}을(를) 그대로 유지합니다.`,
     pkgNoRuntime: "AMPR 런타임은 FPKG에서 제외됩니다: 콘솔의 로더가 제공합니다.",
     recommended: "권장",
+    stripDlcEmu: "DLC 에뮬레이터 제외",
+    stripDlcEmuHint: "dlc_emu.ini, fakelib의 DLC 에뮬레이터 모듈, DLC 폴더를 제외합니다. DLC는 Workbench의 DLC 패키지로 만드세요.",
+    stripDlcEmuSummary: "DLC 에뮬레이터와 DLC 폴더는 제외됩니다.",
     resultTitle: "빌드 후 예상",
     resultNow: "현재 게임",
     resultCustomRules: "사용자 규칙: 추정치 없음",

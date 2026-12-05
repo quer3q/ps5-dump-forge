@@ -12,7 +12,6 @@ mod pfs;
 mod protected;
 mod tree;
 
-use std::collections::HashSet;
 use std::path::Path;
 
 use ps5upload_fpkg::cnt::ids;
@@ -38,6 +37,8 @@ pub const NATIVE_UNDECODABLE: &str = "native-encrypted image this reader cannot 
 pub const UNSUPPORTED_CODEC: &str = "unsupported codec";
 /// Truncated, damaged, or structurally inconsistent.
 pub const CORRUPT: &str = "corrupt package";
+/// A base package that is not the one a patch was made from.
+pub const WRONG_BASE: &str = "wrong base package";
 /// A patch package's read of a block only the base game holds.
 pub const IN_BASE: &str = "not in this patch";
 
@@ -134,9 +135,8 @@ pub(crate) struct Reader {
 
 impl Reader {
     /// Every outer block behind mount bytes `at..at + size` is in `present`.
-    pub(crate) fn carried(&self, at: u64, size: u64, present: &HashSet<u64>) -> bool {
-        let has =
-            |r: std::ops::Range<u64>| self.image.outer_blocks(r).all(|b| present.contains(&b));
+    pub(crate) fn carried(&self, at: u64, size: u64, present: &lih::Facts) -> bool {
+        let has = |r: std::ops::Range<u64>| self.image.outer_blocks(r).all(|b| present.has(b));
         match &self.layout {
             Layout::Kraken(k) => k.stored(at, size).all(has),
             Layout::Flat(_) => has(at..at + size),
@@ -183,19 +183,51 @@ impl FpkgSource {
         label: impl Into<String>,
         passcode: Option<&str>,
     ) -> Result<Self> {
-        let label = label.into();
+        Self::open_view(file, len, label.into(), passcode, None)
+    }
+
+    /// A patch package over its base: the whole updated game, the base's blocks SHA3-checked.
+    pub fn open_patched(patch: &Path, base: &Path, passcode: Option<&str>) -> Result<Self> {
+        let open = |p: &Path| -> Result<(Box<dyn ReadSeek>, u64)> {
+            let f = std::fs::File::open(p)?;
+            let len = f.metadata()?.len();
+            Ok((Box::new(f), len))
+        };
+        let (file, len) = open(patch)?;
+        let mut pkg = Pkg::new(file, len);
+        if !lih::is_lih_at(&mut pkg)? {
+            return Err(err(
+                WRONG_BASE,
+                format!("{} is not a patch package", patch.display()),
+            ));
+        }
+        let at = lih::container_at(&mut pkg)?;
+        let id = pfs::container(&mut pkg, at)?.content_id;
+        let (bf, blen) = open(base)?;
+        let base = lih::Base::open(bf, blen, base.display().to_string(), &id)?;
+        Self::open_view(
+            pkg.into_file(),
+            len,
+            patch.display().to_string(),
+            passcode,
+            Some(base),
+        )
+    }
+
+    fn open_view(
+        file: Box<dyn ReadSeek>,
+        len: u64,
+        label: String,
+        passcode: Option<&str>,
+        base: Option<lih::Base>,
+    ) -> Result<Self> {
         let passcode = passcode.unwrap_or(DEFAULT_PASSCODE);
         let mut pkg = Pkg::new(file, len);
-        let mut magic = [0u8; 4];
-        let patch = if len >= 4 {
-            pkg.read_at(0, &mut magic)?;
-            lih::is_lih(&magic)
-        } else {
-            false
-        };
+        let patch = lih::is_lih_at(&mut pkg)?;
         let mut patch_facts = None;
+        let patched = base.is_some();
         if patch {
-            let (view, facts) = lih::View::open(pkg.into_file(), len)?;
+            let (view, facts) = lih::View::open(pkg.into_file(), len, base)?;
             let len = view.len();
             pkg = Pkg::new(Box::new(view), len);
             patch_facts = Some(facts);
@@ -231,9 +263,8 @@ impl FpkgSource {
         ];
         if let Some(p) = &patch_facts {
             facts.push(format!(
-                "patch package (LIH): holds {} of the patched package's {} outer blocks; the \
-                 rest are the base game's",
-                p.present.len(),
+                "patch package (LIH): holds {} of the patched package's {} outer blocks",
+                p.count(),
                 p.outer_blocks
             ));
         }
@@ -408,7 +439,7 @@ impl FpkgSource {
             files.retain(|(f, at)| {
                 let whole = match at {
                     Where::Container(_) | Where::Held(_) => true,
-                    Where::Inner(at) => reader.carried(*at, f.size, &p.present),
+                    Where::Inner(at) => reader.carried(*at, f.size, p),
                 };
                 if !whole {
                     partial.push(f.path.clone());
@@ -446,7 +477,8 @@ impl FpkgSource {
             label,
             content_id: cnt.content_id,
             reader,
-            patch,
+            // With its base the whole game is listed: nothing is left out.
+            patch: patch && !patched,
         })
     }
 
@@ -499,11 +531,7 @@ pub fn peek(path: &Path, max_param: u64) -> Result<Peek> {
     let file = std::fs::File::open(path)?;
     let len = file.metadata()?.len();
     let mut pkg = Pkg::new(Box::new(file), len);
-    let mut magic = [0u8; 4];
-    if len >= 4 {
-        pkg.read_at(0, &mut magic)?;
-    }
-    let patch = lih::is_lih(&magic);
+    let patch = lih::is_lih_at(&mut pkg)?;
     let cnt_offset = if patch {
         lih::container_at(&mut pkg)?
     } else {

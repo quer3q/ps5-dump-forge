@@ -479,14 +479,14 @@ const en = {
     levels: { fast: "Fast", medium: "Medium", max: "Max" } satisfies Record<PackLevel, string>,
     levelNotes: {
       zstd: {
-        fast: { tone: "good", text: "Recommended. ZSTD 5: quick, good size." },
-        medium: { text: "ZSTD 9: smaller, slower." },
-        max: { text: "ZSTD 19: smallest; much slower, more memory." },
+        fast: { text: "ZSTD 5. Quick, good size. Default." },
+        medium: { text: "ZSTD 9. Smaller, slower." },
+        max: { text: "ZSTD 19. Smallest; much slower, more memory." },
       },
       lz4: {
-        fast: { tone: "good", text: "Recommended. LZ4 default: quickest." },
-        medium: { text: "LZ4 HC 9: smaller, slower." },
-        max: { text: "LZ4 HC 12: smallest, slowest." },
+        fast: { text: "LZ4 default. Quickest. Default." },
+        medium: { text: "LZ4 HC 9. Smaller, slower." },
+        max: { text: "LZ4 HC 12. Smallest, slowest." },
       },
     } satisfies Record<Engine, Record<PackLevel, Note>>,
     freshIndex: (state: "stale" | "damaged" | "missing") =>
@@ -721,26 +721,21 @@ const en = {
   // target.tsx
   target: {
     kraken: {
-      fast: { label: "Fast", note: { tone: "good", text: "Recommended. The quickest build." } },
+      fast: { label: "Fast", note: { text: "Quickest build. Default on the PS5." } },
       balanced: {
         label: "Balanced",
-        note: {
-          text: "About 2.6% smaller than Fast, but compressing takes about 6× as long, with every core busy the whole time.",
-        },
+        note: { text: "About 2.6% smaller, about 6× slower." },
       },
       smallest: {
         label: "Smallest",
-        note: {
-          text: "About 2.7% smaller than Fast, but compressing takes about 9× as long, with every core busy the whole time.",
-        },
+        note: { text: "About 2.7% smaller, about 9× slower. Closest to Sony's level 7. Default on a computer." },
       },
       stored: {
         label: "Stored",
-        note: {
-          text: "No compression: the package is about the game's size. Try it if a compressed package installs but won't start (reported on firmware 8.60 and 10.40).",
-        },
+        note: { text: "No compression. For a package that installs but won't start." },
       },
     } satisfies Record<KrakenLevel, { label: string; note: Note }>,
+    zlibHint: (n: number) => (n === 0 ? "Level 0: every block stored raw." : n === 6 ? "Level 6: the default." : n < 6 ? `Level ${n}: quicker, a little bigger.` : `Level ${n}: smaller, slower.`),
     imageInside: "Image inside",
     imageInsideLabel: "Image inside the ffpfsc",
     compressionLevel: "Compression level",
@@ -750,6 +745,7 @@ const en = {
     deleteSource: "Delete the source",
     deleteSourceHint: "No undo. The source is deleted only after a successful conversion.",
     deleteSourceNas: "A game on a NAS can't be deleted from here.",
+    deleteSourceStrip: "Off while the DLC emulator is left out: the source holds the only copy of the DLC data.",
     separator: "A name can't contain a folder separator; use Change for the folder.",
     badName: "A name can't be blank, start with a dot, end with a dot or a space, or hold control characters.",
     tooLong: (bytes: number, max: number, folder: boolean) =>
@@ -1033,10 +1029,44 @@ const en = {
         line: "A separate FPKG for each DLC in dlc_emu.ini. The game stays as it is.",
         empty: "Pick a game to build its DLC packages.",
       },
+      patch: {
+        name: "Apply patch",
+        line: "A patch package and its base game, built into the updated game.",
+        empty: "Pick a patch package (.pkg) to apply it to its base game.",
+      },
     },
     /** The Queue's tags of a Dump check and a Compare job. */
+    patchTag: "Patch",
     checkTag: "Dump check",
     compareTag: "Compare",
+  },
+  // workbench/Patch.tsx: the Apply patch tool
+  wbPatch: {
+    heading: "Base game",
+    lead: "The package this patch was made from: the same game, at the version before the update. The patch holds only what changed; the rest is read from the base.",
+    pick: "Pick the base .pkg",
+    pickTitle: "The base game's .pkg",
+    changeBase: "Change",
+    pickFirst: "Pick the base package first",
+    isPatch: "That package is itself a patch; the base is the game's own .pkg.",
+    otherGame: (base: string, patch: string) => `That package is ${base}, not ${patch}: a patch applies to its own game.`,
+    noContentId: "That package has no content ID.",
+    onDevice: "The base must be on this device.",
+    baseLine: (title: string, id: string, version: string) => `${title} · ${id} · ${version}`,
+    target: "Format",
+    output: "Output",
+    outputPending: "Naming the output…",
+    pickOutput: "Folder for the new package",
+    sumBuilds: (title: string, version: string) => `Builds ${title} ${version} from the patch and its base.`,
+    space: (free: string | null, dir: string): ReactNode =>
+      free === null ? null : (
+        <>
+          {free} free in <span className="path">{dir}</span>. The patch's own size isn't known before the job.
+        </>
+      ),
+    go: "Apply patch",
+    running: "Applying the patch",
+    failed: (why: string) => `The patch failed: ${why}`,
   },
   // workbench/Dlc.tsx: the DLC packages tool
   wbDlc: {
@@ -1422,7 +1452,6 @@ const en = {
     ),
     choices: { none: "None", zstd: "ZSTD", lz4: "LZ4" },
     levelLabel: (level: string, engine: string, n: number) => `${level}, ${engine} ${n}`,
-    levelTip: (engine: string, n: number, note: string) => `${engine} ${n}. ${note}`,
     sumKeepZstd: "The ZSTD packs are kept byte for byte.",
     sumKeepLz4: "The LZ4 packs are kept byte for byte.",
     sumKeepPlain: "No packs are made: the game's files are converted as they are.",
@@ -1443,6 +1472,9 @@ const en = {
     pkgNoRuntime: "The AMPR runtime is left out of the FPKG: the console's loader provides it.",
     // Build.tsx: the result line under the target
     recommended: "Recommended",
+    stripDlcEmu: "Leave out the DLC emulator",
+    stripDlcEmuHint: "Leaves out dlc_emu.ini, the DLC emulator modules in fakelib and the DLC folders. Build the DLC with Workbench's DLC packages.",
+    stripDlcEmuSummary: "The DLC emulator and the DLC folders are left out.",
     resultTitle: "About, after the build",
     resultNow: "Game now",
     resultCustomRules: "custom rules: no estimate",

@@ -14,6 +14,7 @@ import {
   type Edit as CoreEdit,
   type Inspection,
   type JobId,
+  type KrakenLevel,
 } from "./api";
 import {
   CardHead,
@@ -116,6 +117,7 @@ export function Edit(props: {
 
   /** Apply: the mode asked for, core's check (asked again on `nonce`), the Apply in progress and its uploads. */
   const [want, setWant] = useState<Mode>("in_place");
+  const [level, setLevel] = useState<KrakenLevel | null>(null);
   const [nonce, setNonce] = useState(0);
   const [applying, setApplying] = useState(false);
   const [fullCheck, setFullCheck] = useState(false);
@@ -379,7 +381,7 @@ export function Edit(props: {
         setApplyError({ lead: t.nothingToChange });
         return;
       }
-      const request = editRequest(path, base.kind, edits, mode === "rebuild");
+      const request = editRequest(path, base.kind, edits, mode === "rebuild", level);
       if (staged) {
         setFullCheck(true);
         const full = await api.editCheck(request);
@@ -455,6 +457,8 @@ export function Edit(props: {
       current={check.current && !fullCheck}
       want={want}
       onWant={setWant}
+      level={level}
+      onLevel={setLevel}
       onRetry={() => setNonce((n) => n + 1)}
       disabled={locked}
       size={ins?.total_bytes}

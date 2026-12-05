@@ -124,6 +124,10 @@ export interface ConvertRequest {
   leave_out?: string[];
   /** Missing: true. */
   replace_ampr_emu?: boolean;
+  /** A patch `.pkg` source: the base `.pkg` it is applied to (this device only). */
+  patch_base?: string | null;
+  /** An FPKG of a game: leave out dlc_emu.ini, its emulator modules and the DLC folders. */
+  strip_dlc_emu?: boolean;
 }
 
 /** `samples` and `seed` are 0 for full. */

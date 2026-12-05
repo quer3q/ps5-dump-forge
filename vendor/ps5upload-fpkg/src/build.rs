@@ -617,6 +617,21 @@ pub fn prepare(
     prepare_with(tree, request, &mut |_| {}, control)
 }
 
+/// A small file the tree may lack: empty when it is not listed, and when it can't be read (a warning line).
+fn optional_small(
+    tree: &mut dyn source::SourceTree,
+    path: &str,
+    progress: &mut dyn FnMut(&str),
+) -> Vec<u8> {
+    if !tree.files().iter().any(|f| f.path == path) {
+        return Vec::new();
+    }
+    source::read_small(tree, path, 4 << 20).unwrap_or_else(|e| {
+        progress(&format!("warning: {path}: {e}"));
+        Vec::new()
+    })
+}
+
 /// [`prepare`], with its phase lines passed on to `progress` as they happen.
 fn prepare_with(
     tree: &mut dyn source::SourceTree,
@@ -911,24 +926,37 @@ fn prepare_with(
     .unwrap_or_default();
     let game_languages = cnt_write::game_languages(&own_scenario, &param_json);
     let chunk_dat = source::read_small(tree, "sce_sys/playgo-chunk.dat", 1 << 20).ok();
-    // The default count means the game's own: games ask PlayGo about chunk ids past 0 (issue #87).
+    // The game's own count (chunk.dat's, or past the highest chunk id its files name): games ask
+    // PlayGo about chunk ids past 0 (issue #87).
     let mut prepared_request = request.clone();
     if request.playgo_chunks == crate::playgo::DEFAULT_CHUNKS
         && !(request.env_overrides && std::env::var_os("PS5UPLOAD_FPKG_CHUNKS").is_some())
     {
-        if let Some(n) = chunk_dat
+        let from_dat = chunk_dat
             .as_deref()
             .and_then(crate::playgo::source_chunk_count)
-        {
-            let used = n.min(crate::playgo::MAX_CHUNKS);
-            if used < n {
+            .map(u32::from);
+        let named = crate::playgo::referenced_chunks(
+            &optional_small(tree, "playgo-chunkdefs.xml", &mut progress),
+            &optional_small(tree, "titlechunks.json", &mut progress),
+        );
+        if let Some(n) = from_dat.max(named) {
+            let used = n.min(u32::from(crate::playgo::MAX_CHUNKS)) as u16;
+            let from = if from_dat >= named {
+                "playgo-chunk.dat"
+            } else {
+                "the chunk ids its files name"
+            };
+            progress(&format!(
+                "PlayGo: {used} chunks, from the game's {from} (equal slices)"
+            ));
+            let units = tree.files().iter().map(|f| f.size).sum::<u64>() / BLOCK;
+            if u32::from(used) < n || u64::from(used) > units.max(1) {
                 progress(&format!(
-                    "the game's playgo-chunk.dat has {n} chunks; a package holds at most {used}"
+                    "warning: the game uses {n} PlayGo chunks; the package gets {}",
+                    u64::from(used).min(units.max(1))
                 ));
             }
-            progress(&format!(
-                "PlayGo: {used} chunks, as the game's playgo-chunk.dat (equal slices)"
-            ));
             prepared_request.playgo_chunks = used;
         }
     }

@@ -200,6 +200,8 @@ mod tests {
             check: false,
             compare: None,
             leave_out: Vec::new(),
+            patch_base: None,
+            strip_dlc_emu: false,
         }
     }
 

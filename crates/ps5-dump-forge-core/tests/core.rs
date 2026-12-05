@@ -76,6 +76,8 @@ fn request(source: &Path, format: Format, output: &Path) -> ConvertRequest {
         check: false,
         compare: None,
         leave_out: Vec::new(),
+        patch_base: None,
+        strip_dlc_emu: false,
     }
 }
 
@@ -1943,6 +1945,7 @@ fn workbench_modes_refuse_other_options() {
         ("compare + backport", ConvertRequest { compare: Some(src.clone()), remove_backport: true, ..base() }, reads),
         ("preview + edit", ConvertRequest { recover_metadata: preview(), edits: mkdir(), ..base() }, reads),
         ("preview + unpack", ConvertRequest { recover_metadata: preview(), lz4: Some(ps5_dump_forge_core::Lz4Mode::Unpack), ..base() }, reads),
+        ("patch_base + folder", ConvertRequest { patch_base: Some(src.clone()), ..base() }, "goes only with a patch"),
         ("leave_out + edit", ConvertRequest { leave_out: vec!["a".into()], edits: mkdir(), ..base() }, left),
         ("leave_out + recovery", ConvertRequest { leave_out: vec!["a".into()], recover_metadata: Some(Default::default()), ..base() }, left),
     ];

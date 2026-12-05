@@ -635,6 +635,16 @@ pub(crate) fn overlay(
     files: Vec<SourceFile>,
     generated: HashMap<String, Cow<'static, [u8]>>,
 ) -> Box<dyn SourceTree> {
+    overlay_without(inner, files, generated, |_| false)
+}
+
+/// `overlay`, also dropping the empty folders `drop` says yes to.
+pub(crate) fn overlay_without(
+    inner: Box<dyn SourceTree>,
+    files: Vec<SourceFile>,
+    generated: HashMap<String, Cow<'static, [u8]>>,
+    drop: impl Fn(&str) -> bool,
+) -> Box<dyn SourceTree> {
     let mut dirs = HashSet::new();
     for f in &files {
         let mut at = 0;
@@ -646,7 +656,7 @@ pub(crate) fn overlay(
     let empty_dirs: Vec<String> = inner
         .empty_dirs()
         .iter()
-        .filter(|d| !dirs.contains(d.as_str()))
+        .filter(|d| !dirs.contains(d.as_str()) && !drop(d))
         .cloned()
         .collect();
     Box::new(Overlay {

@@ -4,27 +4,49 @@
 /* The result panel takes the choices' full height and only its content's width. */
 .screen.build .b-split { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 20px; align-items: stretch; }
 .screen.build .b-choices { display: grid; gap: 14px; min-width: 0; }
-.screen.build .b-field > .label { display: block; margin: 0 0 6px; }
-.screen.build .b-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.screen.build button.b-chip {
+.screen.build .b-field > .label, .b-scope .b-field > .label { display: block; margin: 0 0 6px; }
+.screen.build .b-chips, .b-scope .b-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.screen.build button.b-chip, .b-scope button.b-chip {
   position: relative; height: 36px; padding: 0 14px; border-radius: var(--radius); font-size: 13.5px; font-weight: 600; gap: 8px;
   background: var(--inset); color: var(--fg); border: 1.5px solid transparent;
 }
-.screen.build button.b-chip:hover:not(:disabled, [aria-disabled="true"], [aria-pressed="true"]) { background: var(--control-hover); }
-.screen.build button.b-chip[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
-.screen.build button.b-chip .icon { width: 17px; height: 17px; }
+.screen.build button.b-chip:hover:not(:disabled, [aria-disabled="true"], [aria-pressed="true"]), .b-scope button.b-chip:hover:not(:disabled, [aria-disabled="true"], [aria-pressed="true"]) { background: var(--control-hover); }
+.screen.build button.b-chip[aria-pressed="true"], .b-scope button.b-chip[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.screen.build button.b-chip .icon, .b-scope button.b-chip .icon { width: 17px; height: 17px; }
 /* Recommended (None, FPKG): a plain 8px green dot after the label; the meaning is its tooltip and
    ", recommended" for screen readers. */
-.screen.build .b-best { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
-.screen.build button.b-more { color: var(--muted); }
-.screen.build button.b-more .icon { transition: transform var(--dur); }
-.screen.build button.b-more.open .icon { transform: rotate(180deg); }
-.screen.build button.b-lv.b-green { --lv: var(--ok); --lv-bg: var(--ok-bg); }
-.screen.build button.b-lv.b-yellow { --lv: var(--warn); --lv-bg: var(--warn-bg); }
-.screen.build button.b-lv.b-red { --lv: var(--danger); --lv-bg: var(--danger-bg); }
-.screen.build button.b-lv.b-gray { --lv: var(--muted); --lv-bg: var(--raise); }
-.screen.build button.b-lv .icon { color: var(--lv); }
-.screen.build button.b-lv[aria-pressed="true"] { background: var(--lv-bg); color: var(--lv); border-color: var(--lv); }
+.screen.build .b-best, .b-scope .b-best { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.screen.build button.b-more, .b-scope button.b-more { color: var(--muted); }
+.screen.build button.b-more .icon, .b-scope button.b-more .icon { transition: transform var(--dur); }
+.screen.build button.b-more.open .icon, .b-scope button.b-more.open .icon { transform: rotate(180deg); }
+/* Level tones by package size (--ok/--warn are the green and amber, --lv-teal the middle). */
+.lv-amber { --lv: var(--warn); --lv-bg: var(--warn-bg); }
+.lv-teal { --lv: var(--lv-teal); --lv-bg: var(--lv-teal-bg); }
+.lv-green { --lv: var(--ok); --lv-bg: var(--ok-bg); }
+.lv-gray { --lv: var(--muted); --lv-bg: var(--raise); }
+.b-lvrow, .b-zl { position: relative; }
+/* The callout: left/right stay physical (the JS measures offsetLeft), so RTL needs no mirror. */
+.b-callout {
+  position: relative; display: block; width: max-content; max-width: 100%; margin: 10px auto 0 0; padding: 8px 12px;
+  font-size: 13px; color: var(--fg); background: var(--lv-bg); border: 1.5px solid var(--lv); border-radius: var(--radius);
+  transition: margin-left var(--dur) var(--ease-out);
+}
+.b-callout::before {
+  content: ""; position: absolute; top: -7px; left: var(--ax, 24px); width: 12px; height: 12px; margin-left: -6px;
+  background: var(--lv-bg); border-left: 1.5px solid var(--lv); border-top: 1.5px solid var(--lv); transform: rotate(45deg);
+}
+.b-callout.no-arrow::before { display: none; }
+@media (prefers-reduced-motion: reduce) { .b-callout { transition: none; } }
+/* ffpfsc zlib slider: fill by --pct, thumb in the zone's tone. */
+.b-zl input.range { -webkit-appearance: none; appearance: none; height: 28px; margin: 0; background: transparent; }
+.b-zl input.range::-webkit-slider-runnable-track { height: 8px; border-radius: 999px; background: linear-gradient(to right, var(--lv) var(--pct), var(--raise) var(--pct)); }
+[dir="rtl"] .b-zl input.range::-webkit-slider-runnable-track { background: linear-gradient(to left, var(--lv) var(--pct), var(--raise) var(--pct)); }
+.b-zl input.range::-moz-range-track { height: 8px; border-radius: 999px; background: var(--raise); }
+.b-zl input.range::-moz-range-progress { height: 8px; border-radius: 999px; background: var(--lv); }
+.b-zl input.range::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -7px; border-radius: 50%; background: var(--lv); border: 3px solid var(--surface); box-shadow: 0 0 0 1.5px var(--lv); }
+.b-zl input.range::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: var(--lv); border: 3px solid var(--surface); box-shadow: 0 0 0 1.5px var(--lv); }
+.screen.build button.b-lv .icon, .b-scope button.b-lv .icon { color: var(--lv); }
+.screen.build button.b-lv[aria-pressed="true"], .b-scope button.b-lv[aria-pressed="true"] { background: var(--lv-bg); color: var(--lv); border-color: var(--lv); }
 .screen.build .b-result {
   background: var(--inset); border-radius: var(--radius-lg); padding: 14px 16px;
   display: flex; gap: 16px; min-width: 200px; min-height: 150px;

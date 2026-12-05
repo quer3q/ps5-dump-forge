@@ -269,6 +269,7 @@ const JobCard = memo(function JobCard(props: { job: Job; fresh: boolean; dispatc
         {transfer && <span className="tag transfer">{t.transfer}</span>}
         {install && <span className="tag install">{installTag}</span>}
         {!!job.request?.dlc?.length && <span className="tag violet">{t.dlc(job.request.dlc.length)}</span>}
+        {!!job.request?.patch_base && <span className="tag violet">{msg().workbench.patchTag}</span>}
         {remote && (
           <span className="tag green" title={t.remoteTitle(remote.name)}>
             {remote.name}

@@ -138,11 +138,8 @@ struct Entry {
 }
 
 impl Entry {
-    /// The game folder `mount_point` (`/app0/<folder>`) names, when the entry has data and the folder holds files.
-    fn data_folder(&self, files: &[SourceFile]) -> Option<String> {
-        if self.section != "PSAC" || self.status.eq_ignore_ascii_case("NO_EXTRA_DATA") {
-            return None;
-        }
+    /// The game folder `mount_point` (`/app0/<folder>`) names, when it is a plain path.
+    fn mount_folder(&self) -> Option<String> {
         let folder = self
             .mount
             .as_deref()?
@@ -152,8 +149,20 @@ impl Entry {
             && folder
                 .split('/')
                 .all(|p| !p.is_empty() && p != "." && p != "..");
+        ok.then(|| folder.to_string())
+    }
+
+    /// The game folder `mount_point` (`/app0/<folder>`) names, when the entry has data and the folder holds files.
+    fn data_folder(&self, files: &[SourceFile]) -> Option<String> {
+        if self.section != "PSAC" || self.status.eq_ignore_ascii_case("NO_EXTRA_DATA") {
+            return None;
+        }
+        let folder = self.mount_folder()?;
         let under = format!("{folder}/");
-        (ok && files.iter().any(|f| f.path.starts_with(&under))).then(|| folder.to_string())
+        files
+            .iter()
+            .any(|f| f.path.starts_with(&under))
+            .then_some(folder)
     }
 }
 
@@ -214,6 +223,71 @@ fn entries(text: &str) -> Vec<Entry> {
         });
     }
     out
+}
+
+const EMU_DIRS: [&str; 2] = ["fakelib", "fakelib2"];
+const EMU_EXTS: [&str; 2] = ["sprx", "prx"];
+const EMU_MODULES: [&str; 3] = [
+    "libsceappcontent",
+    "libscenpentitlementaccess",
+    "libscegameupdate",
+];
+
+/// `tree` without the DLC emulator (`dlc_emu.ini`, its `fakelib` modules, the data folders of
+/// the DLC `package` would package) and the paths left out; none when it has no root `dlc_emu.ini`.
+pub(crate) fn strip_emu(
+    mut tree: Box<dyn SourceTree>,
+) -> anyhow::Result<(Box<dyn SourceTree>, Vec<String>)> {
+    let files = tree.files().to_vec();
+    let Some(ini) = files.iter().find(|f| f.path.eq_ignore_ascii_case(DLC_EMU)) else {
+        return Ok((tree, Vec::new()));
+    };
+    // Unread, its DLC data would stay while the emulator that serves it goes.
+    if ini.size > MAX_DLC_EMU {
+        bail!("strip_dlc_emu: {DLC_EMU} is over {MAX_DLC_EMU} bytes: not a DLC list");
+    }
+    let text = tree
+        .read(&ini.path)
+        .map_err(|e| anyhow::anyhow!("strip_dlc_emu: reading {DLC_EMU}: {e}"))?;
+    // Data folders as `package` takes them, and empty mount folders (nothing to package).
+    let held: std::collections::HashSet<&str> = (files.iter())
+        .flat_map(|f| f.path.match_indices('/').map(|(i, _)| &f.path[..=i]))
+        .collect();
+    let folders: Vec<String> = (entries(&String::from_utf8_lossy(&text)).iter())
+        .filter_map(|e| {
+            e.data_folder(&files).or_else(|| {
+                let f = e.mount_folder()?;
+                let under = format!("{f}/");
+                (e.section == "PSAC" && !held.contains(under.as_str())).then_some(f)
+            })
+        })
+        .map(|f| format!("{f}/"))
+        .collect();
+    let emu_module = |lower: &str| {
+        let Some((dir, name)) = lower.split_once('/') else {
+            return false;
+        };
+        let Some((stem, ext)) = name.rsplit_once('.') else {
+            return false;
+        };
+        EMU_DIRS.contains(&dir) && EMU_EXTS.contains(&ext) && EMU_MODULES.contains(&stem)
+    };
+    let (out, kept): (Vec<SourceFile>, Vec<SourceFile>) = files.into_iter().partition(|f| {
+        f.path.eq_ignore_ascii_case(DLC_EMU)
+            || emu_module(&f.path.to_ascii_lowercase())
+            || folders.iter().any(|d| f.path.starts_with(d))
+    });
+    let out = out.into_iter().map(|f| f.path).collect();
+    // The stripped DLC folders go whole, empty ones too.
+    let gone = |d: &str| {
+        folders
+            .iter()
+            .any(|f| format!("{d}/").starts_with(f.as_str()))
+    };
+    Ok((
+        crate::lz4::overlay_without(tree, kept, Default::default(), gone),
+        out,
+    ))
 }
 
 /// The `.pkg` tree of the DLC `content_id` that the game's `dlc_emu.ini` lists: its `mount_point`
@@ -651,6 +725,25 @@ mod tests {
         fn describe(&self) -> String {
             "test".into()
         }
+    }
+
+    #[test]
+    fn strip_emu_leaves_out_the_emulator_and_dlc_data() {
+        let ini =
+            "[PSAC]\ncontent_id=EP0000-CUSA00000_00-AAAAAAAAAAAAAAAA\nmount_point=/app0/dlc1\n";
+        let tree = Files::new(vec![
+            ("dlc_emu.ini", ini.as_bytes().to_vec()),
+            ("fakelib/libSceAppContent.SPRX", vec![1]),
+            ("fakelib2/libSceGameUpdate.prx", vec![1]),
+            ("fakelib/libSceOther.sprx", vec![1]),
+            ("dlc1/data.bin", vec![1]),
+            ("eboot.bin", vec![1]),
+        ]);
+        let (tree, out) = strip_emu(Box::new(tree)).unwrap();
+        let mut left: Vec<&str> = tree.files().iter().map(|f| f.path.as_str()).collect();
+        left.sort_unstable();
+        assert_eq!(left, ["eboot.bin", "fakelib/libSceOther.sprx"]);
+        assert_eq!(out.len(), 4);
     }
 
     /// A `param.sfo` with these UTF-8 entries.

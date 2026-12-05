@@ -12,12 +12,13 @@ import { Check } from "./Check";
 import { Compare } from "./Compare";
 import { Languages } from "./Languages";
 import { Metadata } from "./Metadata";
+import { Patch } from "./Patch";
 import { noteJobs } from "./store";
 import { TOOL, ToolEmpty, ToolHeader, type Game, type ToolId, type ToolProps } from "./parts";
 
 type Other = Exclude<ToolId, "edit">;
 /** Every tool but Edit files (mounted below, it loads the game): a tool's component goes here. */
-const VIEW: Record<Other, ComponentType<ToolProps>> = { check: Check, compare: Compare, languages: Languages, metadata: Metadata, dlc: Dlc };
+const VIEW: Record<Other, ComponentType<ToolProps>> = { check: Check, compare: Compare, languages: Languages, metadata: Metadata, dlc: Dlc, patch: Patch };
 const OTHERS = (Object.keys(TOOL) as ToolId[]).filter((id): id is Other => id !== "edit");
 const GROUPS = ["check", "change", "package"] as const;
 const NO_GAME: Game = { source: null, ins: null, error: null, password: null, pending: [] };
@@ -181,7 +182,7 @@ export function Workbench(props: {
       {OTHERS.map((id) => {
         const Tool = VIEW[id];
         return (
-          <div className="screen" key={id} hidden={tool !== id}>
+          <div className={TOOL[id].buildChips ? "screen build" : "screen"} key={id} hidden={tool !== id}>
             {/* A tool's state is one game's: another game mounts it anew. */}
             <Tool key={game.source} {...toolProps(id)} />
           </div>

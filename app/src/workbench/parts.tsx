@@ -12,16 +12,17 @@ import { isCancelled, type Action, type Job } from "../jobs";
 import { useLiveJob } from "./store";
 import "./workbench.css";
 
-export type ToolId = "edit" | "dlc" | "check" | "compare" | "languages" | "metadata";
+export type ToolId = "edit" | "dlc" | "check" | "compare" | "languages" | "metadata" | "patch";
 
 /** Every tool, in hub order; `group`: its column of the hub (Edit files has its own card). */
-export const TOOL: Record<ToolId, { icon: IconName; group?: "check" | "change" | "package"; isNew?: boolean }> = {
+export const TOOL: Record<ToolId, { icon: IconName; group?: "check" | "change" | "package"; isNew?: boolean; buildChips?: boolean }> = {
   edit: { icon: "pencil" },
   check: { icon: "checkCircle", group: "check", isNew: true },
   compare: { icon: "scale", group: "check", isNew: true },
   languages: { icon: "globe", group: "change", isNew: true },
   metadata: { icon: "download", group: "change" },
   dlc: { icon: "package", group: "package" },
+  patch: { icon: "package", group: "package", isNew: true, buildChips: true },
 };
 
 /** The game Edit files loaded, for every tool. */

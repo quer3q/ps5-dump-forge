@@ -488,14 +488,14 @@ const es: Messages = {
     levels: { fast: "Rápido", medium: "Medio", max: "Máximo" },
     levelNotes: {
       zstd: {
-        fast: { tone: "good", text: "Recomendado. ZSTD 5: rápido, buen tamaño." },
-        medium: { text: "ZSTD 9: más pequeño, más lento." },
-        max: { text: "ZSTD 19: el más pequeño; mucho más lento, más memoria." },
+        fast: { text: "ZSTD 5. Rápido, buen tamaño. Predeterminado." },
+        medium: { text: "ZSTD 9. Más pequeño, más lento." },
+        max: { text: "ZSTD 19. El más pequeño; mucho más lento, más memoria." },
       },
       lz4: {
-        fast: { tone: "good", text: "Recomendado. LZ4 por defecto: el más rápido." },
-        medium: { text: "LZ4 HC 9: más pequeño, más lento." },
-        max: { text: "LZ4 HC 12: el más pequeño, el más lento." },
+        fast: { text: "LZ4 predeterminado. El más rápido. Predeterminado." },
+        medium: { text: "LZ4 HC 9. Más pequeño, más lento." },
+        max: { text: "LZ4 HC 12. El más pequeño, el más lento." },
       },
     },
     freshIndex: (state: "stale" | "damaged" | "missing") =>
@@ -730,26 +730,13 @@ const es: Messages = {
   // target.tsx
   target: {
     kraken: {
-      fast: { label: "Rápido", note: { tone: "good", text: "Recomendado. La creación más rápida." } },
-      balanced: {
-        label: "Equilibrado",
-        note: {
-          text: "Un 2,6% más pequeño que “Rápido”, pero comprimir tarda unas 6 veces más, con todos los núcleos ocupados todo el tiempo.",
-        },
-      },
-      smallest: {
-        label: "Mínimo",
-        note: {
-          text: "Un 2,7% más pequeño que “Rápido”, pero comprimir tarda unas 9 veces más, con todos los núcleos ocupados todo el tiempo.",
-        },
-      },
-      stored: {
-        label: "Sin compresión",
-        note: {
-          text: "El paquete ocupa más o menos lo mismo que el juego. Pruébalo si un paquete comprimido se instala pero no arranca (se ha visto con firmware 8.60 y 10.40).",
-        },
-      },
+      fast: { label: "Rápido", note: { text: "La compilación más rápida. Predeterminado en la PS5." } },
+      balanced: { label: "Equilibrado", note: { text: "Un 2,6 % más pequeño, unas 6× más lento." } },
+      smallest: { label: "Mínimo", note: { text: "Un 2,7 % más pequeño, unas 9× más lento. Lo más cercano al nivel 7 de Sony. Predeterminado en un ordenador." } },
+      stored: { label: "Sin compresión", note: { text: "Sin compresión. Para un paquete que se instala pero no arranca." } },
     },
+    zlibHint: (n: number) =>
+      n === 0 ? "Nivel 0: todos los bloques se guardan tal cual." : n === 6 ? "Nivel 6: el predeterminado." : n < 6 ? `Nivel ${n}: más rápido, algo más grande.` : `Nivel ${n}: más pequeño, más lento.`,
     imageInside: "Imagen interior",
     imageInsideLabel: "Imagen dentro del ffpfsc",
     compressionLevel: "Nivel de compresión",
@@ -759,6 +746,7 @@ const es: Messages = {
     deleteSource: "Eliminar el origen",
     deleteSourceHint: "No se puede deshacer. El origen se elimina solo después de una conversión correcta.",
     deleteSourceNas: "Un juego en un NAS no se puede eliminar desde aquí.",
+    deleteSourceStrip: "Desactivado mientras se omite el emulador de DLC: el origen tiene la única copia de los datos del DLC.",
     separator: "Un nombre no puede contener un separador de carpetas; usa “Cambiar” para la carpeta.",
     badName: "Un nombre no puede estar vacío, empezar por un punto, terminar en punto o espacio, ni contener caracteres de control.",
     tooLong: (bytes, max, folder) =>
@@ -1042,10 +1030,44 @@ const es: Messages = {
         line: "Un FPKG aparte por cada DLC de dlc_emu.ini. El juego queda como está.",
         empty: "Elige un juego para crear sus paquetes de DLC.",
       },
+      patch: {
+        name: "Aplicar parche",
+        line: "Un paquete de parche y su juego base, compilados en el juego actualizado.",
+        empty: "Elige un paquete de parche (.pkg) para aplicarlo a su juego base.",
+      },
     },
     /** The Queue's tags of a Dump check and a Compare job. */
+    patchTag: "Parche",
     checkTag: "Comprobación del juego",
     compareTag: "Comparar",
+  },
+  // workbench/Patch.tsx: the Apply patch tool
+  wbPatch: {
+    heading: "Juego base",
+    lead: "El paquete base a partir del cual se hizo este parche: el mismo juego, en la versión anterior a la actualización. El parche solo contiene lo que cambió; el resto se lee de la base.",
+    pick: "Elegir el .pkg base",
+    pickTitle: "El .pkg del juego base",
+    changeBase: "Cambiar",
+    pickFirst: "Elige primero el paquete base",
+    isPatch: "Ese paquete es en sí un parche; la base es el .pkg del propio juego.",
+    otherGame: (base: string, patch: string) => `Ese paquete es ${base}, no ${patch}: un parche se aplica a su propio juego.`,
+    noContentId: "Ese paquete no tiene ID de contenido.",
+    onDevice: "La base debe estar en este dispositivo.",
+    baseLine: (title: string, id: string, version: string) => `${title} · ${id} · ${version}`,
+    target: "Formato",
+    output: "Salida",
+    outputPending: "Nombrando la salida…",
+    pickOutput: "Carpeta del nuevo paquete",
+    sumBuilds: (title: string, version: string) => `Compila ${title} ${version} a partir del parche y su base.`,
+    space: (free: string | null, dir: string) =>
+      free === null ? null : (
+        <>
+          {free} libres en <span className="path">{dir}</span>. El tamaño del propio parche no se conoce antes del trabajo.
+        </>
+      ),
+    go: "Aplicar parche",
+    running: "Aplicando el parche",
+    failed: (why: string) => `El parche falló: ${why}`,
   },
   // workbench/Dlc.tsx: the DLC packages tool
   wbDlc: {
@@ -1429,7 +1451,6 @@ const es: Messages = {
     ),
     choices: { none: "Ninguno", zstd: "ZSTD", lz4: "LZ4" },
     levelLabel: (level: string, engine: string, n: number) => `${level}, ${engine} ${n}`,
-    levelTip: (engine: string, n: number, note: string) => `${engine} ${n}. ${note}`,
     sumKeepZstd: "Los paquetes ZSTD se conservan byte a byte.",
     sumKeepLz4: "Los paquetes LZ4 se conservan byte a byte.",
     sumKeepPlain: "No se crean paquetes: los archivos del juego se convierten tal como están.",
@@ -1446,6 +1467,9 @@ const es: Messages = {
     ngSame: (v: string) => `Se conserva el ampr-emu-ng${v} del juego.`,
     pkgNoRuntime: "El runtime de AMPR se omite del FPKG: lo proporciona el cargador de la consola.",
     recommended: "Recomendado",
+    stripDlcEmu: "Omitir el emulador de DLC",
+    stripDlcEmuHint: "Omite dlc_emu.ini, los módulos del emulador de DLC en fakelib y las carpetas de DLC. Compila los DLC con los paquetes DLC del Workbench.",
+    stripDlcEmuSummary: "Se omiten el emulador de DLC y las carpetas de DLC.",
     resultTitle: "Aproximadamente, tras la creación",
     resultNow: "Juego ahora",
     resultCustomRules: "reglas personalizadas: sin estimación",

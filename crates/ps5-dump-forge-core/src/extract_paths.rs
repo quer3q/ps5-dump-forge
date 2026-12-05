@@ -212,7 +212,7 @@ fn destination_findings(
             root.display()
         ));
     }
-    let (found, replacing) = target_findings("extract", root, selections, req.replace, ctx);
+    let (found, replacing) = target_findings("extract", root, selections, req.replace, true, ctx);
     findings.extend(found);
     (findings, replacing)
 }
@@ -226,12 +226,14 @@ pub(crate) struct Replacing {
 }
 
 /// `root`'s checks (`what` leads each finding): nothing at a selection's name (with `replace`,
-/// only what [`replace_findings`] passes), the names it can hold, free space.
+/// only what [`replace_findings`] passes), the names it can hold, free space (`space`: false for a
+/// device folder still to be made, which has no reading).
 pub(crate) fn target_findings(
     what: &str,
     root: &Path,
     selections: &[Selection],
     replace: bool,
+    space: bool,
     ctx: &Ctx,
 ) -> (Vec<String>, Replacing) {
     let mut findings = Vec::new();
@@ -278,7 +280,9 @@ pub(crate) fn target_findings(
     } else {
         preflight::destination(root, total.saturating_add(MARGIN), largest, ctx.cancel)
     };
-    findings.extend(checked.findings);
+    if space {
+        findings.extend(checked.findings);
+    }
     for note in checked.notes {
         ctx.log(note);
     }

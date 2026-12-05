@@ -8,7 +8,10 @@ import {
   ARCHIVE_PASSWORD_REQUIRED,
   pick,
   prettyBytes,
+  runtimePlatform,
   serverAddress,
+  type KrakenLevel,
+  type RuntimePlatform,
   type ArchiveKind,
   type Format,
   type Inspection,
@@ -1181,4 +1184,28 @@ export function FreeSpace({ storage }: { storage: { free: number; total: number 
       <span className="visually-hidden">{t.storageTip}</span>
     </span>
   );
+}
+
+let platformOnce: Promise<RuntimePlatform> | null = null;
+export function usePlatform(): RuntimePlatform | null {
+  const [p, setP] = useState<RuntimePlatform | null>(null);
+  useEffect(() => {
+    let live = true;
+    (platformOnce ??= runtimePlatform()).then(
+      (v) => live && setP(v),
+      () => {
+        platformOnce = null; // the next mount asks again
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  return p;
+}
+
+/** `level` or the device's default; mirrors core's `KrakenLevel::default` (Smallest on a computer, Fast on the PS5). */
+export function useKrakenLevel(level: KrakenLevel | null): KrakenLevel {
+  const platform = usePlatform(); // every render: hooks can't sit behind `??`
+  return level ?? (platform === "ps5" ? "fast" : "smallest");
 }

@@ -502,14 +502,14 @@ const ru: Messages = {
     levels: { fast: "Быстро", medium: "Средне", max: "Максимум" },
     levelNotes: {
       zstd: {
-        fast: { tone: "good", text: "Рекомендуется. ZSTD 5: быстро, хороший размер." },
-        medium: { text: "ZSTD 9: меньше, медленнее." },
-        max: { text: "ZSTD 19: меньше всего; гораздо медленнее, больше памяти." },
+        fast: { text: "ZSTD 5. Быстро, хороший размер. По умолчанию." },
+        medium: { text: "ZSTD 9. Меньше, медленнее." },
+        max: { text: "ZSTD 19. Меньше всего; гораздо медленнее, больше памяти." },
       },
       lz4: {
-        fast: { tone: "good", text: "Рекомендуется. LZ4 по умолчанию: быстрее всего." },
-        medium: { text: "LZ4 HC 9: меньше, медленнее." },
-        max: { text: "LZ4 HC 12: меньше всего, медленнее всего." },
+        fast: { text: "LZ4 по умолчанию. Быстрее всего. По умолчанию." },
+        medium: { text: "LZ4 HC 9. Меньше, медленнее." },
+        max: { text: "LZ4 HC 12. Меньше всего, медленнее всего." },
       },
     },
     freshIndex: (state: "stale" | "damaged" | "missing") =>
@@ -746,26 +746,13 @@ const ru: Messages = {
   // target.tsx
   target: {
     kraken: {
-      fast: { label: "Быстро", note: { tone: "good", text: "Рекомендуется. Самая быстрая сборка." } },
-      balanced: {
-        label: "Баланс",
-        note: {
-          text: "Примерно на 2,6% меньше, чем «Быстро», но сжатие идёт примерно в 6 раз дольше, и все ядра заняты всё время.",
-        },
-      },
-      smallest: {
-        label: "Минимум",
-        note: {
-          text: "Примерно на 2,7% меньше, чем «Быстро», но сжатие идёт примерно в 9 раз дольше, и все ядра заняты всё время.",
-        },
-      },
-      stored: {
-        label: "Без сжатия",
-        note: {
-          text: "Пакет получается примерно размером с игру. Попробуйте, если сжатый пакет устанавливается, но не запускается (такое сообщали на прошивках 8.60 и 10.40).",
-        },
-      },
+      fast: { label: "Быстро", note: { text: "Самая быстрая сборка. По умолчанию на PS5." } },
+      balanced: { label: "Баланс", note: { text: "Примерно на 2,6% меньше, примерно в 6× медленнее." } },
+      smallest: { label: "Минимум", note: { text: "Примерно на 2,7% меньше, примерно в 9× медленнее. Ближе всего к уровню 7 у Sony. По умолчанию на компьютере." } },
+      stored: { label: "Без сжатия", note: { text: "Без сжатия. Для пакета, который устанавливается, но не запускается." } },
     },
+    zlibHint: (n: number) =>
+      n === 0 ? "Уровень 0: все блоки хранятся как есть." : n === 6 ? "Уровень 6: по умолчанию." : n < 6 ? `Уровень ${n}: быстрее, чуть больше.` : `Уровень ${n}: меньше, медленнее.`,
     imageInside: "Образ внутри",
     imageInsideLabel: "Образ внутри ffpfsc",
     compressionLevel: "Уровень сжатия",
@@ -775,6 +762,7 @@ const ru: Messages = {
     deleteSource: "Удалить источник",
     deleteSourceHint: "Без отмены. Источник удаляется только после успешной конвертации.",
     deleteSourceNas: "Игру на NAS отсюда удалить нельзя.",
+    deleteSourceStrip: "Недоступно, пока эмулятор DLC исключается: в исходной игре единственная копия данных DLC.",
     separator: "Имя не может содержать разделитель папок; папку меняет кнопка «Изменить».",
     badName: "Имя не может быть пустым, начинаться с точки, заканчиваться точкой или пробелом либо содержать управляющие символы.",
     tooLong: (bytes, max, folder) =>
@@ -1052,10 +1040,44 @@ const ru: Messages = {
         line: "Отдельный FPKG для каждого DLC из dlc_emu.ini. Игра не меняется.",
         empty: "Выберите игру, чтобы собрать её пакеты DLC.",
       },
+      patch: {
+        name: "Применить патч",
+        line: "Пакет патча и его базовая игра собираются в обновлённую игру.",
+        empty: "Выберите пакет патча (.pkg), чтобы применить его к базовой игре.",
+      },
     },
     /** The Queue's tags of a Dump check and a Compare job. */
+    patchTag: "Патч",
     checkTag: "Проверка игры",
     compareTag: "Сравнение",
+  },
+  // workbench/Patch.tsx: the Apply patch tool
+  wbPatch: {
+    heading: "Базовая игра",
+    lead: "Базовый пакет, из которого сделан этот патч: та же игра, версией до обновления. Патч содержит только изменения; остальное читается из базового.",
+    pick: "Выбрать базовый .pkg",
+    pickTitle: ".pkg базовой игры",
+    changeBase: "Изменить",
+    pickFirst: "Сначала выберите базовый пакет",
+    isPatch: "Этот пакет сам является патчем; базой служит .pkg самой игры.",
+    otherGame: (base: string, patch: string) => `Этот пакет — ${base}, а не ${patch}: патч применяется к своей игре.`,
+    noContentId: "У этого пакета нет content ID.",
+    onDevice: "База должна быть на этом устройстве.",
+    baseLine: (title: string, id: string, version: string) => `${title} · ${id} · ${version}`,
+    target: "Формат",
+    output: "Результат",
+    outputPending: "Подбирается имя результата…",
+    pickOutput: "Папка для нового пакета",
+    sumBuilds: (title: string, version: string) => `Собирает ${title} ${version} из патча и его базы.`,
+    space: (free: string | null, dir: string) =>
+      free === null ? null : (
+        <>
+          Свободно {free} в <span className="path">{dir}</span>. Размер самого патча до задачи неизвестен.
+        </>
+      ),
+    go: "Применить патч",
+    running: "Применяется патч",
+    failed: (why: string) => `Не удалось применить патч: ${why}`,
   },
   // workbench/Dlc.tsx: the DLC packages tool
   wbDlc: {
@@ -1444,7 +1466,6 @@ const ru: Messages = {
     ),
     choices: { none: "Нет", zstd: "ZSTD", lz4: "LZ4" },
     levelLabel: (level: string, engine: string, n: number) => `${level}, ${engine} ${n}`,
-    levelTip: (engine: string, n: number, note: string) => `${engine} ${n}. ${note}`,
     sumKeepZstd: "Пакеты ZSTD сохраняются байт в байт.",
     sumKeepLz4: "Пакеты LZ4 сохраняются байт в байт.",
     sumKeepPlain: "Пакеты не создаются: файлы игры конвертируются как есть.",
@@ -1461,6 +1482,9 @@ const ru: Messages = {
     ngSame: (v: string) => `ampr-emu-ng${v} этой игры сохраняется.`,
     pkgNoRuntime: "Среда выполнения AMPR не попадает в FPKG: её предоставляет загрузчик консоли.",
     recommended: "Рекомендуется",
+    stripDlcEmu: "Не включать эмулятор DLC",
+    stripDlcEmuHint: "Не включает dlc_emu.ini, модули эмулятора DLC в fakelib и папки DLC. Соберите DLC через «Пакеты DLC» в Workbench.",
+    stripDlcEmuSummary: "Эмулятор DLC и папки DLC не включены.",
     resultTitle: "Примерно, после сборки",
     resultNow: "Игра сейчас",
     resultCustomRules: "свои правила: без оценки",
