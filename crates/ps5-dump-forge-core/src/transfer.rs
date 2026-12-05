@@ -609,6 +609,8 @@ mod tests {
             "is inside",
         );
         assert!(!src.join("new").exists());
+        // Windows resolves `..` by text, so there the path means what it says and is copied.
+        #[cfg(unix)]
         has(
             run(&request(
                 &[src.join("f.bin")],
