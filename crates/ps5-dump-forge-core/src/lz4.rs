@@ -227,6 +227,25 @@ pub(crate) fn open(
     Ok((source, packs))
 }
 
+/// The unpack view of every pack `tree` holds (LZ4, then zstd, opened as an unpack opens them),
+/// whether it holds any, and the paths whose packed copy the view serves over a file on disk.
+pub(crate) fn unpack_all<'a>(
+    mut tree: Box<dyn SourceTree + 'a>,
+) -> anyhow::Result<(Box<dyn SourceTree + 'a>, bool, Vec<String>)> {
+    let (mut packed, mut differing) = (false, Vec::new());
+    if ps5_dump_forge_lz4::reader::detect(tree.as_mut()).context("LZ4 packs")? {
+        let view = ps5_dump_forge_lz4::reader::unpack(tree).context("LZ4 packs")?;
+        differing.extend_from_slice(view.differing_paths());
+        (tree, packed) = (Box::new(view), true);
+    }
+    if ps5_dump_forge_zstd::reader::detect(tree.as_ref()) {
+        let view = ps5_dump_forge_zstd::reader::unpack(tree).context("zstd packs")?;
+        differing.extend_from_slice(view.differing_paths());
+        (tree, packed) = (Box::new(view), true);
+    }
+    Ok((tree, packed, differing))
+}
+
 /// One line for the packed files also on disk (none: no line), the first 10 named.
 fn log_duplicates(ctx: &Ctx, kind: &str, same: &[String], other: &[String]) {
     if same.is_empty() && other.is_empty() {
@@ -990,7 +1009,7 @@ fn plan(
 }
 
 /// `paths` joined, the first ten and a count of the rest.
-fn first_ten(paths: &[String]) -> String {
+pub(crate) fn first_ten(paths: &[String]) -> String {
     let mut s = paths[..paths.len().min(10)].join(", ");
     if paths.len() > 10 {
         s.push_str(&format!(" and {} more", paths.len() - 10));

@@ -104,11 +104,24 @@ export interface ConvertRequest {
   /** Non-empty: the job builds these DLC's own `.pkg` files (content ids the source's dlc_emu.ini lists) into the folder `output`. */
   dlc?: string[];
   /** Set: a metadata recovery edit of `source` (`url` null: param.json's versionFileUri). */
-  recover_metadata?: { url: string | null; original_runtime: boolean };
+  recover_metadata?: {
+    url: string | null;
+    original_runtime: boolean;
+    /** Download and list the files in the report's `metadata`; nothing written. */
+    preview?: boolean;
+    /** The game paths to restore; missing or null: all. */
+    only?: string[] | null;
+  };
   /** Sony's metadata into the output; a failure is a log warning. */
   restore_metadata?: boolean;
   /** Once Ok, delete the source; `checks` then say `source deleted:` or `source kept:`. */
   delete_source?: boolean;
+  /** A dump check job: reads every file; the result is the report's `dump_check`. */
+  check?: boolean;
+  /** Set: a compare job against this other game (`full_verify`: by content); the report's `compare`. */
+  compare?: string;
+  /** For a conversion or a pack: game files left out of the output. */
+  leave_out?: string[];
   /** Missing: true. */
   replace_ampr_emu?: boolean;
 }
@@ -132,6 +145,94 @@ export interface JobReport {
   /** ms since the Unix epoch (0 unknown). */
   started_at_ms?: number;
   ended_at_ms?: number;
+  dump_check?: DumpCheck | null;
+  compare?: Comparison | null;
+  metadata?: MetadataFile[] | null;
+}
+
+export type CheckKind =
+  | "missing"
+  | "unreadable"
+  | "module_case"
+  | "case_collision"
+  | "unsigned"
+  | "ampr_index"
+  | "leftover"
+  | "packs";
+
+export interface CheckFinding {
+  level: "problem" | "warning";
+  kind: CheckKind;
+  path: string | null;
+  detail: string;
+  /** The edit that fixes it (`module_case`: a rename). */
+  fix: Edit | null;
+}
+
+export interface DumpCheck {
+  findings: CheckFinding[];
+  /** The kinds checked that found nothing. */
+  passed: CheckKind[];
+  files: number;
+  bytes: number;
+  /** A kind found more than 1,000 times lists its first 1,000. */
+  truncated: boolean;
+}
+
+export type CompareStatus = "added" | "removed" | "changed";
+
+export interface CompareEntry {
+  path: string;
+  /** `added`: only in the other game. */
+  status: CompareStatus;
+  a: number | null;
+  b: number | null;
+}
+
+/** `entries`: at most 2,000 (`truncated`); the counts stay exact. */
+export interface Comparison {
+  other: string;
+  full: boolean;
+  added: number;
+  removed: number;
+  changed: number;
+  same: number;
+  a_bytes: number;
+  b_bytes: number;
+  /** Bytes of the files only in the other game, and of those only in this one. */
+  added_bytes: number;
+  removed_bytes: number;
+  entries: CompareEntry[];
+  truncated: boolean;
+}
+
+/** A metadata preview's file: its size in the game and in Sony's piece. */
+export interface MetadataFile {
+  path: string;
+  game: number | null;
+  sony: number | null;
+  differs: boolean;
+}
+
+export interface LanguageFile {
+  path: string;
+  bytes: number;
+  packed: boolean;
+}
+
+/** `bytes`: the loose files'; packed ones can't be left out. */
+export interface Language {
+  code: string;
+  name: string;
+  bytes: number;
+  files: LanguageFile[];
+}
+
+/** `default`: param.json's `defaultLanguage`, never in `languages`. */
+export interface LanguageReport {
+  default: string | null;
+  languages: Language[];
+  truncated: boolean;
 }
 
 /** serde's externally tagged `Result<JobReport, String>`. */
@@ -179,6 +280,8 @@ export interface Dlc {
   /** The dlc_emu.ini section listing it (PSAC, PSAL): a package of its own can be built (`ConvertRequest.dlc`). */
   section: string | null;
 }
+
+export const buildable = (d: Dlc): boolean => d.section !== null;
 
 export interface Emulator {
   path: string;
@@ -539,6 +642,9 @@ export const api = {
   packEstimate: (req: PackEstimateRequest) =>
     invoke<PackEstimate>("pack_estimate", { ...req, password: req.password ?? null, unpack: req.unpack ?? false }),
   editCheck: (request: ConvertRequest) => invoke<EditCheck>("edit_check", { request }),
+  /** The game's files by language; reads only. */
+  languages: (source: string, password: string | null = null) =>
+    invoke<LanguageReport>("languages", { source, password }),
   /** Top-level targets that exist already, so the page asks before it sends `replace`. */
   existingTargets: (request: ConvertRequest) => invoke<string[]>("existing_targets", { request }),
   /** http build: resolves with the staged path an `add` takes as `from`; the app rejects. */

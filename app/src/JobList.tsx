@@ -17,7 +17,7 @@ import { basename, CardHead, FormatPill, isNetwork, kindLabel, PathLine, usePeer
 import { msg, num, useMessages } from "./i18n";
 import type { Messages } from "./locales/en";
 import { Icon, type IconName } from "./icons";
-import { canRetry as retryable, DEFAULT_ZSTD_LEVEL, isCancelled, jobType, packJob, stageFraction, stageWeight, timeLeft, type Action, type Job } from "./jobs";
+import { canRetry as retryable, DEFAULT_ZSTD_LEVEL, isCancelled, jobType, packJob, stageFraction, stageWeight, timeLeft, type Action, type Job, type JobType } from "./jobs";
 import { LEVEL_OF, type PackLevel } from "./build/formats";
 import { readable } from "./peers";
 import { askReplace } from "./replace";
@@ -83,6 +83,8 @@ function revealLabel(t: T): string {
 
 function editTag(t: T, r: ConvertRequest | undefined): string | null {
   if (r?.extract?.length) return t.extract;
+  if (r?.check) return msg().workbench.checkTag;
+  if (r?.compare) return msg().workbench.compareTag;
   if (r?.recover_metadata && !r.edits?.length) return msg().metadata.tag;
   if (!r?.edits?.length) return null;
   return r.edit_rebuild && r.format !== "folder" ? t.editRebuild : t.edit;
@@ -102,11 +104,16 @@ function targetKind(r: ConvertRequest): string {
   return r.lz4 === "pack" && r.format === "folder" ? "lz4" : r.format;
 }
 
+/** Dump check, Compare and the metadata preview: nothing is written, so no target format. */
+const READS: JobType[] = ["check", "compare", "metadata"];
+
 /** Its output's name; a peer's share root by the device's name; "Job N" before its request arrives. */
 export function jobName(job: Job, shown: (path: string) => string, fallback: (id: number) => string): string {
   if (job.request?.install) return basename(job.request.install);
   // A DLC job's output is a folder: named by its game.
   if (job.request?.dlc?.length) return basename(job.request.source);
+  // A job that only reads has no output: named by its game.
+  if (READS.includes(jobType(job.request))) return basename(job.request!.source);
   const out = job.request?.output;
   if (out === undefined) return fallback(job.id);
   return /^flink:\/\/[^/\\]+[/\\]*$/i.test(out) ? shown(out).replace(/: \/$/, "") : basename(out);
@@ -256,7 +263,7 @@ const JobCard = memo(function JobCard(props: { job: Job; fresh: boolean; dispatc
       ref={ref}
     >
       <header className="job-head">
-        {job.request && !transfer && !install && <FormatPill kind={targetKind(job.request)} />}
+        {job.request && !transfer && !install && !READS.includes(jobType(job.request)) && <FormatPill kind={targetKind(job.request)} />}
         {pack && job.request && <span className="tag lz4">{packTag(t, pack, job.request)}</span>}
         {edit && <span className="tag edit">{edit}</span>}
         {transfer && <span className="tag transfer">{t.transfer}</span>}
@@ -351,7 +358,7 @@ const JobCard = memo(function JobCard(props: { job: Job; fresh: boolean; dispatc
             {verifiedTitle(t, result.Ok)}
           </summary>
           <ul className="checks" aria-label={t.checks}>
-            {result.Ok.verify?.mode === "fast" && (
+            {result.Ok.verify?.mode === "fast" && result.Ok.verify.total_bytes > 0 && (
               <li>
                 <Icon name="check" />
                 <span>{coverage(t, result.Ok.verify)}</span>
@@ -554,7 +561,7 @@ function CopyDetails({ job, report }: { job: Job; report: JobReport }) {
   const copy = async () => {
     const verified = verifiedWord(report);
     const lines = [jobName(job, shown, t.job), ...resultFacts(job, report, shown).map(([k, v]) => `${R[k]}: ${v}`)];
-    lines.push(report.verify?.mode === "fast" ? `${verified}: ${coverage(t, report.verify)}` : verified);
+    lines.push(report.verify?.mode === "fast" && report.verify.total_bytes > 0 ? `${verified}: ${coverage(t, report.verify)}` : verified);
     if (report.checks.length) lines.push(R.checks, ...report.checks.map((c) => `- ${readable(c)}`));
     setCopied((await copyText(lines.join("\n"))) ? "ok" : "fail");
   };

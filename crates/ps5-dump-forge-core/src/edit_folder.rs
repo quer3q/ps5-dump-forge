@@ -322,12 +322,10 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
             mode: VerifyMode::Full,
             checked_bytes: written,
             total_bytes: written,
-            samples: 0,
-            seed: 0,
+            ..Default::default()
         },
         source_bytes: written,
-        started_at_ms: 0,
-        ended_at_ms: 0,
+        ..Default::default()
     })
 }
 

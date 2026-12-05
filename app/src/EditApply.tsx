@@ -1,16 +1,19 @@
 // The Edit tab's Apply: core's check of the changes, the mode, the confirmation, the edit request.
 // A browser's files are uploaded on Apply: the check before it leaves them out.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { api, errorText, prettyBytes, prettyDuration, runtimePlatform, type ConvertRequest, type RuntimePlatform, type EditCheck, type Format, type Inspection } from "./api";
-import { Modal, openOverlay, Prose } from "./common";
+import type { SummaryLine } from "./build/steps";
+import { Modal, openOverlay } from "./common";
 import type { AddSource, Pending } from "./EditChanges";
 import { checkable, toEdits, type CoreEdit } from "./explorer";
 import { useMessages } from "./i18n";
+import type { Messages } from "./locales/en";
 import { Icon } from "./icons";
 import { joinPath } from "./paths";
 import { readable } from "./peers";
+import { ClosingCard } from "./workbench/parts";
 
 export type Mode = "in_place" | "rebuild";
 
@@ -87,7 +90,7 @@ export function useEditCheck(
     return () => clearTimeout(timer);
   }, [source, ins, changes, nonce, enabled]);
   const current = state !== null && state.for === changes && state.nonce === nonce;
-  /** Apply's own check, with the uploads in: the bar shows it until the changes change. */
+  /** Apply's own check, with the uploads in: the card shows it until the changes change. */
   const settle = (check: EditCheck) => {
     seq.current++;
     setState({ for: changes, nonce, check, error: null, left: 0, full: true });
@@ -134,25 +137,12 @@ function usePlatform(): RuntimePlatform | null {
 }
 
 /** Issue #43: how long a rebuild takes, said before Apply. `size`: the game's bytes. */
-function RebuildTime(props: { kind: string; size: number }) {
-  const platform = usePlatform();
-  const t = useMessages().edit;
-  if (props.size <= 0) return null;
-  const pkg = props.kind === "pkg";
-  const time = (rate: number) => prettyDuration((props.size / rate) * 1000);
-  const text = pkg
-    ? t.rebuildTimePkg(time(REBUILD_PS5_PKG))
-    : platform === "ps5"
-      ? t.rebuildTimePs5(time(REBUILD_RATE.ps5))
-      : platform
-        ? t.rebuildTimeHost(time(REBUILD_RATE[platform]))
-        : t.rebuildTimeAny(time(REBUILD_RATE.ps5));
-  return (
-    <p className="note-line warn">
-      <Icon name="warn" />
-      <span>{text}</span>
-    </p>
-  );
+function rebuildTime(t: Messages["edit"], platform: RuntimePlatform | null, kind: string, size: number): string | null {
+  if (size <= 0) return null;
+  const time = (rate: number) => prettyDuration((size / rate) * 1000);
+  if (kind === "pkg") return t.rebuildTimePkg(time(REBUILD_PS5_PKG));
+  if (platform === "ps5") return t.rebuildTimePs5(time(REBUILD_RATE.ps5));
+  return platform ? t.rebuildTimeHost(time(REBUILD_RATE[platform])) : t.rebuildTimeAny(time(REBUILD_RATE.ps5));
 }
 
 /** Core's findings, each once; a scrolling box, so it takes focus (`label` names it). */
@@ -164,9 +154,13 @@ export const Lines = ({ lines, label }: { lines: string[]; label: string }) => (
   </ul>
 );
 
-/** The pending bar's mode: In place, Rebuild needed, Can't apply, Changed directly, or a choice. */
-export function ModeBox(props: {
+/** Edit's closing card: what Apply will do, Undo and Discard all, then the mode (In place, Rebuild needed,
+ * Can't apply, Changed directly, or a choice) beside Apply. */
+export function ApplyCard(props: {
   kind: string;
+  /** The changes not applied yet, and how many of them won't apply. */
+  n: number;
+  failing: number;
   state: CheckState | null;
   current: boolean;
   want: Mode;
@@ -175,20 +169,32 @@ export function ModeBox(props: {
   disabled?: boolean;
   /** The game's bytes, for the rebuild's time. */
   size?: number;
+  /** Why nothing can be applied now (a job running, a re-read, no game): said beside Apply, in place of the mode. */
+  wait?: string | null;
+  /** Apply can't go (`off`), or is going (`busy`: it keeps focus). */
+  off: boolean;
+  busy: boolean;
+  onUndo: () => void;
+  onDiscard: () => void;
+  onApply: () => void;
+  /** The uploads and Apply's error. */
+  extra?: ReactNode;
 }) {
   const t = useMessages().edit;
-  const { state, kind } = props;
-  // Always there (its line kept, so nothing below jumps), so a screen reader hears "Checking"
-  // and then the answer (`done`, the tag the box shows; hidden, as the tag says it).
-  const checking = (done: string) => (
-    <p className="muted edit-checking" role="status">
-      {props.current ? <span className="visually-hidden">{done}</span> : t.checking}
-    </p>
-  );
-  if (!state) return <div className="edit-mode">{checking("")}</div>;
-  if (state.error !== null)
-    return (
-      <div className="edit-mode">
+  const platform = usePlatform();
+  const { state, kind, n } = props;
+  const shown = n > 0 && !props.wait;
+  const lines: SummaryLine[] = n > 0 ? [{ text: t.pending(n) }] : [];
+  let choice: ReactNode = null;
+  let detail: ReactNode = null;
+  let done = "";
+  const slow = () => {
+    const text = rebuildTime(t, platform, kind, props.size ?? 0);
+    if (text) lines.push({ text, tone: "warn" });
+  };
+  if (shown && state?.error != null) {
+    detail = (
+      <>
         <div className="note-line block" role="alert">
           <Icon name="alert" />
           <span>
@@ -198,66 +204,41 @@ export function ModeBox(props: {
         <button className="small" onClick={props.onRetry} disabled={props.disabled}>
           {t.checkAgain}
         </button>
-        {checking("")}
-      </div>
-    );
-  if (state.nothing)
-    return (
-      <div className="edit-mode">
-        <p className="muted edit-mode-text">{t.nothingToChange}</p>
-        {checking(t.nothingToChange)}
-      </div>
-    );
-  const c = state.check;
-  const m = modes(state, kind);
-  const sized = (n: number | null | undefined) => (n == null ? null : prettyBytes(n));
-  // Nothing new inside (a delete, a rename): no size to name.
-  const need = c?.needed_inside ? prettyBytes(c.needed_inside) : null;
-  const free = sized(c?.free_inside);
-  const inPlaceText = need && free ? t.inPlaceNeeds(need, free) : t.inPlaceText;
-  const besideNeed = sized(c?.rebuild_needs);
-  const besideFree = sized(c?.free_beside);
-  const rebuildText = besideNeed && besideFree ? t.rebuildNeeds(besideNeed, besideFree) : t.rebuildText;
-  const chosen = m.inPlace && m.rebuild ? props.want : m.inPlace ? "in_place" : "rebuild";
-  const later = state.left > 0 && (
-    <p className="note-line">
-      <Icon name="info" />
-      <span>{state.deferred ? t.decidedOnApply(state.left) : t.uploadLater(state.left)}</span>
-    </p>
-  );
-
-  let body;
-  let done;
-  if (kind === "folder" && m.inPlace) {
-    done = t.changedDirectly;
-    body = (
-      <p className="edit-mode-line">
-        <span className="tag blue">{t.changedDirectly}</span> {t.folderText}
-      </p>
-    );
-  } else if (!m.inPlace && !m.rebuild) {
-    done = t.cantApply;
-    body = (
-      <>
-        <p className="edit-mode-line">
-          <span className="tag red">{t.cantApply}</span>
-        </p>
-        <Lines lines={[...(c?.in_place ?? []), ...(kind === "folder" ? [] : (c?.rebuild ?? []))]} label={t.cantApply} />
       </>
     );
-  } else if (m.inPlace && m.rebuild) {
-    done = chosen === "in_place" ? t.inPlace : t.rebuild;
-    body = (
-      <>
+  } else if (shown && state?.nothing) {
+    done = t.nothingToChange;
+    lines.push({ text: done, tone: "muted" });
+  } else if (shown && state) {
+    const c = state.check;
+    const m = modes(state, kind);
+    const sized = (v: number | null | undefined) => (v == null ? null : prettyBytes(v));
+    // Nothing new inside (a delete, a rename): no size to name.
+    const need = c?.needed_inside ? prettyBytes(c.needed_inside) : null;
+    const free = sized(c?.free_inside);
+    const inPlaceText = need && free ? t.inPlaceNeeds(need, free) : t.inPlaceText;
+    const besideNeed = sized(c?.rebuild_needs);
+    const besideFree = sized(c?.free_beside);
+    const rebuildText = besideNeed && besideFree ? t.rebuildNeeds(besideNeed, besideFree) : t.rebuildText;
+    const tag = (hue: string, text: string) => <span className={`tag ${hue}`}>{(done = text)}</span>;
+    if (kind === "folder" && m.inPlace) {
+      choice = tag("blue", t.changedDirectly);
+      lines.push({ text: t.folderText });
+    } else if (!m.inPlace && !m.rebuild) {
+      choice = tag("red", t.cantApply);
+      detail = <Lines lines={[...(c?.in_place ?? []), ...(kind === "folder" ? [] : (c?.rebuild ?? []))]} label={t.cantApply} />;
+    } else if (m.inPlace && m.rebuild) {
+      done = props.want === "in_place" ? t.inPlace : t.rebuild;
+      choice = (
         <div className="seg formats inner" role="radiogroup" aria-label={t.modeLabel}>
           {(["in_place", "rebuild"] as const).map((v) => (
-            <label key={v} className={`seg-choice mode-hue ${v === "in_place" ? "mode-green" : "mode-red"}${chosen === v ? " on" : ""}`}>
+            <label key={v} className={`seg-choice mode-hue ${v === "in_place" ? "mode-green" : "mode-red"}${props.want === v ? " on" : ""}`}>
               <input
                 type="radio"
                 className="visually-hidden"
                 name="e-mode"
                 value={v}
-                checked={chosen === v}
+                checked={props.want === v}
                 disabled={props.disabled}
                 onChange={() => props.onWant(v)}
               />
@@ -265,45 +246,73 @@ export function ModeBox(props: {
             </label>
           ))}
         </div>
-        <p className="muted edit-mode-text">{chosen === "in_place" ? inPlaceText : rebuildText}</p>
-        {chosen === "rebuild" && <RebuildTime kind={kind} size={props.size ?? 0} />}
-      </>
-    );
-  } else if (m.inPlace) {
-    done = t.inPlace;
-    body = (
-      <p className="edit-mode-line">
-        <span className="tag green">{t.inPlace}</span> {inPlaceText}
-      </p>
-    );
-  } else {
-    const noRoom = need && free && c && c.needed_inside! > c.free_inside!;
-    // Every reason but the room one, which the line says.
-    const why = c ? (noRoom ? c.in_place.filter((l) => !l.includes("the changes need ")) : c.in_place) : [];
-    done = t.rebuildNeeded;
-    body = (
-      <>
-        <p className="edit-mode-line">
-          <span className="tag red">{t.rebuildNeeded}</span>{" "}
-          {kind === "ffpfsc" || kind === "pkg" ? <Prose text={t.alwaysRebuilt} /> : noRoom ? t.noRoom(need, free) : null}
-        </p>
-        {kind !== "ffpfsc" && kind !== "pkg" && why.length > 0 && <Lines lines={why} label={t.rebuildNeeded} />}
-        <p className="muted edit-mode-text">{rebuildText}</p>
-        <RebuildTime kind={kind} size={props.size ?? 0} />
-      </>
-    );
+      );
+      lines.push({ text: props.want === "in_place" ? inPlaceText : rebuildText });
+      if (props.want === "rebuild") slow();
+    } else if (m.inPlace) {
+      choice = tag("green", t.inPlace);
+      lines.push({ text: inPlaceText });
+    } else {
+      const noRoom = need && free && c && c.needed_inside! > c.free_inside!;
+      // Every reason but the room one, which the line says.
+      const why = c ? (noRoom ? c.in_place.filter((l) => !l.includes("the changes need ")) : c.in_place) : [];
+      const always = kind === "ffpfsc" || kind === "pkg";
+      choice = tag("red", t.rebuildNeeded);
+      if (always) lines.push({ text: t.alwaysRebuilt });
+      else if (noRoom) lines.push({ text: t.noRoom(need, free) });
+      if (!always && why.length > 0) detail = <Lines lines={why} label={t.rebuildNeeded} />;
+      lines.push({ text: rebuildText });
+      slow();
+    }
+    if (state.left > 0) lines.push({ text: state.deferred ? t.decidedOnApply(state.left) : t.uploadLater(state.left), tone: "muted" });
   }
   return (
-    <div className="edit-mode">
-      {body}
-      {later}
-      {checking(done)}
-    </div>
+    <ClosingCard
+      lines={lines}
+      left={
+        n > 0 && (
+          <>
+            {(detail || props.extra) && (
+              <div className="edit-apply-detail">
+                {detail}
+                {props.extra}
+              </div>
+            )}
+            <span className="edit-apply-left">
+              <button className="small" onClick={props.onUndo} disabled={props.disabled} title={t.undoTip}>
+                <Icon name="undo" />
+                {t.undo}
+              </button>
+              <button className="small danger" onClick={props.onDiscard} disabled={props.disabled} title={t.discardTip}>
+                <Icon name="x" />
+                {t.discard}
+              </button>
+              {/* Always there while a check can run, so a screen reader hears "Checking" and then the answer (`done`, shown beside Apply). */}
+              {shown && (
+                <span className={props.current ? "visually-hidden" : "muted"} role="status">
+                  {props.current ? done : t.checking}
+                </span>
+              )}
+            </span>
+          </>
+        )
+      }
+      primary={
+        <>
+          {choice}
+          <button className="primary" onClick={props.onApply} disabled={n === 0 || props.off} aria-disabled={props.busy || undefined} title={t.applyTip}>
+            <Icon name="check" />
+            {t.applyChanges(n)}
+          </button>
+        </>
+      }
+      reason={props.wait ?? (n === 0 ? t.noChanges : props.failing > 0 ? t.willNotApply(props.failing) : undefined)}
+    />
   );
 }
 
 /** "Apply N changes?" (Cancel focused); true: apply. */
-export function confirmApply(o: { n: number; mode: Mode; folder: boolean; name: string; restores: boolean; metadata?: boolean }): Promise<boolean> {
+export function confirmApply(o: { n: number; mode: Mode; folder: boolean; name: string; restores: boolean }): Promise<boolean> {
   return new Promise((resolve) => {
     let yes = false;
     openOverlay(
@@ -328,12 +337,10 @@ function ApplyDialog(props: {
   folder: boolean;
   name: string;
   restores: boolean;
-  metadata?: boolean;
   close: () => void;
   onYes: () => void;
 }) {
   const t = useMessages().edit;
-  const mm = useMessages().metadata;
   const name = <span className="path">{props.name}</span>;
   return (
     <Modal close={props.close} className="modal card" role="alertdialog" labelledBy="ap-title" describedBy="ap-text">
@@ -341,11 +348,10 @@ function ApplyDialog(props: {
         <span className="head-icon warn">
           <Icon name="warn" />
         </span>
-        <h2 id="ap-title">{props.n === 0 && props.metadata ? mm.editConfirm : t.applyTitle(props.n)}</h2>
+        <h2 id="ap-title">{t.applyTitle(props.n)}</h2>
       </div>
       <div id="ap-text">
         <p>{props.mode === "rebuild" ? t.applyRebuild(name) : t.applyInPlace(name)}</p>
-        {props.metadata && <p className="muted">{mm.editConfirmText}</p>}
         {props.restores && <p className="muted">{t.applyRestores}</p>}
         <p className="muted">{props.folder ? t.closeFolder : t.closeImage}</p>
       </div>

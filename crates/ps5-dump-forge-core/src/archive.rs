@@ -12,7 +12,6 @@ use anyhow::bail;
 use ps5_dump_forge_archive::{ArchiveError, ArchiveFormat, Reader};
 use ps5upload_fpkg::source::{SourceFile, SourceTree};
 
-use crate::ConvertRequest;
 use crate::convert::{Kind, SourceStamp};
 use crate::jobs::Ctx;
 
@@ -26,23 +25,23 @@ pub(crate) fn name(format: ArchiveFormat) -> &'static str {
 
 /// The archive's game folder as the job's source, stamped over every part.
 pub(crate) fn open(
-    req: &ConvertRequest,
+    source: &Path,
+    given: Option<&crate::ArchivePassword>,
     ctx: &Ctx,
     format: ArchiveFormat,
     stamp: SourceStamp,
 ) -> anyhow::Result<(Box<dyn SourceTree>, SourceStamp)> {
     let kind = name(format);
-    let given = req.archive_password.as_ref().map(|p| p.as_str());
-    let password = password(&req.source, given, ctx.cancel)?;
+    let password = password(source, given.map(|p| p.as_str()), ctx.cancel)?;
     let password = password.as_deref();
-    let listing = ps5_dump_forge_archive::list(&req.source, password)?;
+    let listing = ps5_dump_forge_archive::list(source, password)?;
     // The parts are known only once listed: stamped then, and listed again, so a part swapped
     // before its stamp shows as a different listing (the stamp catches any later change).
     let stamp = stamp.with_parts(&listing.volumes)?;
-    if ps5_dump_forge_archive::list(&req.source, password)?.entries != listing.entries {
-        bail!("{} changed while it was being read", req.source.display());
+    if ps5_dump_forge_archive::list(source, password)?.entries != listing.entries {
+        bail!("{} changed while it was being read", source.display());
     }
-    let prefix = crate::library::archive_game_root(&req.source, password, &listing, ctx.cancel)?;
+    let prefix = crate::library::archive_game_root(source, password, &listing, ctx.cancel)?;
     let mut files = Vec::new();
     let mut dirs = BTreeSet::new();
     let mut parents = BTreeSet::new();
@@ -78,7 +77,7 @@ pub(crate) fn open(
         .collect();
     if !empty.is_empty() && !listing.solid {
         heads(
-            &req.source,
+            source,
             password,
             &|p, size| empty.contains(p).then_some(size),
             0,
@@ -88,7 +87,7 @@ pub(crate) fn open(
     let sizes = files.iter().map(|f| (f.path.clone(), f.size)).collect();
     let describe = format!(
         "{} (.{kind} archive{}, read in place)",
-        req.source.display(),
+        source.display(),
         match prefix.as_str() {
             "" => String::new(),
             p => format!(", game in {p}"),
@@ -96,7 +95,7 @@ pub(crate) fn open(
     );
     let tree = ArchiveTree {
         reader: Reader::new(
-            &req.source,
+            source,
             password,
             listing,
             ctx.shared_cancel.clone().unwrap_or_default(),

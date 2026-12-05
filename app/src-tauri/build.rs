@@ -7,6 +7,7 @@ const COMMANDS: &[&str] = &[
     "host_tree",
     "pack_estimate",
     "edit_check",
+    "languages",
     "existing_targets",
     "default_output",
     "generated_output",

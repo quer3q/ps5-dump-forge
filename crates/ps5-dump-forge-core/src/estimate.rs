@@ -13,7 +13,7 @@ use ps5upload_fpkg::kraken;
 use ps5upload_fpkg::source::{SourceFile, SourceTree};
 use serde::{Deserialize, Serialize};
 
-use crate::convert::{Kind, SourceStamp, open_source, refuse_interrupted_edit};
+use crate::convert::{Kind, refuse_interrupted_edit};
 use crate::jobs::Ctx;
 use crate::{ArchivePassword, ConvertRequest, Lz4Mode};
 
@@ -91,7 +91,6 @@ fn open(
         "format": "folder",
         "output": "",
     }))?;
-    req.archive_password = password.cloned();
     match kind {
         EstimateKind::Zstd => req.zstd_pack = true,
         EstimateKind::Lz4 => req.lz4 = Some(Lz4Mode::Pack),
@@ -106,13 +105,7 @@ fn open(
         bail!(crate::preflight::PATCH_SOURCE);
     }
     refuse_interrupted_edit(source, source_kind)?;
-    let tree = match source_kind {
-        Kind::Archive(format) => {
-            let stamp = SourceStamp::take(source, source_kind)?;
-            crate::archive::open(&req, ctx, format, stamp)?.0
-        }
-        _ => open_source(source, source_kind, ctx.cancel)?,
-    };
+    let tree = crate::convert::open_stamped(source, source_kind, password, ctx)?.0;
     Ok(crate::lz4::open(&req, tree, ctx)?.0)
 }
 

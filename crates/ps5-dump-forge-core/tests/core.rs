@@ -7,8 +7,9 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 use ps5_dump_forge_core::{
-    ConvertRequest, DeleteError, Event, Format, JobReport, Jobs, KrakenLevel, ScannedFolder,
-    VerifyMode, default_output, extraction_findings, inspect, stale_parts,
+    CheckKind, CompareStatus, ConvertRequest, DeleteError, Event, Format, JobReport, Jobs,
+    KrakenLevel, ScannedFolder, VerifyMode, default_output, extraction_findings, inspect,
+    stale_parts,
 };
 use ps5upload_fpkg::source::SourceTree;
 
@@ -72,6 +73,9 @@ fn request(source: &Path, format: Format, output: &Path) -> ConvertRequest {
         delete_source: false,
         pack_profile: None,
         archive_password: None,
+        check: false,
+        compare: None,
+        leave_out: Vec::new(),
     }
 }
 
@@ -1905,6 +1909,55 @@ fn an_edit_refuses_what_it_cannot_edit_in_place() {
     }
 }
 
+#[test]
+fn workbench_modes_refuse_other_options() {
+    let root = dir("workbench-modes");
+    let src = root.join("src");
+    std::fs::create_dir(&src).unwrap();
+    game(&src);
+    let out = root.join("out");
+    let base = || request(&src, Format::Folder, &out);
+    let preview = || {
+        Some(ps5_dump_forge_core::MetadataRecovery {
+            preview: true,
+            ..Default::default()
+        })
+    };
+    let mkdir = || vec![ps5_dump_forge_core::Edit::Mkdir { path: "x".into() }];
+    let check = || ConvertRequest {
+        check: true,
+        ..base()
+    };
+    let reads = "only read the game";
+    let left = "files are left out";
+    #[rustfmt::skip]
+    let cases = [
+        ("check + edit", ConvertRequest { edits: mkdir(), ..check() }, reads),
+        ("check + extract", ConvertRequest { extract: vec!["eboot.bin".into()], ..check() }, reads),
+        ("check + delete", ConvertRequest { delete_source: true, ..check() }, reads),
+        ("check + zstd", ConvertRequest { zstd_pack: true, ..check() }, reads),
+        ("check + leave_out", ConvertRequest { leave_out: vec!["a".into()], ..check() }, reads),
+        ("check + compare", ConvertRequest { compare: Some(src.clone()), ..check() }, reads),
+        ("check + preview", ConvertRequest { recover_metadata: preview(), ..check() }, reads),
+        ("compare + dlc", ConvertRequest { compare: Some(src.clone()), dlc: vec!["X".into()], ..base() }, reads),
+        ("compare + backport", ConvertRequest { compare: Some(src.clone()), remove_backport: true, ..base() }, reads),
+        ("preview + edit", ConvertRequest { recover_metadata: preview(), edits: mkdir(), ..base() }, reads),
+        ("preview + unpack", ConvertRequest { recover_metadata: preview(), lz4: Some(ps5_dump_forge_core::Lz4Mode::Unpack), ..base() }, reads),
+        ("leave_out + edit", ConvertRequest { leave_out: vec!["a".into()], edits: mkdir(), ..base() }, left),
+        ("leave_out + recovery", ConvertRequest { leave_out: vec!["a".into()], recover_metadata: Some(Default::default()), ..base() }, left),
+    ];
+    for (label, req, want) in cases {
+        // Refused before any stage is announced, which `run` insists on.
+        let err = run_hooked(req, "none", |_, _| {}).unwrap_err();
+        assert!(
+            err.starts_with("preflight failed:") && err.contains(want),
+            "{label}: {err}"
+        );
+    }
+    assert!(!out.exists() && !src.join("x").exists());
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// An edit request that rebuilds `image` (its `format` and `output` are ignored).
 fn rebuild(image: &Path, edits: Vec<ps5_dump_forge_core::Edit>) -> ConvertRequest {
     ConvertRequest {
@@ -2449,4 +2502,153 @@ fn a_conversion_fake_signs_an_unsigned_eboot() {
     // The segment's bytes are carried; the source is untouched.
     assert!(signed.windows(0x100).any(|w| w == &elf[0x100..0x200]));
     assert_eq!(std::fs::read(src.join("eboot.bin")).unwrap(), elf);
+}
+
+#[test]
+fn compare_lists_added_removed_and_changed() {
+    let root = dir("compare");
+    let (a, b) = (root.join("a"), root.join("b"));
+    for d in [&a, &b] {
+        write(d, "same.bin", b"same");
+        write(d, "size.bin", b"1234");
+    }
+    write(&a, "only-a.bin", b"a");
+    write(&b, "only-b.bin", b"bb");
+    write(&a, "grow.bin", b"x");
+    write(&b, "grow.bin", b"xyz");
+    write(&a, "flip.bin", b"abcd");
+    write(&b, "flip.bin", b"abce");
+    let mut req = request(&a, Format::Folder, &root.join("unused"));
+    req.compare = Some(b.clone());
+    let fast = run(req.clone()).1.unwrap();
+    assert_eq!(fast.output, a);
+    let c = fast.compare.unwrap();
+    assert_eq!((c.added, c.removed, c.changed, c.same), (1, 1, 1, 3));
+    assert!(!c.full && !c.truncated);
+    assert_eq!((c.added_bytes, c.removed_bytes), (2, 1));
+    req.full_verify = true;
+    let c = run(req).1.unwrap().compare.unwrap();
+    assert!(c.full);
+    assert_eq!((c.added, c.removed, c.changed, c.same), (1, 1, 2, 2));
+    let line = |p: &str| c.entries.iter().find(|e| e.path == p).unwrap();
+    assert_eq!(line("only-b.bin").status, CompareStatus::Added);
+    assert_eq!(line("only-a.bin").b, None);
+    assert_eq!(
+        (
+            line("flip.bin").status,
+            line("flip.bin").a,
+            line("flip.bin").b
+        ),
+        (CompareStatus::Changed, Some(4), Some(4))
+    );
+}
+
+#[test]
+fn leave_out_keeps_files_out_of_the_output() {
+    let root = dir("leave-out");
+    let src = root.join("src");
+    game(&src);
+    write(&src, "audio/fr/voice.bank", b"bonjour");
+    write(&src, "audio/en/voice.bank", b"hello");
+    let out = root.join("out");
+    let mut req = request(&src, Format::Folder, &out);
+    req.leave_out = vec!["audio/fr/voice.bank".into()];
+    run(req.clone()).1.unwrap();
+    assert!(!out.join("audio/fr").exists());
+    let kept = std::fs::read(out.join("audio/en/voice.bank")).unwrap();
+    assert_eq!(kept, b"hello");
+    assert!(src.join("audio/fr/voice.bank").is_file());
+    // A path the source does not hold: a finding naming it, nothing built.
+    let other = root.join("other");
+    req.output = other.clone();
+    req.leave_out.push("audio/de/voice.bank".into());
+    let err = run(req).1.unwrap_err();
+    assert!(err.contains("audio/de/voice.bank"), "{err}");
+    assert!(!other.exists() && stale_parts(&root).is_empty());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn languages_never_offer_a_packed_file() {
+    let root = dir("languages-packed");
+    let src = root.join("src");
+    ampr_game(&src);
+    let param = br#"{"titleId":"PPSA01234","contentId":"UP0000-PPSA01234_00-TESTTESTTESTTEST",
+        "localizedParameters":{"defaultLanguage":"en-US","en-US":{},"fr-FR":{}}}"#;
+    write(&src, "sce_sys/param.json", param);
+    write(&src, "audio/fr/voice.bank", &vec![7u8; 1 << 20]);
+    let out = root.join("out");
+    run(zstd_request(&src, &out)).1.unwrap();
+    assert!(!out.join("audio/fr/voice.bank").exists(), "packed");
+    let found = Jobs::new(|_| {}).languages(&out, None).unwrap();
+    let french = &found.languages[0];
+    assert_eq!((french.code.as_str(), french.bytes), ("fr-FR", 0));
+    let files: Vec<_> = (french.files.iter())
+        .map(|f| (f.path.as_str(), f.bytes, f.packed))
+        .collect();
+    assert_eq!(files, [("audio/fr/voice.bank", 1 << 20, true)]);
+    // Build refuses it too: the packs hold it.
+    let mut req = request(&out, Format::Folder, &root.join("again"));
+    req.leave_out = vec!["audio/fr/voice.bank".into()];
+    let err = run(req).1.unwrap_err();
+    assert!(err.contains("audio/fr/voice.bank"), "{err}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn packed_folder_refuses_leave_out_of_a_pack_volume() {
+    let root = dir("leave-out-volume");
+    let src = root.join("src");
+    ampr_game(&src);
+    let packed = root.join("packed");
+    run(zstd_request(&src, &packed)).1.unwrap();
+    let before = snapshot(&packed);
+    let out = root.join("out");
+    for name in [
+        "ampr_zstd-000.pak",
+        "ampr_zstd.index",
+        "ampr_emu.index",
+        "eboot.bin",
+        "sce_sys/param.json",
+    ] {
+        let mut req = request(&packed, Format::Folder, &out);
+        req.leave_out = vec![name.into()];
+        req.delete_source = true;
+        let err = run(req).1.unwrap_err();
+        assert!(err.contains(name), "{err}");
+        assert!(!out.exists() && stale_parts(&root).is_empty(), "{name}");
+    }
+    assert!(before == snapshot(&packed), "the source changed");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn dump_check_reports_a_corrupt_packed_chunk() {
+    let root = dir("check-corrupt-chunk");
+    let src = root.join("src");
+    ampr_game(&src);
+    let packed = root.join("packed");
+    run(zstd_request(&src, &packed)).1.unwrap();
+    // Offset 64 is the first chunk's first byte; the compressible text packs first among the packed.
+    let pak = packed.join("ampr_zstd-000.pak");
+    let mut bytes = std::fs::read(&pak).unwrap();
+    bytes[70] ^= 0xff;
+    std::fs::write(&pak, bytes).unwrap();
+    let before = tree_bytes(&packed);
+    let req = ConvertRequest {
+        check: true,
+        ..request(&packed, Format::Folder, &root.join("out"))
+    };
+    let report = run(req).1.unwrap().dump_check.unwrap();
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.kind == CheckKind::Packs
+                && f.level == ps5_dump_forge_core::CheckLevel::Problem),
+        "{:?}",
+        report.findings
+    );
+    assert!(before == tree_bytes(&packed), "the source changed");
+    let _ = std::fs::remove_dir_all(root);
 }

@@ -21,15 +21,18 @@ button.dev-tab[aria-selected="true"] { background: var(--card); color: var(--fg)
 .dev-tab:focus-visible { outline-offset: -2px; }
 /* The separators between unselected tabs, as a browser draws them. */
 .dev-tab + .dev-tab:not([aria-selected="true"])::before {
-  content: ""; position: absolute; inset-inline-start: -1px; top: 10px; bottom: 10px; width: 1px; background: var(--line);
+  content: ""; position: absolute; left: -1px; top: 10px; bottom: 10px; width: 1px; background: var(--line);
 }
+[dir="rtl"] .dev-tab + .dev-tab:not([aria-selected="true"])::before { left: auto; right: -1px; }
 .dev-tab[aria-selected="true"] + .dev-tab::before { display: none; }
 button.dev-tab-add { flex: none; width: 34px; height: 30px; margin-bottom: 4px; padding: 0; background: transparent; color: var(--muted); }
 button.dev-tab-add:hover:not(:disabled, [aria-disabled="true"]) { background: var(--surface-2); color: var(--fg); }
 /* The card under the tabs: the chosen tab joins it. */
-.dev-tabs-row + .dev-window { margin-top: 0; border-start-start-radius: 0; }
+.dev-tabs-row + .dev-window { margin-top: 0; border-top-left-radius: 0; }
+[dir="rtl"] .dev-tabs-row + .dev-window { border-top-left-radius: var(--radius-lg); border-top-right-radius: 0; }
 /* The File explorer keeps a card per tab mounted (hidden ones between): the shown one joins too. */
-.dev-tabs-row ~ .dev-window { margin-top: 0; border-start-start-radius: 0; }
+.dev-tabs-row ~ .dev-window { margin-top: 0; border-top-left-radius: 0; }
+[dir="rtl"] .dev-tabs-row ~ .dev-window { border-top-left-radius: var(--radius-lg); border-top-right-radius: 0; }
 
 /* ---------- Bookmarks ---------- */
 .bm-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 10px; min-width: 0; }

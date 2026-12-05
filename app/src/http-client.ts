@@ -97,6 +97,7 @@ const SHARED_READS = new Set([
   "host_tree",
   "pack_estimate",
   "edit_check",
+  "languages",
 ]);
 const READ_TRIES = 10;
 const READ_RETRY_MS = 30 * 60 * 1000;

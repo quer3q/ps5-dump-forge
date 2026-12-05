@@ -385,6 +385,9 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                     delete_source,
                     pack_profile,
                     archive_password: None,
+                    check: false,
+                    compare: None,
+                    leave_out: Vec::new(),
                 },
                 password_stdin,
             })
@@ -495,6 +498,7 @@ fn parse_edit(mut args: impl Iterator<Item = OsString>) -> Result<Cli, String> {
             recover_metadata: restore.then_some(MetadataRecovery {
                 url,
                 original_runtime,
+                ..Default::default()
             }),
             ..base_request(image, format)
         },
@@ -532,6 +536,9 @@ fn base_request(source: PathBuf, format: Format) -> ConvertRequest {
         restore_metadata: false,
         delete_source: false,
         archive_password: None,
+        check: false,
+        compare: None,
+        leave_out: Vec::new(),
     }
 }
 

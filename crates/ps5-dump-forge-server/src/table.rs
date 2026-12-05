@@ -197,6 +197,9 @@ mod tests {
             delete_source: false,
             pack_profile: None,
             archive_password: None,
+            check: false,
+            compare: None,
+            leave_out: Vec::new(),
         }
     }
 
@@ -206,19 +209,7 @@ mod tests {
             result: result
                 .map(|output| ps5_dump_forge_core::JobReport {
                     output: output.into(),
-                    bytes: 0,
-                    files: 0,
-                    checks: Vec::new(),
-                    verify: ps5_dump_forge_core::VerifySummary {
-                        mode: ps5_dump_forge_core::VerifyMode::Fast,
-                        checked_bytes: 0,
-                        total_bytes: 0,
-                        samples: 0,
-                        seed: 0,
-                    },
-                    source_bytes: 0,
-                    started_at_ms: 0,
-                    ended_at_ms: 0,
+                    ..Default::default()
                 })
                 .map_err(str::to_string),
         }

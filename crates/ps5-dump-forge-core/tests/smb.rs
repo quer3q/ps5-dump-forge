@@ -41,6 +41,9 @@ fn request(source: &Path, format: Format, output: &Path) -> ConvertRequest {
         delete_source: false,
         pack_profile: None,
         archive_password: None,
+        check: false,
+        compare: None,
+        leave_out: Vec::new(),
     }
 }
 

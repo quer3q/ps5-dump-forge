@@ -156,7 +156,7 @@ summaries and checks), so neighbours never share a fill.
 
 No `border` draws an edge. What separates rows of one list is a 1px `--line` divider that stops short
 of the list's edges (`inset-inline: 12px`): `.xrow::after` and `ul.rows > li::after` (the explorers,
-the picker, plain row lists), none under the last row. The other lines are dividers of the same weight
+the picker, plain row lists), none under the last row. Vite's safari14 target lowers logical inset/radius into a multi-argument `:lang()` Chromium drops, so those rules are written physically with a `[dir="rtl"]` override. The other lines are dividers of the same weight
 inside a padded box: `.settings-row + .settings-row`, `.quit-jobs li + li`, `.rail-foot` above the
 rail's foot, and `.storage-actions .library-views` before the Package installer's Cards/List buttons.
 
@@ -282,7 +282,7 @@ replaced the old sticky header and its tab bar. `.content` scrolls on its own; `
 - **Rail** (`.rail`, `--rail-w` 15rem): a `--rail` card with `--radius-lg`, 12px off the window's start
   edge (the right in RTL). `.rail-head`: the logo (`.brand`, 30px, its orange glow a `drop-shadow` that
   follows its shape) and the collapse button (`button.rail-toggle`). `.rail-nav`: one vertical tablist
-  (`RailNav` in `App.tsx`; Up, Down, Home, End) of Build, Queue, Transfer, Edit, Storage, Connect, Settings,
+  (`RailNav` in `App.tsx`; Up, Down, Home, End) of Build, Queue, Transfer, Workbench (the anvil icon), Storage, Connect, Settings,
   About. No screen has a page header: the rail names it.
 - **Items** (`.rail .rail-item`): 40px, `--radius`, a 20px icon and a `.rail-label`; `--fg-2` until
   hovered (`--surface-2`). Selected (`aria-selected="true"`): `--accent-soft`, `--fg`, 600, its icon in
@@ -308,7 +308,8 @@ replaced the old sticky header and its tab bar. `.content` scrolls on its own; `
   Format `.b-chips`, the level chips, the result panel; a small Compare formats in its head, How pack works
   among the opened pack chips), Backport (the Remove backport switch, off with a muted `.b-why` line when it
   doesn't apply), Options (Restore metadata online with its Recommended notice, Delete the source, the
-  Advanced fold with Full verification), Summary. Settings' "Always show advanced options" shows every chip
+  Advanced fold with Full verification), Summary. A **From Workbench** step comes first when Languages sent a hand-off (below); Build has
+  no DLC step (a muted `.note-line` before Options links Workbench's DLC packages), and the Summary leads with the last Dump check's problems as warn lines. Settings' "Always show advanced options" shows every chip
   (no More, no How pack works) and opens every fold. Above the Build button: `ul.build-summary` (the accent's
   soft fill, no list bullet, one coloured dot per item, `li.warn` and `li.block` in their colours),
   `.build-space` (free
@@ -324,7 +325,17 @@ replaced the old sticky header and its tab bar. `.content` scrolls on its own; `
   finished job's `.result-line`), then the error (`.error-box` with `.error-title`), checks and log
   (`.log-bar`, `pre.log.log-panel`). A peer's mirrored job (`.job.remote`) is greyed at 80% but for its
   Cancel.
-- **Edit**: the game card beside the explorer (`.cols.edit`, 1:2 from 1100px). The explorer
+- **Workbench** (`workbench.css`): the hub is the picked game's slot (`.game-chip`: cover thumb, title, chips; Pick) over tool tiles
+  (`.tool`: icon, `.tool-name`, `.tool-line`; Edit files first as `.card.tool-primary`, then `.tool-groups` of `.tool-group`s
+  Check, Change and Package, each with its label; Check, Compare and Languages carry a `.tag.blue` **New**). A tool replaces the hub: its **tool header** (`ToolHeader`, `.tool-head`: `button.small.back`, the
+  tool's icon and name, the game's name and chips, Pick) keeps focus on the name when it opens, Escape or Back returns focus to its tile; no game shows
+  `ToolEmpty` (an icon, one line, Pick). Check lists findings in groups, problems first (red) then warnings (amber), the passed checks muted
+  below; Compare a three-count head (added green, removed red, changed amber) over a list of the differing files; Languages a card per language with
+  Keep ticked by default, `.tag` Keep, red Remove and Delete, a muted Packed for files inside packs. Each tool that starts a job ends in the
+  **closing card** (`ClosingCard`: Build's summary card: `SummaryLine`s, an optional space line, a left slot (Edit's Undo and Discard), one
+  `button.primary` on the right; when it is off, its reason sits beside it, tied to the button by `aria-describedby`). Build's **From
+  Workbench** step uses `.wb-sent`: a globe icon, the languages and files left out, an orange Experimental tag, Change and a red Remove.
+- **Edit** (Edit files): the game card beside the explorer (`.cols.edit`, 1:2 from 1100px). The explorer
   (`.explorer`, `.explorer-well`, `.xgrid` of `.xrow`s: `.xname`, `.xsize`, `.xact`) marks changes with
   `.tag.xmark`, a drop target with the accent's soft fill (`.xrow.drop`, `.explorer-well.drop`); the
   `.pending-bar` above it carries the count, `.edit-mode` and the uploads' `.upload-line`.

@@ -407,6 +407,21 @@ impl SourceTree for HashingTree<'_> {
     }
 }
 
+/// One [`SLICE`] of `path` at `at`; a failed or short read is why.
+pub(crate) fn slice(
+    tree: &mut dyn SourceTree,
+    path: &str,
+    at: u64,
+    size: u64,
+) -> Result<Vec<u8>, String> {
+    let want = (size - at).min(SLICE) as usize;
+    match tree.read_range(path, at, want) {
+        Ok(buf) if buf.len() == want => Ok(buf),
+        Ok(buf) => Err(format!("ends at {} of {size} bytes", at + buf.len() as u64)),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// Feeds `len` bytes of `path` from `offset` to `each`; a file that ends early or a read
 /// longer than asked fails.
 fn read_each(
@@ -445,7 +460,7 @@ fn mismatch(files: &[SourceFile], want: &Digest, s: Sample, got: Digest) -> Opti
             let n = got.slices.len().max(want.slices.len());
             (0..n)
                 .find(|&i| got.slices.get(i) != want.slices.get(i))
-                .map(|i| slice(files, s.file, i as u64))
+                .map(|i| part(files, s.file, i as u64))
         }
         Some(i) => (got.slices.first() != want.slices.get(i)).then_some(s),
     }
@@ -461,7 +476,7 @@ struct Sample {
 }
 
 /// Slice `s` of `files[file]`.
-fn slice(files: &[SourceFile], file: usize, s: u64) -> Sample {
+fn part(files: &[SourceFile], file: usize, s: u64) -> Sample {
     let offset = s * SLICE;
     Sample {
         file,
@@ -508,13 +523,13 @@ fn plan(files: &[SourceFile], seed: u64, seam: bool) -> Vec<Sample> {
         must.push(pool.swap_remove(one).1);
         must.sort_unstable();
         must.dedup();
-        picked.extend(must.into_iter().map(|s| slice(files, i, s)));
+        picked.extend(must.into_iter().map(|s| part(files, i, s)));
     }
     let rest = pool.len() as u64 * SLICE; // interior slices are all whole
     let random = (BUDGET_MAX.min(rest / 100).div_ceil(SLICE) as usize).min(pool.len());
     for _ in 0..random {
         let (i, s) = pool.swap_remove(rng.below(pool.len()));
-        picked.push(slice(files, i, s));
+        picked.push(part(files, i, s));
     }
     picked.sort_by(|a, b| (&files[a.file].path, a.offset).cmp(&(&files[b.file].path, b.offset)));
     picked

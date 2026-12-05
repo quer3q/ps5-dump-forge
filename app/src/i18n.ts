@@ -173,6 +173,13 @@ function titleTags(tag: string): string[] {
   return usual[lang] ? [tag, usual[lang]] : [tag];
 }
 
+/** A date and time in the UI language (`time`: the time alone, to the minute); Arabic keeps Latin digits, as `num`. */
+export function dateTime(ms: number, time = false): string {
+  const info: Info = LANGUAGES[lang];
+  const locale = info.numbers ?? lang;
+  return time ? new Date(ms).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }) : new Date(ms).toLocaleString(locale);
+}
+
 /** From `localizedParameters` in the UI's language, else the system languages, else English, else `fallback`. */
 export function gameTitle(names: Record<string, string> | null | undefined, fallback: string | null): string | null {
   if (names) {

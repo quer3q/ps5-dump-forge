@@ -11,6 +11,7 @@ import {
   pickFiles,
   prettyBytes,
   type ConvertRequest,
+  type Edit as CoreEdit,
   type Inspection,
   type JobId,
 } from "./api";
@@ -27,11 +28,9 @@ import {
   isWithin,
   notifyDeleted,
   onDeleted,
-  type SourceSelection,
   SourceCard,
 } from "./common";
 import { confirmDelete } from "./delete";
-import { Toggle } from "./build/fields";
 import { askReplace } from "./replace";
 import {
   chosenMode,
@@ -39,7 +38,7 @@ import {
   editRequest,
   hostPath,
   Lines,
-  ModeBox,
+  ApplyCard,
   UploadLine,
   uploaded,
   useEditCheck,
@@ -71,6 +70,8 @@ import { useMessages } from "./i18n";
 import { Icon } from "./icons";
 import type { Action, Job } from "./jobs";
 import { inspectSource } from "./password";
+import { ToolEmpty, type Game } from "./workbench/parts";
+import { onQueuedEdits } from "./workbench/store";
 
 // ponytail: a cap instead of a virtualized list; the filter narrows big folders.
 export const MAX_ROWS = 2000;
@@ -83,9 +84,15 @@ export function Edit(props: {
   /** Re-check for leftovers when shown (jobs may have ended meanwhile). */
   visible: boolean;
   /** A game the File explorer opened here; each new `id` is read once. */
-  selection?: SourceSelection | null;
+  selection?: { id: number; path: string } | null;
   jobs: Job[];
   dispatch: (a: Action) => void;
+  /** Workbench: the game as it loads and its pending changes, for every other tool. */
+  onLoaded?: (game: Game) => void;
+  /** Workbench's picker: with no game, its card stands in for this screen's own. */
+  pick?: () => void;
+  /** The selection `id` was taken (not declined at the discard question); `held`: an Apply keeps the source, a note says so. */
+  onPicked?: (id: number, held: boolean) => void;
 }) {
   const messages = useMessages();
   const t = messages.edit;
@@ -191,15 +198,37 @@ export function Edit(props: {
     [],
   );
 
-  const pickRef = useRef(pick);
-  pickRef.current = pick;
+  // Another game forgets the pending changes: asked first.
   const consumed = useRef(0);
+  const asking = useRef(false);
+  // One pick at a time: a second one while the question is open is dropped, never answered by the first's dialog.
+  const pickAsk = async (path: string, id?: number) => {
+    if (asking.current) return;
+    const { gen, changes: was } = live.current;
+    const sel = consumed.current;
+    if (was.length > 0 && !holding.current) {
+      asking.current = true;
+      try {
+        if (!(await confirmDiscard(was.length))) return;
+      } finally {
+        asking.current = false;
+      }
+      // The answer was about those changes and that selection only.
+      if (gen !== live.current.gen || was.length !== live.current.changes.length || sel !== consumed.current) return;
+    }
+    if (id !== undefined && !holding.current) props.onPicked?.(id, false);
+    void pick(path);
+  };
+  const pickRef = useRef(pickAsk);
+  pickRef.current = pickAsk;
   useEffect(() => {
     const sel = props.selection;
     if (!sel || sel.id === consumed.current) return;
     consumed.current = sel.id;
-    if (holding.current) setHoldNote({ path: sel.path });
-    else void pickRef.current(sel.path);
+    if (holding.current) {
+      setHoldNote({ path: sel.path });
+      props.onPicked?.(sel.id, true);
+    } else void pickRef.current(sel.path, sel.id);
   }, [props.selection]);
 
   // `deleting` also covers the open question, so a second click can't ask twice.
@@ -226,11 +255,6 @@ export function Edit(props: {
       setDeleting(false);
     }
   };
-
-  // Restore metadata online: sent with the changes or alone; the job fails, nothing changed, when it can't download.
-  const [restoreMeta, setRestoreMeta] = useState(false);
-  const metaOk = !!ins && !isArchive(ins.kind) && !ins.patch && !isNetwork(source);
-  const meta = restoreMeta && metaOk;
 
   const folded = useMemo(() => (ins ? fold(ins.files, ins.empty_dirs, changes) : null), [ins, changes]);
   const onChanges = (gen: number, list: NewChange[]) => dispatch({ type: "add", gen, list });
@@ -261,6 +285,21 @@ export function Edit(props: {
   const check = useEditCheck(source, ins, changes, nonce, !locked);
   const kind = ins?.kind ?? "folder";
   const mode = chosenMode(check.state, check.current, kind, want);
+
+  const { onLoaded } = props;
+  useEffect(
+    () => onLoaded?.({ source, ins, error, password: ins ? pw.current : null, pending: changes }),
+    [onLoaded, source, ins, error, changes],
+  );
+  // Another tool's edits (a Dump check fix, Languages' deletions) join the pending changes; an add has no file to read here.
+  const take = useRef<(edits: CoreEdit[]) => boolean>(() => false);
+  take.current = (edits) => {
+    const list = edits.filter((e): e is Exclude<CoreEdit, { op: "add" }> => e.op !== "add");
+    if (!ins || ins.archive || ins.patch || isNetwork(source) || locked || rereading.current || list.length !== edits.length) return false;
+    dispatch({ type: "add", gen: live.current.gen, list });
+    return true;
+  };
+  useEffect(() => onQueuedEdits((edits) => take.current(edits)), []);
 
   const reread = async (path: string) => {
     const mine = ++seq.current;
@@ -308,9 +347,7 @@ export function Edit(props: {
     try {
       const n = list.length;
       const restores = !!base.interrupted_edit;
-      // With the metadata switch a .ffpfs is rebuilt (it adds no file in place; core's rule).
-      const shown = meta && base.kind === "ffpfs" ? "rebuild" : mode;
-      if (!(await confirmApply({ n, mode: shown, folder, name: path, restores, metadata: meta })) || gen !== live.current.gen) return;
+      if (!(await confirmApply({ n, mode, folder, name: path, restores })) || gen !== live.current.gen) return;
       const ctl = new AbortController();
       abort.current = ctl;
       const ups = uploadsOf(list);
@@ -337,12 +374,12 @@ export function Edit(props: {
         return got;
       });
       setUpload(null);
-      // An empty list would start a conversion (with the metadata switch on the edit job still runs).
-      if (edits.length === 0 && !meta) {
+      // An empty list would start a conversion.
+      if (edits.length === 0) {
         setApplyError({ lead: t.nothingToChange });
         return;
       }
-      const request = withMetadata(editRequest(path, base.kind, edits, mode === "rebuild"), meta);
+      const request = editRequest(path, base.kind, edits, mode === "rebuild");
       if (staged) {
         setFullCheck(true);
         const full = await api.editCheck(request);
@@ -376,34 +413,6 @@ export function Edit(props: {
     }
   };
 
-  // The metadata switch alone: Sony's metadata applied as an edit in the format's own way (core decides).
-  const applyMeta = async () => {
-    if (!source || !ins || locked || applyingRef.current) return;
-    const path = source;
-    const base = ins;
-    const gen = live.current.gen;
-    const inPlace = base.kind === "folder" || base.kind === "exfat" || base.kind === "ffpkg";
-    applyingRef.current = true;
-    setApplying(true);
-    setApplyError(null);
-    try {
-      const mode = inPlace ? "in_place" : "rebuild";
-      const restores = !!base.interrupted_edit;
-      const asked = { n: 0, mode, folder: base.kind === "folder", name: path, restores, metadata: true } as const;
-      if (!(await confirmApply(asked)) || gen !== live.current.gen) return;
-      const request = withMetadata(editRequest(path, base.kind, [], !inPlace), true);
-      const id = await api.startJob(request);
-      props.dispatch({ type: "started", id, request });
-      reset();
-      if (visibleRef.current) document.getElementById("e-source")?.focus();
-    } catch (e) {
-      if (gen === live.current.gen) setApplyError({ lead: t.applyFailed, text: errorText(e) });
-    } finally {
-      applyingRef.current = false;
-      setApplying(false);
-    }
-  };
-
   useEffect(() => {
     for (const [id, path] of stagedJobs) {
       if (!props.jobs.find((x) => x.id === id)?.result) continue;
@@ -427,13 +436,69 @@ export function Edit(props: {
     }
   }, [props.jobs]);
 
+  const notes = (
+    <>
+      {deleted && (
+        <p className="muted source-note" role="status">
+          {t.deleted} <span className="path">{deleted}</span>
+        </p>
+      )}
+      <Leftovers dirs={[source && !isNetwork(source) ? dirname(source) : null, ...props.outputDirs]} visible={props.visible} />
+    </>
+  );
+  const closing = (
+    <ApplyCard
+      kind={kind}
+      n={changes.length}
+      failing={folded ? folded.findings.filter((f) => f.length > 0).length : 0}
+      state={check.state}
+      current={check.current && !fullCheck}
+      want={want}
+      onWant={setWant}
+      onRetry={() => setNonce((n) => n + 1)}
+      disabled={locked}
+      size={ins?.total_bytes}
+      wait={source === null ? t.pickFirst : running ? t.applyRunning : refreshing ? messages.common.reading : null}
+      off={refreshing || mode === null}
+      busy={applying || running}
+      onUndo={() => {
+        dispatch({ type: "undo" });
+        setApplyError(null);
+      }}
+      onDiscard={() => void discard()}
+      onApply={() => void apply()}
+      extra={
+        (upload || applyError) && (
+          <>
+            {upload && <UploadLine {...upload} onCancel={() => abort.current?.abort()} />}
+            {applyError && (
+              <div className="error-box" role="alert">
+                <strong className="error-title">{applyError.lead}</strong>
+                {applyError.text && <span className="backend">{applyError.text}</span>}
+                {applyError.lines && <Lines lines={applyError.lines} label={applyError.lead} />}
+              </div>
+            )}
+          </>
+        )
+      }
+    />
+  );
+  if (props.pick && source === null)
+    return (
+      <div className="screen">
+        <ToolEmpty onPick={props.pick} text={messages.workbench.tools.edit.empty} tool="edit" />
+        {closing}
+        {notes}
+      </div>
+    );
+
   return (
     <div className="screen">
       <div className="cols edit">
         <div className="stack">
           <SourceCard
             path={source}
-            onPick={pick}
+            onPick={(path) => void pickAsk(path)}
             locked={applying}
             busy={busy}
             error={error}
@@ -465,15 +530,6 @@ export function Edit(props: {
               </p>
             )}
             {ins && <GameFolds ins={ins} />}
-            {metaOk && (
-              <Toggle
-                label={messages.metadata.label}
-                checked={restoreMeta}
-                disabled={locked}
-                onChange={setRestoreMeta}
-                tip={messages.metadata.editHint}
-              />
-            )}
           </SourceCard>
           {holdNote && (running || applying) && (
             <p className="note-line warn source-note" role="status">
@@ -486,12 +542,7 @@ export function Edit(props: {
               <span className="tag orange">{messages.library.cantDelete}</span> <span className="backend">{deleteError}</span>
             </p>
           )}
-          {deleted && (
-            <p className="muted source-note" role="status">
-              {t.deleted} <span className="path">{deleted}</span>
-            </p>
-          )}
-          <Leftovers dirs={[source && !isNetwork(source) ? dirname(source) : null, ...props.outputDirs]} visible={props.visible} />
+          {notes}
         </div>
 
         {/* A new source starts at its root with no filter (the key); a re-read keeps the folder. */}
@@ -509,97 +560,7 @@ export function Edit(props: {
             onAdd={onAdd}
             onExtract={locked ? undefined : extract}
             extractNote={changes.length > 0}
-            pending={
-              changes.length === 0 ? (
-                meta && (
-                  <section className="pending-bar" aria-labelledby="e-meta">
-                    <div className="row pending-head">
-                      <Icon name="download" />
-                      <b id="e-meta" className="grow">
-                        {messages.metadata.editOnly}
-                      </b>
-                      <button
-                        className="small primary"
-                        onClick={() => void applyMeta()}
-                        aria-disabled={applying || running || undefined}
-                        disabled={refreshing}
-                        title={messages.metadata.editHint}
-                      >
-                        <Icon name="check" />
-                        {t.apply}
-                      </button>
-                    </div>
-                    {running && (
-                      <p className="note-line" role="status">
-                        <Icon name="info" />
-                        <span>{t.applyRunning}</span>
-                      </p>
-                    )}
-                    {applyError && (
-                      <div className="error-box" role="alert">
-                        <strong className="error-title">{applyError.lead}</strong>
-                        {applyError.text && <span className="backend">{applyError.text}</span>}
-                      </div>
-                    )}
-                  </section>
-                )
-              ) : (
-                <PendingBar
-                  changes={changes}
-                  findings={folded.findings}
-                  onUndo={() => {
-                    dispatch({ type: "undo" });
-                    setApplyError(null);
-                  }}
-                  onDiscard={() => void discard()}
-                  disabled={locked}
-                  actions={
-                    <button
-                      className="small primary"
-                      onClick={() => void apply()}
-                      disabled={refreshing || mode === null || folded.findings.some((f) => f.length > 0)}
-                      aria-disabled={applying || running || undefined}
-                      title={t.applyTip}
-                    >
-                      <Icon name="check" />
-                      {t.apply}
-                    </button>
-                  }
-                >
-                  {running || refreshing ? (
-                    <p className="note-line" role="status">
-                      <Icon name="info" />
-                      <span>{running ? t.applyRunning : messages.common.reading}</span>
-                    </p>
-                  ) : (
-                    <ModeBox
-                      kind={kind}
-                      state={check.state}
-                      current={check.current && !fullCheck}
-                      want={want}
-                      onWant={setWant}
-                      onRetry={() => setNonce((n) => n + 1)}
-                      disabled={locked}
-                      size={ins.total_bytes}
-                    />
-                  )}
-                  {meta && (
-                    <p className="note-line" role="status">
-                      <Icon name="download" />
-                      <span>{messages.metadata.editAlso}</span>
-                    </p>
-                  )}
-                  {upload && <UploadLine {...upload} onCancel={() => abort.current?.abort()} />}
-                  {applyError && (
-                    <div className="error-box" role="alert">
-                      <strong className="error-title">{applyError.lead}</strong>
-                      {applyError.text && <span className="backend">{applyError.text}</span>}
-                      {applyError.lines && <Lines lines={applyError.lines} label={applyError.lead} />}
-                    </div>
-                  )}
-                </PendingBar>
-              )
-            }
+            pending={changes.length > 0 && <PendingBar changes={changes} findings={folded.findings} />}
           />
         ) : source !== null && busy ? (
           <section className="card explorer" aria-labelledby="e-files">
@@ -616,6 +577,7 @@ export function Edit(props: {
           <HowItWorks />
         )}
       </div>
+      {closing}
     </div>
   );
 }
@@ -1253,8 +1215,4 @@ function Leftovers(props: { dirs: (string | null)[]; visible: boolean }) {
 
 function changesSource(j: Job): boolean {
   return !!j.request?.edits?.length || !!j.request?.recover_metadata;
-}
-
-function withMetadata(request: ConvertRequest, on: boolean): ConvertRequest {
-  return on ? { ...request, recover_metadata: { url: null, original_runtime: false } } : request;
 }

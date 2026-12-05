@@ -540,8 +540,7 @@ pub(crate) fn run(
         verify: summary,
         // The source's files as read, before the builder's SDK filtering.
         source_bytes: file_bytes,
-        started_at_ms: 0,
-        ended_at_ms: 0,
+        ..Default::default()
     })
 }
 

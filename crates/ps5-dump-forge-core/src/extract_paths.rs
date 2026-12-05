@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use ps5upload_fpkg::source::{SourceFile, SourceTree};
 
-use crate::convert::{Kind, SourceStamp, open_source};
+use crate::convert::Kind;
 use crate::finalize::{fsync_dir, make_dir_open};
 use crate::jobs::Ctx;
 use crate::prefetch::Prefetch;
@@ -515,11 +515,8 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
     }
     let kind = Kind::of(&req.source)?;
     crate::convert::refuse_interrupted_edit(&req.source, kind)?;
-    let stamp = SourceStamp::take(&req.source, kind)?;
-    let (tree, stamp) = match kind {
-        Kind::Archive(format) => crate::archive::open(req, ctx, format, stamp)?,
-        _ => (open_source(&req.source, kind, ctx.cancel)?, stamp),
-    };
+    let (tree, stamp) =
+        crate::convert::open_stamped(&req.source, kind, req.archive_password.as_ref(), ctx)?;
     ctx.log(format!("source: {}", tree.describe()));
     ctx.progress("scan", 1, 1);
     ctx.check()?;
@@ -618,12 +615,10 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
             mode,
             checked_bytes: checked,
             total_bytes: total,
-            samples: 0,
-            seed: 0,
+            ..Default::default()
         },
         source_bytes: total,
-        started_at_ms: 0,
-        ended_at_ms: 0,
+        ..Default::default()
     })
 }
 

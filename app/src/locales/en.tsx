@@ -20,6 +20,7 @@ const en = {
     screens: "Screens",
     active: (n: number) => `, ${num(n)} active`,
     edit: "Edit",
+    workbench: "Workbench",
     storage: "Storage",
     connect: "Connect",
     disconnected: "Disconnected",
@@ -274,6 +275,10 @@ const en = {
     notOpened: (path: ReactNode): ReactNode => <>{path} wasn't opened: changes are being applied to this game. Open it again once the job ends.</>,
     apply: "Apply",
     applyTip: "Apply every change listed here",
+    applyChanges: (n: number) =>
+      n === 0 ? "Apply changes" : plural(n, { one: `Apply ${num(n)} change`, other: `Apply ${num(n)} changes` }),
+    noChanges: "No changes yet.",
+    pickFirst: "Pick a game first.",
     applyTitle: (n: number) => plural(n, { one: `Apply ${num(n)} change?`, other: `Apply ${num(n)} changes?` }),
     applyInPlace: (name: ReactNode): ReactNode => <>They are written straight into {name}. There is no undo once it is done.</>,
     applyRebuild: (name: ReactNode): ReactNode => (
@@ -974,18 +979,245 @@ const en = {
     pickTitle: "Choose a package to install",
     sent: (device: string) => `${device} is installing the package. The job is listed in Queue.`,
   },
-  // Build's and Edit's Restore metadata online switch (build/options.tsx, Edit.tsx)
+  // Build's Restore metadata online switch (build/options.tsx); the Queue's tag
   metadata: {
     tag: "Metadata",
     cant: "Can't restore the metadata:",
     label: "Restore metadata online",
     buildHint: "Before the build, downloads this version's param.json, pictures, sound and PlayGo tables from Sony's update server and puts them into the output where they differ. The game itself isn't changed. Needs the internet; without it the build goes on as is.",
     buildSummary: "Puts Sony's metadata into the output (the game isn't changed)",
-    editHint: "Applies this version's param.json, pictures, sound and PlayGo tables from Sony's update server to this game, with your changes, where they differ: a folder is changed directly, an exfat or ffpkg in place, an ffpfs, ffpfsc or FPKG rebuilt. Needs the internet; if the download fails, nothing is changed.",
-    editOnly: "Sony's metadata for this version, applied to this game",
-    editAlso: "Sony's metadata for this version is applied too, downloaded first.",
-    editConfirm: "Apply Sony's metadata?",
-    editConfirmText: "The metadata is downloaded first; if that fails, nothing is changed.",
+  },
+  // workbench/: the hub, the tools' header, empty and closing cards
+  workbench: {
+    title: "Workbench",
+    pickTitle: "Pick a game",
+    pickText: "A game folder or an image. Every tool here opens on it.",
+    pickGame: "Pick a game",
+    pickFirst: "Pick a game first. These tools open on it.",
+    noGame: "No game",
+    noGamePicked: "No game picked",
+    change: "Change",
+    open: "Open",
+    more: "More tools",
+    isNew: "New",
+    summary: "Summary",
+    groups: { check: "Check", change: "Change", package: "Package" },
+    tools: {
+      edit: {
+        name: "Edit files",
+        line: "Add, replace, rename, delete and extract files. A folder changes directly, an image in place where its format allows, or as a rebuilt copy.",
+        empty: "Pick a game to add, replace, rename or delete its files.",
+      },
+      check: {
+        name: "Dump check",
+        line: "Finds what would stop the game from starting.",
+        empty: "Pick a game to check what would stop it from starting.",
+      },
+      compare: {
+        name: "Compare",
+        line: "What differs from a second copy. Asks for that game.",
+        empty: "Pick game A first. Compare then asks for the second copy, B.",
+      },
+      languages: {
+        name: "Languages",
+        line: "Removes the languages you don't play in.",
+        empty: "Pick a game to remove the languages you don't play in.",
+      },
+      metadata: {
+        name: "Restore metadata",
+        line: "Original sce_sys files from Sony's server. Needs the internet.",
+        empty: "Pick a game to restore its sce_sys files from Sony's server.",
+      },
+      dlc: {
+        name: "DLC packages",
+        line: "A separate FPKG for each DLC in dlc_emu.ini. The game stays as it is.",
+        empty: "Pick a game to build its DLC packages.",
+      },
+    },
+    /** The Queue's tags of a Dump check and a Compare job. */
+    checkTag: "Dump check",
+    compareTag: "Compare",
+  },
+  // workbench/Dlc.tsx: the DLC packages tool
+  wbDlc: {
+    heading: "In this game's dlc_emu.ini",
+    count: (n: number, of: number, size: string) => `${num(n)} of ${num(of)} chosen, ${size} of content`,
+    lead: "Build a separate FPKG per DLC; the game stays as it is. Its dlc_emu.ini and DLC folders are not removed.",
+    none: "No DLC in this game's dlc_emu.ini. DLC inside packs isn't found.",
+    content: (size: string) => `Content folder, ${size}`,
+    licence: "Licence only",
+    licenceNoData: "Licence only, no data",
+    notBuildable: "Not in [PSAC] or [PSAL]: no package",
+    output: "Output folder",
+    sameFolder: "Same folder as the game",
+    pickTitle: "Folder for the DLC packages",
+    note: "One FPKG per DLC, named by its content ID; one already in this folder is skipped. Content folder or Licence only is read from each DLC's folder beside the ini, not from its section. DLC inside packs isn't found.",
+    sumList: (n: number, names: string) => plural(n, { one: `${num(n)} package: ${names}`, other: `${num(n)} packages: ${names}` }),
+    sumNone: "No DLC chosen",
+    sumInto: (dir: string): ReactNode => (
+      <>
+        One FPKG per DLC, named by its content ID, into <span className="path">{dir}</span>
+      </>
+    ),
+    sumStays: "The game stays as it is",
+    space: (size: string, free: string | null, dir: string): ReactNode =>
+      free === null ? (
+        `${size} of content to pack.`
+      ) : (
+        <>
+          {size} of content to pack. {free} free in <span className="path">{dir}</span>.
+        </>
+      ),
+    go: (n: number) => plural(n, { one: `Build ${num(n)} package`, other: `Build ${num(n)} packages` }),
+    goNone: "Build packages",
+    pickFirst: "Pick a game first.",
+    chooseFirst: "Choose a DLC first.",
+  },
+  // workbench/Check.tsx
+  wbCheck: {
+    last: "Last check",
+    none: "Not checked yet. Run check reads every file and lists what would stop the game from starting.",
+    when: (time: string, files: string, size: string) => `${time}, every file read in full, ${files}, ${size}`,
+    changedSince: "Out of date: the game has changed since",
+    outOfDate: (n: number) => plural(n, { one: `Out of date: ${num(n)} edit pending`, other: `Out of date: ${num(n)} edits pending` }),
+    problems: "Problems",
+    warnings: "Warnings",
+    passed: "Passed",
+    /** A finding's title by core's kind; core's own text says the rest. */
+    what: {
+      missing: "A file the game needs is missing",
+      unreadable: "A file can't be read in full",
+      module_case: "A module's name differs by letter case",
+      case_collision: "Names differ only by letter case",
+      unsigned: "An unsigned executable",
+      ampr_index: "ampr_emu.index doesn't match the game",
+      leftover: "A leftover unfinished file",
+      packs: "Damaged packs",
+    },
+    pass: {
+      missing: { what: "param.json and eboot.bin are present", why: "A game needs both to be read and to start." },
+      unreadable: { what: "Every file reads in full", why: "No file ended short of its size or failed to read." },
+      module_case: { what: "Module names match what the game loads", why: "The PS5 tells upper case from lower." },
+      case_collision: { what: "No names differ only by letter case", why: "Two such names can't share a folder on exfat." },
+      unsigned: { what: "No unsigned executables", why: "Every executable starts as it is." },
+      ampr_index: { what: "No stale ampr_emu.index", why: "No pack index disagrees with the game's files." },
+      leftover: { what: "No interrupted job", why: "No unfinished file or undo journal is waiting beside the game." },
+      packs: { what: "No damaged packs", why: "Any packs' index and volume headers read back valid." },
+    },
+    addRename: "Add rename to Edit",
+    renamePending: "Rename pending in Edit",
+    cantQueue: "Edit files can't take the rename now: it is still reading the game or applying changes. Try again when it is done.",
+    compareCopy: "Compare with a copy",
+    fixedByConversion: "Fixed by any conversion",
+    truncated: "Only the first 1,000 findings of each kind are listed.",
+    reads: "Reads every file of the game in full",
+    readsN: (files: string, size: string) => `Reads every file of the game in full: ${files}, ${size}`,
+    pendingLine: (n: number) =>
+      plural(n, {
+        one: `Reads the game as it is on disk: the ${num(n)} pending edit counts after Apply`,
+        other: `Reads the game as it is on disk: the ${num(n)} pending edits count after Apply`,
+      }),
+    nothing: "A check changes nothing in the game.",
+    pickFirst: "Pick a game first.",
+    run: "Run check",
+    running: "Checking",
+    failed: (error: string) => `The check failed: ${error}`,
+  },
+  // workbench/Compare.tsx
+  wbCompare: {
+    games: "Games compared",
+    a: "A",
+    b: "B",
+    path: (label: string, path: string) => `${label}: ${path}`,
+    noB: "B: not picked yet",
+    pickBButton: "Pick B",
+    how: "How to compare",
+    fast: "Fast",
+    full: "Full",
+    fastTitle: "Names and sizes",
+    fullTitle: "BLAKE3 of every file of the same size",
+    fastLine: "Fast: compares names and sizes, no file is read",
+    fullLine: "Full: also reads every file of the same size in both games and compares its BLAKE3",
+    result: (other: string, full: boolean) => `Compared with ${other}, ${full ? "by content" : "by size"}.`,
+    added: "Added in B",
+    removed: "Removed in B",
+    changed: "Changed",
+    same: "Same",
+    status: { added: "Added", removed: "Removed", changed: "Changed" },
+    differences: "Differences",
+    changedOnly: "Changed only",
+    identical: "No differences: B has the same files as A.",
+    filter: "Filter by path",
+    filterLabel: "Filter differences by path",
+    shown: (shown: string, of: string) => `${shown} of ${of} shown. Size is the file in B, the difference is B minus A.`,
+    truncated: (n: string) => `Only the first ${n} differences are listed; the counts are exact.`,
+    nothing: "A comparison changes nothing in either game.",
+    pickFirst: "Pick game A first, then B.",
+    pickB: "Pick B, the copy to compare with.",
+    samePath: "B is the same path as A.",
+    compare: "Compare",
+    running: "Comparing",
+    failed: (error: string) => `The comparison failed: ${error}`,
+  },
+  // workbench/Languages.tsx
+  wbLanguages: {
+    keep: "Languages to keep",
+    declared: (n: number) => plural(n, { one: `${num(n)} with files of its own`, other: `${num(n)} with files of their own` }),
+    loading: "Looking for language files…",
+    failed: (error: string) => `Can't read the game's languages: ${error}`,
+    none: "No language but the default has files of its own here, so there is nothing to remove.",
+    defaultWhy: "The game's default language, always kept.",
+    loose: (size: string) => `${size} loose`,
+    keepTag: "Keep",
+    removeTag: "Remove",
+    deleteTag: "Delete",
+    packedTag: "Kept: inside packs",
+    candidates: (n: number) => plural(n, { one: `${num(n)} candidate file`, other: `${num(n)} candidate files` }),
+    more: (n: string) => `and ${n} more`,
+    truncated: "The game has too many files: only the first 200,000 were looked at.",
+    cantQueue: "Edit files can't take the deletions now. Open Edit files, wait for it to finish reading the game, then send them again.",
+    removes: (n: number, names: string) =>
+      plural(n, { one: `Removes ${num(n)} language: ${names}`, other: `Removes ${num(n)} languages: ${names}` }),
+    removesNone: "Removes no language: every one is kept",
+    size: (files: string, size: string) => `${files}, ${size}. Files inside packs or shared between languages stay`,
+    experimental: "Experimental: which files belong to a language is a guess from their names. Look through the list in Edit files before you apply",
+    nothing: "Nothing is deleted here: the deletions go to Edit files as pending changes, or to Build as files to leave out.",
+    useInBuild: "Use in Build",
+    sendToEdit: "Send to Edit files",
+    pickFirst: "Pick a game first.",
+    untick: "Untick the languages to remove.",
+    noLoose: "These languages have files only inside packs: nothing can be removed.",
+  },
+  // workbench/Metadata.tsx
+  wbMetadata: {
+    title: "The game's files and Sony's",
+    none: "Sony's files for this version are downloaded and compared with the game's first. Nothing is written until you restore.",
+    restored: "Restored. Compare again to see the files as they are now.",
+    file: "File",
+    inGame: "In the game",
+    onSony: "On Sony's server",
+    state: "State",
+    same: "Same",
+    differs: "Differs",
+    keepRuntime: "Keep the game's runtime version",
+    bytesNote: "Same and Differs compare the files' bytes, not their sizes.",
+    compares: "Downloads Sony's sce_sys files for this version and compares them with the game's; nothing is written",
+    restores: (n: number, names: string) => plural(n, { one: `Restores ${num(n)} file: ${names}`, other: `Restores ${num(n)} files: ${names}` }),
+    noFile: "No file chosen",
+    allSame: "The game's files match Sony's: nothing to restore.",
+    downloads: (size: string) => `Downloads them again (${size}), then writes them as one edit you can see in the Queue`,
+    keepsRuntime: "Keeps the game's runtime version",
+    originalRuntime: "Restores the original runtime version too",
+    needsInternet: "Needs the internet.",
+    compare: "Compare with Sony's files",
+    again: "Compare again",
+    restore: (n: number) => plural(n, { one: `Restore ${num(n)} file`, other: `Restore ${num(n)} files` }),
+    pickFirst: "Pick a game first.",
+    running: "Working",
+    failed: (error: string) => `Failed: ${error}`,
+    confirmTitle: (n: number) => plural(n, { one: `Restore ${num(n)} file?`, other: `Restore ${num(n)} files?` }),
+    confirmFolder: "The files are written into the game folder directly. There is no undo.",
+    confirmImage: "The image is changed. There is no undo; if the restore fails, the image is put back as it was.",
   },
   // App.tsx: the side rail
   rail: {
@@ -1127,14 +1359,36 @@ const en = {
         one: `${num(n)} backport library is left out of fakelib/.`,
         other: `${num(n)} backport libraries are left out of fakelib/.`,
       }),
-    // dlc.tsx
-    dlcTitle: "DLC packages",
-    dlcSwitch: (n: number) => `Build a package for each DLC (${num(n)})`,
-    dlcHint: "Each DLC the game's dlc_emu.ini lists gets an FPKG of its own: its data where the game holds it, else a licence the PS5 installs as the add-on. The game's package stays as it is.",
-    dlcSameFolder: "Same folder as the game",
-    dlcFolder: "Folder for the DLC packages",
-    dlcPick: "Folder for the DLC packages",
-    dlcSummary: (n: number) => plural(n, { one: `${num(n)} DLC package is built first, then the game's.`, other: `${num(n)} DLC packages are built first, then the game's.` }),
+    // Build.tsx: what moved to Workbench, and its Dump check
+    dlcMoved: "Additional tools are available in Workbench.",
+    dlcOpen: "Open DLC packages",
+    /** After the Dump check link: one problem it found. */
+    checkProblem: (path: string | null, detail: string): ReactNode => (
+      <>
+        : {path !== null && !detail.includes(path) && <span className="path">{path} </span>}
+        {detail}
+      </>
+    ),
+    checkStale: (time: string) => `Dump check: checked ${time}, before the game was last changed`,
+    checkMore: (n: number) => plural(n, { one: `and ${num(n)} more problem`, other: `and ${num(n)} more problems` }),
+    checkedAt: (time: string, n: number) =>
+      plural(n, {
+        one: `Dump check: checked ${time}, before ${num(n)} pending edit`,
+        other: `Dump check: checked ${time}, before ${num(n)} pending edits`,
+      }),
+    // fromWorkbench.tsx
+    fromWorkbench: "From Workbench",
+    experimental: "Experimental",
+    wbRemove: "Remove",
+    wbLeaveOut: (n: number, names: string) =>
+      plural(n, { one: `Leave out ${num(n)} language: ${names}`, other: `Leave out ${num(n)} languages: ${names}` }),
+    wbFiles: (n: number, size: string) =>
+      `${plural(n, { one: `${num(n)} loose file`, other: `${num(n)} loose files` })}, ${size}. The source keeps them: only the build leaves them out.`,
+    wbSummary: (n: number, size: string, names: string) =>
+      plural(n, { one: `Leaves out ${num(n)} language (${size}): ${names}`, other: `Leaves out ${num(n)} languages (${size}): ${names}` }),
+    wbDeletes: (n: number) =>
+      `Delete the source also deletes the ${plural(n, { one: `${num(n)} left-out file`, other: `${num(n)} left-out files` })} for good: no output has them.`,
+    wbLeftOut: (size: string) => `${size} of languages left out`,
     // packs.tsx and fields.tsx; `engine` is "zstd" or "LZ4"
     packsTitle: "Target",
     packs: "Packs",

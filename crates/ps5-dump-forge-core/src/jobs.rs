@@ -358,6 +358,12 @@ fn used_paths(job: JobId, req: &ConvertRequest) -> Vec<PathBuf> {
         paths.extend(crate::transfer::targets(req));
         return paths;
     }
+    // A check or a compare reads its game (and the other one) and writes nothing.
+    if req.check || req.compare.is_some() {
+        let games = [Some(&req.source), req.compare.as_ref()];
+        let used = |p: &PathBuf| std::iter::once(p.clone()).chain(later_parts(p));
+        return games.into_iter().flatten().flat_map(used).collect();
+    }
     // A metadata recovery is an edit of its source.
     let edit = !req.edits.is_empty() || req.recover_metadata.is_some();
     let out = if edit { &req.source } else { &req.output };

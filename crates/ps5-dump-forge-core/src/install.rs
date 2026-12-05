@@ -758,12 +758,10 @@ pub(crate) fn run_with(
             mode: VerifyMode::Fast,
             checked_bytes: 0,
             total_bytes: pkg.total,
-            samples: 0,
-            seed: 0,
+            ..Default::default()
         },
         source_bytes: pkg.total,
-        started_at_ms: 0,
-        ended_at_ms: 0,
+        ..Default::default()
     })
 }
 

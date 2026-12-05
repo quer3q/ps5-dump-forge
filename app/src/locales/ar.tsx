@@ -48,12 +48,19 @@ const BACKPORT_LIBS: Noun = {
   other: "مكتبة باكبورت",
 };
 
+const PKGS: Noun = { one: "حزمة واحدة", two: "حزمتان", few: "حزم", many: "حزمةً", other: "حزمة" };
+const EDITS: Noun = { one: "تعديل واحد", two: "تعديلان", few: "تعديلات", many: "تعديلًا", other: "تعديل" };
+const ISSUES: Noun = { one: "مشكلة واحدة", two: "مشكلتان", few: "مشكلات", many: "مشكلةً", other: "مشكلة" };
+const LANGS: Noun = { one: "لغة واحدة", two: "لغتان", few: "لغات", many: "لغةً", other: "لغة" };
+const CHANGES_ACC: Noun = { one: "تغيير واحد", two: "تغييرين", few: "تغييرات", many: "تغييرًا", other: "تغيير" };
+
 const ar: Messages = {
   // App.tsx
   app: {
     screens: "الأقسام",
     active: (n) => `، النشطة: ${num(n)}`,
     edit: "تحرير",
+    workbench: "منضدة العمل",
     storage: "التخزين",
     connect: "الاتصال",
     disconnected: "غير متصل",
@@ -350,6 +357,9 @@ const ar: Messages = {
     notOpened: (path) => <>لم يُفتح {path}: يجري تطبيق تغييرات على هذه اللعبة. افتحه مجددًا بعد انتهاء المهمة.</>,
     apply: "تطبيق",
     applyTip: "تطبيق كل التغييرات المدرجة هنا",
+    applyChanges: (n: number) => (n === 0 ? "تطبيق التغييرات" : `تطبيق ${count(n, CHANGES_ACC)}`),
+    noChanges: "لا توجد تغييرات بعد.",
+    pickFirst: "اختر لعبة أولًا.",
     applyTitle: (n: number) =>
       `تطبيق ${count(n, { one: "تغيير واحد", two: "تغييرين", few: "تغييرات", many: "تغييرًا", other: "تغيير" })}؟`,
     applyInPlace: (name) => <>تُكتب مباشرةً في {name}. لا يمكن التراجع بعد إتمام ذلك.</>,
@@ -1080,11 +1090,233 @@ const ar: Messages = {
     label: "استعادة البيانات الوصفية عبر الإنترنت",
     buildHint: `قبل البناء، يُنزّل ${iso("param.json")} والصور والصوت وجداول ${iso("PlayGo")} لهذا الإصدار من خادم تحديثات ${iso("Sony")} ويضعها في الناتج حيث تختلف. لا تتغيّر اللعبة نفسها. يحتاج إلى الإنترنت؛ ومن دونه يستمر البناء كما هو.`,
     buildSummary: `يضع البيانات الوصفية من ${iso("Sony")} في الناتج (لا تتغيّر اللعبة)`,
-    editHint: `يطبّق على هذه اللعبة، مع تغييراتك، ${iso("param.json")} والصور والصوت وجداول ${iso("PlayGo")} لهذا الإصدار من خادم تحديثات ${iso("Sony")} حيث تختلف: يتغيّر المجلد مباشرة، و${iso("exfat")} أو ${iso("ffpkg")} في مكانه، ويُعاد بناء ${iso("ffpfs")} أو ${iso("ffpfsc")} أو ${iso("FPKG")}. يحتاج إلى الإنترنت؛ إذا فشل التنزيل فلا يتغيّر شيء.`,
-    editOnly: `البيانات الوصفية من ${iso("Sony")} لهذا الإصدار، مطبّقة على هذه اللعبة`,
-    editAlso: `تُطبَّق أيضًا البيانات الوصفية من ${iso("Sony")} لهذا الإصدار، بعد تنزيلها أولًا.`,
-    editConfirm: `تطبيق البيانات الوصفية من ${iso("Sony")}؟`,
-    editConfirmText: "تُنزَّل البيانات الوصفية أولًا؛ وإذا فشل ذلك فلا يتغيّر شيء.",
+  },
+  // workbench/: the hub, the tools' header, empty and closing cards
+  workbench: {
+    title: "منضدة العمل",
+    pickTitle: "اختر لعبة",
+    pickText: "مجلد لعبة أو صورة. كل أداة هنا تُفتح عليها.",
+    pickGame: "اختيار لعبة",
+    pickFirst: "اختر لعبة أولًا. تُفتح هذه الأدوات عليها.",
+    noGame: "لا توجد لعبة",
+    noGamePicked: "لم تُختر لعبة",
+    change: "تغيير",
+    open: "فتح",
+    more: "أدوات أخرى",
+    isNew: "جديد",
+    summary: "الملخّص",
+    groups: { check: "الفحص", change: "التعديل", package: "الحزم" },
+    tools: {
+      edit: {
+        name: "تحرير الملفات",
+        line: "إضافة الملفات واستبدالها وإعادة تسميتها وحذفها واستخراجها. يتغيّر المجلد مباشرةً، وتتغيّر الصورة في مكانها إن سمحت صيغتها، أو تُبنى نسخة جديدة.",
+        empty: "اختر لعبة لإضافة ملفاتها أو استبدالها أو إعادة تسميتها أو حذفها.",
+      },
+      check: {
+        name: "فحص اللعبة",
+        line: "يجد ما قد يمنع اللعبة من البدء.",
+        empty: "اختر لعبة لفحص ما قد يمنعها من البدء.",
+      },
+      compare: {
+        name: "المقارنة",
+        line: "ما يختلف عن نسخة ثانية. يطلب تلك اللعبة.",
+        empty: "اختر اللعبة A أولًا. ثم تطلب المقارنة النسخة الثانية B.",
+      },
+      languages: {
+        name: "اللغات",
+        line: "يزيل اللغات التي لا تلعب بها.",
+        empty: "اختر لعبة لإزالة اللغات التي لا تلعب بها.",
+      },
+      metadata: {
+        name: "استعادة البيانات الوصفية",
+        line: `ملفات ${iso("sce_sys")} الأصلية من خادم Sony. تحتاج إلى الإنترنت.`,
+        empty: `اختر لعبة لاستعادة ملفات ${iso("sce_sys")} الخاصة بها من خادم Sony.`,
+      },
+      dlc: {
+        name: "حزم DLC",
+        line: `حزمة FPKG منفصلة لكل DLC في ${iso("dlc_emu.ini")}. تبقى اللعبة كما هي.`,
+        empty: "اختر لعبة لبناء حزم DLC الخاصة بها.",
+      },
+    },
+    /** The Queue's tags of a Dump check and a Compare job. */
+    checkTag: "فحص اللعبة",
+    compareTag: "المقارنة",
+  },
+  // workbench/Dlc.tsx: the DLC packages tool
+  wbDlc: {
+    heading: `في ${iso("dlc_emu.ini")} الخاص بهذه اللعبة`,
+    count: (n: number, of: number, size: string) => `اختيرت ${num(n)} من ${num(of)}، والمحتوى ${size}`,
+    lead: `يبني حزمة FPKG منفصلة لكل DLC؛ وتبقى اللعبة كما هي. لا يُحذف ${iso("dlc_emu.ini")} الخاص بها ولا مجلدات DLC.`,
+    none: `لا يوجد DLC في ${iso("dlc_emu.ini")} الخاص بهذه اللعبة. لا يُعثر على DLC داخل الحزم المضغوطة.`,
+    content: (size: string) => `مجلد المحتوى، ${size}`,
+    licence: "الترخيص فقط",
+    licenceNoData: "الترخيص فقط، بلا بيانات",
+    notBuildable: "ليس في [PSAC] ولا [PSAL]: لا حزمة",
+    output: "مجلد الناتج",
+    sameFolder: "مجلد اللعبة نفسه",
+    pickTitle: "مجلد حزم DLC",
+    note: `حزمة FPKG واحدة لكل DLC، باسم Content ID الخاص به؛ وتُتخطّى الحزمة الموجودة أصلًا في هذا المجلد. يُقرأ «مجلد المحتوى» أو «الترخيص فقط» من مجلد كل DLC بجوار ملف ini، لا من قسمه. لا يُعثر على DLC داخل الحزم المضغوطة.`,
+    sumList: (n: number, names: string) => `${count(n, PKGS)}: ${iso(names)}`,
+    sumNone: "لم يُختر أي DLC",
+    sumInto: (dir: string) => (
+      <>
+        حزمة FPKG واحدة لكل DLC، باسم Content ID الخاص به، في <span className="path">{iso(dir)}</span>
+      </>
+    ),
+    sumStays: "تبقى اللعبة كما هي",
+    space: (size: string, free: string | null, dir: string) =>
+      free === null ? (
+        `المحتوى المطلوب حزمه ${size}.`
+      ) : (
+        <>
+          المحتوى المطلوب حزمه {size}. المساحة الحرة {free} في <span className="path">{iso(dir)}</span>.
+        </>
+      ),
+    go: (n: number) => `بناء ${count(n, { ...PKGS, two: "حزمتين" })}`,
+    goNone: "بناء الحزم",
+    pickFirst: "اختر لعبة أولًا.",
+    chooseFirst: "اختر DLC أولًا.",
+  },
+  // workbench/Check.tsx
+  wbCheck: {
+    last: "آخر فحص",
+    none: "لم يُفحص بعد. يقرأ «تشغيل الفحص» كل ملف ويسرد ما قد يمنع اللعبة من البدء.",
+    when: (time: string, files: string, size: string) => `${time}، قُرئ كل ملف بالكامل، ${files}، ${size}`,
+    changedSince: "قديم: تغيّرت اللعبة منذ ذلك الحين",
+    outOfDate: (n: number) => `قديم: بانتظار ${count(n, EDITS)}`,
+    problems: "المشكلات",
+    warnings: "التحذيرات",
+    passed: "اجتاز الفحص",
+    /** A finding's title by core's kind; core's own text says the rest. */
+    what: {
+      missing: "ملف تحتاجه اللعبة مفقود",
+      unreadable: "ملف لا يمكن قراءته بالكامل",
+      module_case: "اسم وحدة يختلف في حالة الأحرف",
+      case_collision: "أسماء تختلف في حالة الأحرف فقط",
+      unsigned: "ملف تنفيذي غير موقّع",
+      ampr_index: `${iso("ampr_emu.index")} لا يطابق اللعبة`,
+      leftover: "ملف غير مكتمل متبقٍّ",
+      packs: "حزم تالفة",
+    },
+    pass: {
+      missing: { what: `${iso("param.json")} و${iso("eboot.bin")} موجودان`, why: "تحتاج اللعبة إلى كليهما لتُقرأ وتبدأ." },
+      unreadable: { what: "كل ملف يُقرأ بالكامل", why: "لم ينتهِ ملف قبل بلوغ حجمه ولم تفشل قراءة أي ملف." },
+      module_case: { what: "أسماء الوحدات تطابق ما تحمّله اللعبة", why: "تفرّق PS5 بين الأحرف الكبيرة والصغيرة." },
+      case_collision: { what: "لا أسماء تختلف في حالة الأحرف فقط", why: `لا يمكن لاسمين كهذين أن يشتركا في مجلد على ${iso("exfat")}.` },
+      unsigned: { what: "لا ملفات تنفيذية غير موقّعة", why: "يبدأ كل ملف تنفيذي كما هو." },
+      ampr_index: { what: `لا ${iso("ampr_emu.index")} قديم`, why: "لا فهرس حزم يخالف ملفات اللعبة." },
+      leftover: { what: "لا مهمة متوقفة", why: "لا ملف غير مكتمل ولا سجل تراجع ينتظر بجوار اللعبة." },
+      packs: { what: "لا حزم تالفة", why: "تُقرأ فهارس الحزم ورؤوس مجلداتها مرة أخرى بشكل سليم." },
+    },
+    addRename: "إضافة إعادة التسمية إلى التحرير",
+    renamePending: "إعادة التسمية بانتظار التطبيق في التحرير",
+    cantQueue: "لا يستطيع «تحرير الملفات» قبول إعادة التسمية الآن: ما زال يقرأ اللعبة أو يطبّق التغييرات. حاول مرة أخرى عندما ينتهي.",
+    compareCopy: "المقارنة بنسخة",
+    fixedByConversion: "يُصلحه أي تحويل",
+    truncated: "تُسرد أول 1,000 نتيجة فقط من كل نوع.",
+    reads: "يقرأ كل ملف في اللعبة بالكامل",
+    readsN: (files: string, size: string) => `يقرأ كل ملف في اللعبة بالكامل: ${files}، ${size}`,
+    pendingLine: (n: number) => `يقرأ اللعبة كما هي على القرص: يُحتسب ${count(n, EDITS)} بانتظار التطبيق بعد «تطبيق»`,
+    nothing: "الفحص لا يغيّر شيئًا في اللعبة.",
+    pickFirst: "اختر لعبة أولًا.",
+    run: "تشغيل الفحص",
+    running: "جارٍ الفحص",
+    failed: (error: string) => `فشل الفحص: ${iso(error)}`,
+  },
+  // workbench/Compare.tsx
+  wbCompare: {
+    games: "الألعاب المقارَنة",
+    a: "A",
+    b: "B",
+    path: (label: string, path: string) => `${label}: ${iso(path)}`,
+    noB: "B: لم تُختر بعد",
+    pickBButton: "اختيار B",
+    how: "طريقة المقارنة",
+    fast: "سريعة",
+    full: "كاملة",
+    fastTitle: "الأسماء والأحجام",
+    fullTitle: `${iso("BLAKE3")} لكل ملف بالحجم نفسه`,
+    fastLine: "سريعة: تقارن الأسماء والأحجام ولا تقرأ أي ملف",
+    fullLine: `كاملة: تقرأ أيضًا كل ملف بالحجم نفسه في اللعبتين وتقارن ${iso("BLAKE3")} الخاص به`,
+    result: (other: string, full: boolean) => `قورنت بـ ${iso(other)}، ${full ? "حسب المحتوى" : "حسب الحجم"}.`,
+    added: "أُضيفت في B",
+    removed: "أُزيلت في B",
+    changed: "تغيّرت",
+    same: "متطابقة",
+    status: { added: "مضاف", removed: "مُزال", changed: "متغيّر" },
+    differences: "الفروق",
+    changedOnly: "المتغيّرة فقط",
+    identical: "لا فروق: لدى B الملفات نفسها الموجودة في A.",
+    filter: "تصفية حسب المسار",
+    filterLabel: "تصفية الفروق حسب المسار",
+    shown: (shown: string, of: string) => `يُعرض ${shown} من ${of}. الحجم هو حجم الملف في B، والفرق هو B ناقص A.`,
+    truncated: (n: string) => `تُسرد أول ${n} من الفروق فقط؛ والأعداد دقيقة.`,
+    nothing: "المقارنة لا تغيّر شيئًا في أي من اللعبتين.",
+    pickFirst: "اختر اللعبة A أولًا ثم B.",
+    pickB: "اختر B، النسخة التي ستُقارَن بها.",
+    samePath: "B هو المسار نفسه كـ A.",
+    compare: "مقارنة",
+    running: "جارٍ المقارنة",
+    failed: (error: string) => `فشلت المقارنة: ${iso(error)}`,
+  },
+  // workbench/Languages.tsx
+  wbLanguages: {
+    keep: "اللغات المراد الإبقاء عليها",
+    declared: (n: number) => `${count(n, LANGS)} لها ملفاتها الخاصة`,
+    loading: "جارٍ البحث عن ملفات اللغات…",
+    failed: (error: string) => `تعذّرت قراءة لغات اللعبة: ${iso(error)}`,
+    none: "لا لغة غير الافتراضية لها ملفات خاصة هنا، لذا لا شيء يُزال.",
+    defaultWhy: "اللغة الافتراضية للعبة، تبقى دائمًا.",
+    loose: (size: string) => `${size} منفصلة`,
+    keepTag: "إبقاء",
+    removeTag: "إزالة",
+    deleteTag: "حذف",
+    packedTag: "تبقى: داخل الحزم",
+    candidates: (n: number) => `${count(n, FILES)} مرشحة`,
+    more: (n: string) => `و${n} أخرى`,
+    truncated: "في اللعبة ملفات كثيرة جدًا: فُحصت أول 200,000 ملف فقط.",
+    cantQueue: "لا يستطيع «تحرير الملفات» قبول عمليات الحذف الآن. افتح «تحرير الملفات» وانتظر حتى ينتهي من قراءة اللعبة ثم أرسلها مرة أخرى.",
+    removes: (n: number, names: string) => `يزيل ${count(n, { ...LANGS, two: "لغتين" })}: ${names}`,
+    removesNone: "لا يزيل أي لغة: تبقى كلها",
+    size: (files: string, size: string) => `${files}، ${size}. تبقى الملفات داخل الحزم أو المشتركة بين اللغات`,
+    experimental: "تجريبي: تحديد الملفات التي تخص لغة ما تخمين مبني على أسمائها. راجع القائمة في «تحرير الملفات» قبل التطبيق",
+    nothing: "لا يُحذف شيء هنا: تذهب عمليات الحذف إلى «تحرير الملفات» كتغييرات بانتظار التطبيق، أو إلى «البناء» كملفات تُستبعد.",
+    useInBuild: "استخدام في البناء",
+    sendToEdit: "إرسال إلى تحرير الملفات",
+    pickFirst: "اختر لعبة أولًا.",
+    untick: "ألغِ تحديد اللغات التي تريد إزالتها.",
+    noLoose: "ملفات هذه اللغات داخل الحزم فقط: لا شيء يمكن إزالته.",
+  },
+  // workbench/Metadata.tsx
+  wbMetadata: {
+    title: "ملفات اللعبة وملفات Sony",
+    none: "تُنزَّل ملفات Sony لهذا الإصدار أولًا وتُقارَن بملفات اللعبة. لا يُكتب شيء حتى تستعيد.",
+    restored: "تمت الاستعادة. قارن مرة أخرى لترى الملفات كما هي الآن.",
+    file: "الملف",
+    inGame: "في اللعبة",
+    onSony: "على خادم Sony",
+    state: "الحالة",
+    same: "متطابق",
+    differs: "مختلف",
+    keepRuntime: "الإبقاء على إصدار بيئة التشغيل في اللعبة",
+    bytesNote: "«متطابق» و«مختلف» يقارنان بايتات الملفات لا أحجامها.",
+    compares: `ينزّل ملفات ${iso("sce_sys")} من Sony لهذا الإصدار ويقارنها بملفات اللعبة؛ ولا يكتب شيئًا`,
+    restores: (n: number, names: string) => `يستعيد ${count(n, FILES_GEN)}: ${iso(names)}`,
+    noFile: "لم يُختر أي ملف",
+    allSame: "ملفات اللعبة تطابق ملفات Sony: لا شيء يُستعاد.",
+    downloads: (size: string) => `ينزّلها مرة أخرى (${size}) ثم يكتبها كتعديل واحد يظهر في قائمة الانتظار`,
+    keepsRuntime: "يُبقي إصدار بيئة التشغيل في اللعبة",
+    originalRuntime: "يستعيد إصدار بيئة التشغيل الأصلي أيضًا",
+    needsInternet: "يحتاج إلى الإنترنت.",
+    compare: "المقارنة بملفات Sony",
+    again: "المقارنة مرة أخرى",
+    restore: (n: number) => `استعادة ${count(n, FILES_GEN)}`,
+    pickFirst: "اختر لعبة أولًا.",
+    running: "جارٍ العمل",
+    failed: (error: string) => `فشل: ${iso(error)}`,
+    confirmTitle: (n: number) => `استعادة ${count(n, FILES_GEN)}؟`,
+    confirmFolder: "تُكتب الملفات مباشرةً في مجلد اللعبة. لا يمكن التراجع.",
+    confirmImage: "تتغيّر الصورة. لا يمكن التراجع؛ وإذا فشلت الاستعادة أُعيدت الصورة كما كانت.",
   },
   // App.tsx: the side rail
   rail: {
@@ -1218,14 +1450,28 @@ const ar: Messages = {
     lz4Backport:
       "أصول هذه اللعبة محزومة بـ LZ4 وبيان LZ4 يتضمّن الباكبورت: ابنِها مرة واحدة بخيار «الحزم: بلا»، ثم أزل الباكبورت.",
     backportLeftOut: (n: number) => `يُستبعد من ⁦fakelib/⁩ ${count(n, BACKPORT_LIBS)}.`,
-    // dlc.tsx
-    dlcTitle: "حزم DLC",
-    dlcSwitch: (n: number) => `إنشاء حزمة لكل DLC (${num(n)})`,
-    dlcHint: "يحصل كل DLC مدرج في ⁦dlc_emu.ini⁩ الخاص باللعبة على FPKG خاص به: ببياناته إن كانت في اللعبة، وإلا فبترخيص يثبّته PS5 كإضافة. تبقى حزمة اللعبة كما هي.",
-    dlcSameFolder: "مجلد اللعبة نفسه",
-    dlcFolder: "مجلد حزم DLC",
-    dlcPick: "مجلد حزم DLC",
-    dlcSummary: (n: number) => `حزم DLC التي تُنشأ قبل حزمة اللعبة: ${num(n)}.`,
+    // Build.tsx: what moved to Workbench, and its Dump check
+    dlcMoved: "تتوفر أدوات إضافية في منضدة العمل.",
+    dlcOpen: "فتح حزم DLC",
+    /** After the Dump check link: one problem it found. */
+    checkProblem: (path: string | null, detail: string) => (
+      <>
+        : {path !== null && !detail.includes(path) && <span className="path">{iso(path)} </span>}
+        {iso(detail)}
+      </>
+    ),
+    checkStale: (time: string) => `فحص اللعبة: فُحصت ${time}، قبل آخر تغيير في اللعبة`,
+    checkMore: (n: number) => `و${count(n, ISSUES)} أخرى`,
+    checkedAt: (time: string, n: number) => `فحص اللعبة: فُحصت ${time}، قبل ${count(n, EDITS)} بانتظار التطبيق`,
+    // fromWorkbench.tsx
+    fromWorkbench: "من منضدة العمل",
+    experimental: "تجريبي",
+    wbRemove: "إزالة",
+    wbLeaveOut: (n: number, names: string) => `استبعاد ${count(n, { ...LANGS, two: "لغتين" })}: ${names}`,
+    wbFiles: (n: number, size: string) => `${count(n, FILES)} منفصلة، ${size}. يحتفظ المصدر بها: يستبعدها البناء وحده.`,
+    wbSummary: (n: number, size: string, names: string) => `يستبعد ${count(n, { ...LANGS, two: "لغتين" })} (${size}): ${names}`,
+    wbDeletes: (n: number) => `«حذف المصدر» يحذف نهائيًا أيضًا ${count(n, FILES_GEN)} مستبعدة: لا يحتويها أي ناتج.`,
+    wbLeftOut: (size: string) => `${size} من اللغات المستبعدة`,
     packsTitle: "الهدف",
     packs: "الحزم",
     more: "المزيد",

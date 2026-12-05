@@ -40,7 +40,7 @@ const STALE_MAX: usize = 1_000;
 type Reply = Result<Response, Response>;
 
 /// Pure reads: identical bodies share one run and its reply.
-const SHARED_READS: [&str; 7] = [
+const SHARED_READS: [&str; 8] = [
     "inspect",
     "default_output",
     "generated_output",
@@ -48,6 +48,7 @@ const SHARED_READS: [&str; 7] = [
     "host_tree",
     "pack_estimate",
     "edit_check",
+    "languages",
 ];
 
 pub(crate) struct Server {
@@ -314,6 +315,13 @@ struct MoveArg {
 #[derive(Deserialize)]
 struct InspectArg {
     path: PathBuf,
+    #[serde(default)]
+    password: Option<ArchivePassword>,
+}
+
+#[derive(Deserialize)]
+struct LanguagesArg {
+    source: PathBuf,
     #[serde(default)]
     password: Option<ArchivePassword>,
 }
@@ -687,6 +695,7 @@ impl Server {
             "host_tree" => self.host_tree(body),
             "pack_estimate" => self.pack_estimate(body),
             "edit_check" => self.edit_check(body),
+            "languages" => self.languages(body),
             _ => Err(Response::error(404, "unknown route")),
         }
     }
@@ -696,6 +705,13 @@ impl Server {
         readable(&arg.path)?;
         let password = arg.password.as_ref().map(ArchivePassword::as_str);
         let found = self.capped(|| ps5_dump_forge_core::inspect_with(&arg.path, password))?;
+        Ok(Response::json(&found))
+    }
+
+    fn languages(&self, body: &[u8]) -> Reply {
+        let arg: LanguagesArg = parse(body)?;
+        readable(&arg.source)?;
+        let found = self.capped(|| self.jobs.languages(&arg.source, arg.password))?;
         Ok(Response::json(&found))
     }
 

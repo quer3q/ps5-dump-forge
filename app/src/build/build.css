@@ -48,3 +48,20 @@
 /* A switch row with a "Recommended" notice at its end (Restore metadata online). */
 .screen.build .field.b-has-rec { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .screen.build .b-rec { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--ok); white-space: nowrap; }
+/* A link inside a summary or note line reads as its text. */
+.build-summary button.link, .note-line button.link { display: inline; margin: 0; padding: 0; font: inherit; font-weight: 500; }
+/* From Workbench: what Languages sent. */
+.wb-sent { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px; background: var(--inset); border-radius: 12px; }
+.wb-sent > .icon { color: var(--accent); }
+.wb-sent > .grow { flex-basis: 220px; }
+.wb-sent .muted { font-size: 12.5px; }
+/* Workbench's DLC packages: one row per DLC. */
+.dlc-count { font-size: 12.5px; }
+.dlc-lead { margin-bottom: 12px; }
+ul.dlc-rows { list-style: none; margin: 0 0 16px; padding: 0; background: var(--inset); border-radius: 12px; }
+.dlc-rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 12px; }
+.dlc-rows label { display: grid; gap: 2px; flex: 1 1 280px; min-width: 0; }
+.dlc-rows label b { font-weight: 600; }
+.dlc-rows label .mono { font-size: 12px; color: var(--fg-2); overflow-wrap: anywhere; }
+.dlc-rows .dlc-what { flex: 0 0 170px; font-size: 12.5px; color: var(--fg-2); font-variant-numeric: tabular-nums; }
+@media (max-width: 699px) { .dlc-rows .dlc-what { flex-basis: auto; } }

@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 mod archive;
 mod backport;
+mod check;
+mod compare;
 mod convert;
 mod delete;
 #[cfg(any(target_os = "freebsd", all(test, target_os = "macos")))]
@@ -28,6 +30,7 @@ mod host_tree;
 mod inspect;
 mod install;
 mod jobs;
+mod languages;
 mod zstd_pack;
 pub use awake::{Awake, awake};
 mod awake;
@@ -170,6 +173,12 @@ pub struct MetadataRecovery {
     /// Take Sony's `sdkVersion`, `requiredSystemSoftwareVersion` and `applicationDrmType` too.
     #[serde(default)]
     pub original_runtime: bool,
+    /// Download and list the files in [`JobReport::metadata`]; nothing written.
+    #[serde(default)]
+    pub preview: bool,
+    /// The game paths to restore; `None`: every one.
+    #[serde(default)]
+    pub only: Option<Vec<String>>,
 }
 
 /// One conversion: any readable source to one target format.
@@ -256,6 +265,16 @@ pub struct ConvertRequest {
     /// [`Jobs::delete_path`] deletes; the outcome is one line in [`JobReport::checks`].
     #[serde(default)]
     pub delete_source: bool,
+    /// A dump check job: every file read, findings in [`JobReport::dump_check`]; nothing written.
+    #[serde(default)]
+    pub check: bool,
+    /// A compare job against this other game ([`Self::full_verify`]: by content, else by size),
+    /// the result in [`JobReport::compare`]; nothing written.
+    #[serde(default)]
+    pub compare: Option<PathBuf>,
+    /// For a conversion or a pack: game files left out of the output; each must be in the source.
+    #[serde(default)]
+    pub leave_out: Vec<String>,
     /// For an archive source that needs one. Never serialized.
     #[serde(default, skip_serializing)]
     pub archive_password: Option<ArchivePassword>,
@@ -351,7 +370,7 @@ pub enum Event {
     },
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct JobReport {
     pub output: PathBuf,
     pub bytes: u64,
@@ -363,20 +382,143 @@ pub struct JobReport {
     /// Epoch ms, set by the job runner.
     pub started_at_ms: u64,
     pub ended_at_ms: u64,
+    /// A dump check job's result ([`ConvertRequest::check`]).
+    pub dump_check: Option<Box<DumpCheck>>,
+    /// A compare job's ([`ConvertRequest::compare`]).
+    pub compare: Option<Box<Comparison>>,
+    /// A metadata preview's ([`MetadataRecovery::preview`]): every file Sony's piece offers.
+    pub metadata: Option<Vec<MetadataFile>>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct DumpCheck {
+    pub findings: Vec<CheckFinding>,
+    /// The kinds checked that found nothing.
+    pub passed: Vec<CheckKind>,
+    pub files: u64,
+    pub bytes: u64,
+    /// A kind found more than 1,000 times: its first 1,000 listed.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckKind {
+    Missing,
+    Unreadable,
+    ModuleCase,
+    CaseCollision,
+    Unsigned,
+    AmprIndex,
+    Leftover,
+    Packs,
+}
+
+impl CheckKind {
+    // The last variant must stay last.
+    pub(crate) const COUNT: usize = CheckKind::Packs as usize + 1;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckLevel {
+    Problem,
+    Warning,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CheckFinding {
+    pub level: CheckLevel,
+    pub kind: CheckKind,
+    pub path: Option<String>,
+    pub detail: String,
+    /// The edit that fixes it (`module_case`: a rename).
+    pub fix: Option<Edit>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Comparison {
+    pub other: PathBuf,
+    /// Same-size files compared by content.
+    pub full: bool,
+    pub added: u64,
+    pub removed: u64,
+    pub changed: u64,
+    pub same: u64,
+    pub a_bytes: u64,
+    pub b_bytes: u64,
+    /// Bytes of the files only in the other game, and of those only in this one.
+    pub added_bytes: u64,
+    pub removed_bytes: u64,
+    /// The files that differ, at most 2,000 (`truncated` past that; the counts stay exact).
+    pub entries: Vec<CompareEntry>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CompareEntry {
+    pub path: String,
+    pub status: CompareStatus,
+    pub a: Option<u64>,
+    pub b: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompareStatus {
+    /// Only in the other game.
+    Added,
+    Removed,
+    Changed,
+}
+
+/// One file of a metadata preview: its size in the game and in Sony's piece.
+#[derive(Debug, Clone, Serialize)]
+pub struct MetadataFile {
+    pub path: String,
+    pub game: Option<u64>,
+    pub sony: Option<u64>,
+    pub differs: bool,
+}
+
+/// The game's files by the language they belong to ([`Jobs::languages`]).
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct LanguageReport {
+    /// `param.json`'s `defaultLanguage`; never in `languages`.
+    pub default: Option<String>,
+    pub languages: Vec<Language>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Language {
+    pub code: String,
+    pub name: String,
+    /// The loose files' bytes; packed ones can't be left out.
+    pub bytes: u64,
+    pub files: Vec<LanguageFile>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LanguageFile {
+    pub path: String,
+    pub bytes: u64,
+    pub packed: bool,
 }
 
 /// How a job's output content was verified.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VerifyMode {
     /// Small files whole, a seeded sample of the slices of larger ones.
+    #[default]
     Fast,
     /// Every byte.
     Full,
 }
 
 /// What the content comparison read back; structural checks run in both modes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct VerifySummary {
     pub mode: VerifyMode,
     pub checked_bytes: u64,
@@ -465,6 +607,15 @@ impl Jobs {
     /// unless a job is using the image.
     pub fn edit_check(&self, request: &ConvertRequest) -> EditCheck {
         self.inner.edit_check(request)
+    }
+
+    /// `source`'s files grouped by language. Reads only.
+    pub fn languages(
+        &self,
+        source: &Path,
+        password: Option<ArchivePassword>,
+    ) -> anyhow::Result<LanguageReport> {
+        languages::read(source, password)
     }
 
     /// Cancel everything and wait until every job has cleaned up (app close).

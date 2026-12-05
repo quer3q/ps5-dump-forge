@@ -59,6 +59,9 @@ const PATHS = {
   bookmark: "M7 4h10a1 1 0 0 1 1 1v16l-6-4-6 4V5a1 1 0 0 1 1-1z",
   // Arrows up and down side by side: Transfer, files both ways.
   transfer: "M8 19V5M4 9l4-4 4 4M16 5v14M12 15l4 4 4-4",
+  // An anvil: Workbench.
+  anvil: "M2.5 6h18.5v1.5a4.5 4.5 0 0 1-4.5 4.5H10C6 12 3.5 9.5 2.5 6zM10.5 12l-1 4.5M15.5 12l1 4.5M6.5 20.5l1.5-4h9.5l1.5 4z",
+  globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.7 2.5 15.3 0 18M12 3c-2.5 2.7-2.5 15.3 0 18",
   "file-plus":"M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M12 11.5v5M9.5 14h5",
 } as const;
 

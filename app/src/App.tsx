@@ -11,7 +11,9 @@ import { Formats } from "./Formats";
 import { useMessages } from "./i18n";
 import type { Messages } from "./locales/en";
 import { Icon } from "./icons";
-import { Edit } from "./Edit";
+import { Workbench } from "./workbench/Workbench";
+import type { ToolId } from "./workbench/parts";
+import { setLiveJobs } from "./workbench/store";
 import { Settings } from "./Settings";
 import { Queue } from "./Queue";
 import { setPrefs, usePrefs } from "./prefs";
@@ -24,12 +26,12 @@ import { jobName, sourceLine } from "./JobList";
 import { jobsReducer, remoteJobs, timeLeft, type Job } from "./jobs";
 import { useOnlineCount, useRemoteJobs } from "./useConnectState";
 
-type Tab = "build" | "edit" | "queue" | "storage" | "transfer" | "connect" | "settings" | "formats";
+type Tab = "build" | "workbench" | "queue" | "storage" | "transfer" | "connect" | "settings" | "formats";
 /** The rail's order, which L2 / R2 and the arrow keys step through. */
-const TAB_ORDER: readonly Tab[] = ["build", "queue", "transfer", "edit", "storage", "connect", "settings", "formats"];
+const TAB_ORDER: readonly Tab[] = ["build", "queue", "transfer", "workbench", "storage", "connect", "settings", "formats"];
 const TAB_ICON: Record<Tab, IconName> = {
   build: "convert",
-  edit: "pencil",
+  workbench: "anvil",
   queue: "jobs",
   storage: "drive",
   transfer: "transfer",
@@ -39,7 +41,7 @@ const TAB_ICON: Record<Tab, IconName> = {
 };
 // Memoized screens: a progress, log or Connect poll event reaches only the Queue and the rail.
 const BuildScreen = memo(Build);
-const EditScreen = memo(Edit);
+const WorkbenchScreen = memo(Workbench);
 const StorageScreen = memo(Storage);
 const TransferScreen = memo(Transfer);
 const ConnectScreen = memo(Connect);
@@ -72,24 +74,33 @@ export function App() {
   const [closing, setClosing] = useState<"ask" | "stopping" | "stopped" | "failed" | null>(null);
   const [peerBusy, setPeerBusy] = useState(false);
   // Storage handoffs: a new id per action, so the same path is read again.
-  const [editSel, setEditSel] = useState<SourceSelection | null>(null);
   const [convertSel, setConvertSel] = useState<SourceSelection | null>(null);
   const selId = useRef(0);
   const goTo = useCallback((to: Tab) => {
     setTab(to);
     document.getElementById(tabId("screen", to))?.focus();
   }, []);
-  const handOff = useCallback(
-    (to: "edit" | "build", e: { path: string; kind: SourceSelection["kind"] }) => {
-      const sel = { id: ++selId.current, path: e.path, kind: e.kind };
-      (to === "edit" ? setEditSel : setConvertSel)(sel);
-      goTo(to);
+  // A new id each time, so the same tool opens again.
+  const [tool, setTool] = useState<{ id: number; tool: ToolId; path?: string } | null>(null);
+  /** `path`: the game it opens on (else the one Workbench has). */
+  const openWorkbench = useCallback(
+    (to: ToolId, path?: string) => {
+      setTool({ id: ++selId.current, tool: to, path });
+      goTo("workbench");
     },
     [goTo],
   );
-  const editPkg = useCallback((path: string) => handOff("edit", { path, kind: "pkg" }), [handOff]);
-  const editEntry = useCallback((e: { path: string; kind: SourceSelection["kind"] }) => handOff("edit", e), [handOff]);
-  const convertEntry = useCallback((e: { path: string; kind: SourceSelection["kind"] }) => handOff("build", e), [handOff]);
+  const editEntry = useCallback((e: { path: string }) => openWorkbench("edit", e.path), [openWorkbench]);
+  const convertEntry = useCallback(
+    (e: { path: string; kind: SourceSelection["kind"] }) => {
+      setConvertSel({ id: ++selId.current, path: e.path, kind: e.kind });
+      goTo("build");
+    },
+    [goTo],
+  );
+  // Build reads `kind` only as folder or not.
+  const buildGame = useCallback((path: string, folder: boolean) => convertEntry({ path, kind: folder ? "folder" : "pkg" }), [convertEntry]);
+  useEffect(() => setLiveJobs(jobs), [jobs]);
   const openFormats = useCallback(() => goTo("formats"), [goTo]);
   const openQueue = useCallback(() => goTo("queue"), [goTo]);
   const openConnect = useCallback(() => goTo("connect"), [goTo]);
@@ -256,7 +267,7 @@ export function App() {
               { id: "build", label: rail.build, title: rail.build },
               { id: "queue", label: queueLabel, title: rail.queue },
               { id: "transfer", label: rail.transfer, title: rail.transfer },
-              { id: "edit", label: t.edit, title: t.edit },
+              { id: "workbench", label: t.workbench, title: t.workbench },
               { id: "storage", label: t.storage, title: t.storage },
               // The badge: the phone bar's Connect status (the foot's is hidden there; display: none above 700px).
               { id: "connect", label: t.connect, title: t.connect, badge: (
@@ -320,12 +331,12 @@ export function App() {
             {/* onCompare: the link goes away with its screen, so focus moves to the tab now shown. */}
             <BuildScreen
               selection={convertSel}
-              onEdit={editPkg}
               jobs={settled}
               dispatch={dispatch}
               onCompare={openFormats}
               active={tab === "build"}
               onQueue={openQueue}
+              openWorkbench={openWorkbench}
             />
           </div>
           <div
@@ -351,12 +362,19 @@ export function App() {
             />
           </div>
           <div
-            id={panelId("screen", "edit")}
+            id={panelId("screen", "workbench")}
             role="tabpanel"
-            aria-labelledby={tabId("screen", "edit")}
-            hidden={tab !== "edit"}
+            aria-labelledby={tabId("screen", "workbench")}
+            hidden={tab !== "workbench"}
           >
-            <EditScreen outputDirs={outputDirs} visible={tab === "edit"} selection={editSel} jobs={settled} dispatch={dispatch} />
+            <WorkbenchScreen
+              outputDirs={outputDirs}
+              visible={tab === "workbench"}
+              open={tool}
+              onBuild={buildGame}
+              jobs={settled}
+              dispatch={dispatch}
+            />
           </div>
           <div
             id={panelId("screen", "transfer")}

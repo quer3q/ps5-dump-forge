@@ -174,12 +174,30 @@ struct Walk {
     backslash: Vec<String>,
     hard_links: Vec<String>,
     special: Vec<String>,
-    unreadable: Vec<String>,
+    /// (path, why).
+    unreadable: Vec<(String, String)>,
 }
 
 impl ScannedFolder {
     /// Walks `root`. Every offending entry is collected first, then all are reported at once.
     pub fn scan(root: &Path, cancel: &AtomicBool) -> anyhow::Result<Self> {
+        Ok(Self::scan_with(root, cancel, false)?.0)
+    }
+
+    /// [`Self::scan`] for a job that only reads: unreadable entries are left out of the tree and
+    /// returned as (path, why) instead of failing.
+    pub(crate) fn scan_readable(
+        root: &Path,
+        cancel: &AtomicBool,
+    ) -> anyhow::Result<(Self, Vec<(String, String)>)> {
+        Self::scan_with(root, cancel, true)
+    }
+
+    fn scan_with(
+        root: &Path,
+        cancel: &AtomicBool,
+        skip_unreadable: bool,
+    ) -> anyhow::Result<(Self, Vec<(String, String)>)> {
         // The root may be reached through a link (`/tmp` on macOS); only what is inside it is
         // held to the no-symlink rule.
         let root = dunce::canonicalize(root).with_context(|| format!("{}", root.display()))?;
@@ -194,7 +212,13 @@ impl ScannedFolder {
         problems.extend(listing("name contains a backslash", &walk.backslash));
         problems.extend(listing("hard link (more than one name)", &walk.hard_links));
         problems.extend(listing("special file", &walk.special));
-        problems.extend(listing("unreadable", &walk.unreadable));
+        let unreadable = std::mem::take(&mut walk.unreadable);
+        if !skip_unreadable {
+            let lines: Vec<String> = (unreadable.iter())
+                .map(|(path, why)| format!("{path}: {why}"))
+                .collect();
+            problems.extend(listing("unreadable", &lines));
+        }
         if !problems.is_empty() {
             bail!(
                 "{} holds entries that cannot be converted:\n{}",
@@ -205,14 +229,15 @@ impl ScannedFolder {
         walk.files.sort_by(|a, b| a.0.path.cmp(&b.0.path));
         walk.empty_dirs.sort();
         let (files, stamps) = walk.files.into_iter().unzip();
-        Ok(Self {
+        let tree = Self {
             root,
             files,
             stamps,
             empty_dirs: walk.empty_dirs,
             open: None,
             ahead: None,
-        })
+        };
+        Ok((tree, unreadable))
     }
 
     pub fn root(&self) -> &Path {
@@ -329,7 +354,7 @@ impl Walk {
         let entries = match std::fs::read_dir(dir) {
             Ok(entries) => entries,
             Err(e) => {
-                self.unreadable.push(format!("{}: {e}", shown(".")));
+                self.unreadable.push((shown("."), e.to_string()));
                 return Ok(true);
             }
         };
@@ -342,7 +367,7 @@ impl Walk {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(e) => {
-                    self.unreadable.push(format!("{}: {e}", shown(".")));
+                    self.unreadable.push((shown("."), e.to_string()));
                     kept = true;
                     continue;
                 }
@@ -368,7 +393,7 @@ impl Walk {
             let (kind, meta) = match entry.file_type().and_then(|t| Ok((t, entry.metadata()?))) {
                 Ok(both) => both,
                 Err(e) => {
-                    self.unreadable.push(format!("{path}: {e}"));
+                    self.unreadable.push((path, e.to_string()));
                     continue;
                 }
             };
@@ -380,7 +405,7 @@ impl Walk {
                 }
             } else if kind.is_file() {
                 match links(&entry.path(), &meta) {
-                    Err(e) => self.unreadable.push(format!("{path}: {e}")),
+                    Err(e) => self.unreadable.push((path, e.to_string())),
                     Ok(links) if links > 1 => self.hard_links.push(path),
                     Ok(_) => {
                         let stamp = Stamp::of(&meta);
@@ -591,6 +616,32 @@ mod tests {
         fn describe(&self) -> String {
             "listed".into()
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_file_fails_a_scan_and_is_listed_by_a_readable_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("forge-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("ok.bin"), b"ok").unwrap();
+        std::fs::write(root.join("locked.bin"), b"no").unwrap();
+        std::fs::set_permissions(root.join("locked.bin"), PermissionsExt::from_mode(0o000))
+            .unwrap();
+        let cancel = AtomicBool::new(false);
+        // Root reads anything: nothing to tell apart.
+        if File::open(root.join("locked.bin")).is_err() {
+            assert!(ScannedFolder::scan(&root, &cancel).is_err());
+            let (tree, skipped) = ScannedFolder::scan_readable(&root, &cancel).unwrap();
+            assert_eq!(tree.files().len(), 1);
+            assert_eq!(
+                (tree.files()[0].path.as_str(), skipped.len()),
+                ("ok.bin", 1)
+            );
+            assert_eq!(skipped[0].0, "locked.bin");
+        }
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

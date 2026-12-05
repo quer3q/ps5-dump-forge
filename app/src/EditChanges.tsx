@@ -203,15 +203,10 @@ function sourceText(src: AddSource | undefined): string | null {
   return "file" in src ? src.file.name : null;
 }
 
-/** Over the explorer while changes are pending: count, Undo, Discard all, then each change and why it won't apply. */
+/** Over the explorer while changes are pending: the count, then each change and why it won't apply. */
 export function PendingBar(props: {
   changes: Pending[];
   findings: Finding[][];
-  onUndo: () => void;
-  onDiscard: () => void;
-  disabled?: boolean;
-  actions?: ReactNode;
-  children?: ReactNode;
 }) {
   const t = useMessages().edit;
   const n = props.changes.length;
@@ -223,15 +218,6 @@ export function PendingBar(props: {
         <b id="e-pending" className="grow" role="status">
           {t.pending(n)}
         </b>
-        <button className="small" onClick={props.onUndo} disabled={props.disabled} title={t.undoTip}>
-          <Icon name="undo" />
-          {t.undo}
-        </button>
-        <button className="small danger" onClick={props.onDiscard} disabled={props.disabled} title={t.discardTip}>
-          <Icon name="x" />
-          {t.discard}
-        </button>
-        {props.actions}
       </div>
       {failing > 0 && (
         <p className="note-line warn">
@@ -239,7 +225,6 @@ export function PendingBar(props: {
           <span>{t.willNotApply(failing)}</span>
         </p>
       )}
-      {props.children}
       <details className="fold">
         <summary>{t.changesList}</summary>
         <ol className="rows fold-box changes" tabIndex={0} aria-label={t.changesList}>

@@ -64,10 +64,13 @@ export function packJob(r: ConvertRequest | undefined): { kind: "lz4" | "zstd"; 
 export const DEFAULT_ZSTD_LEVEL = 5;
 
 /** A job's type, for its row's tag. */
-export type JobType = "convert" | "edit" | "pack" | "transfer" | "install";
+export type JobType = "convert" | "edit" | "pack" | "transfer" | "install" | "check" | "compare" | "metadata";
 export function jobType(r: ConvertRequest | undefined): JobType {
   if (r?.install) return "install";
   if (r?.transfer?.length) return "transfer";
+  if (r?.check) return "check";
+  if (r?.compare) return "compare";
+  if (r?.recover_metadata?.preview) return "metadata";
   if (r?.edits?.length || r?.extract?.length || r?.recover_metadata) return "edit";
   if (packJob(r)) return "pack";
   return "convert";

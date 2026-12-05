@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use ps5_dump_forge_core::{
     ArchivePassword, ConvertRequest, EditCheck, Event, Format, HostTree, Inspection, JobId, Jobs,
-    Listing, folder_refusal,
+    LanguageReport, Listing, folder_refusal,
 };
 use ps5_dump_forge_server::connect::{self, Connect};
 use ps5_dump_forge_server::payload;
@@ -160,6 +160,18 @@ async fn pack_estimate(
 async fn edit_check(app: AppHandle, request: ConvertRequest) -> Result<EditCheck, String> {
     blocking(app, move |app, state| {
         Ok(state.jobs(app).edit_check(&request))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn languages(
+    app: AppHandle,
+    source: PathBuf,
+    password: Option<ArchivePassword>,
+) -> Result<LanguageReport, String> {
+    blocking(app, move |app, state| {
+        state.jobs(app).languages(&source, password).map_err(err)
     })
     .await
 }
@@ -1272,6 +1284,7 @@ fn main() {
             host_tree,
             pack_estimate,
             edit_check,
+            languages,
             existing_targets,
             default_output,
             generated_output,

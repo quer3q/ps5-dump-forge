@@ -1238,8 +1238,7 @@ fn apply(mut planned: Planned, full: bool, ctx: &Ctx, hooks: &Hooks) -> anyhow::
         checks,
         verify: summary,
         source_bytes: summary.total_bytes,
-        started_at_ms: 0,
-        ended_at_ms: 0,
+        ..Default::default()
     })
 }
 

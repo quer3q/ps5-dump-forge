@@ -1,25 +1,27 @@
 // Build: the source, the steps in STEPS (steps.ts), the summary and one Build button; this file only folds the steps.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
-import { api, errorText, type ConvertRequest, type EstimateKind, type InspectFile, type Inspection, type JobId, type KrakenLevel, type PackEstimate } from "../api";
-import { LEVEL_OF, TARGETS } from "./formats";
-import { classify, Dots, isWithin, onDeleted, Prose, type SourceSelection, SourceCard, usePeerPath } from "../common";
-import { num, useMessages } from "../i18n";
+import { api, buildable, errorText, type ConvertRequest, type EstimateKind, type InspectFile, type Inspection, type JobId, type KrakenLevel, type PackEstimate } from "../api";
+import { LEVEL_OF, size, TARGETS } from "./formats";
+import { classify, Dots, isNas, isWithin, onDeleted, Prose, type SourceSelection, SourceCard, useFreeSpace, usePeerPath } from "../common";
+import { dateTime, useMessages } from "../i18n";
 import { Icon } from "../icons";
 import { jobType, type Action, type Job } from "../jobs";
 import { getPrefs } from "../prefs";
 import { inspectSource } from "../password";
 import { useOutput } from "../target";
 import { backportStep } from "./backport";
-import { dlcStep } from "./dlc";
-import { optionsStep } from "./options";
+import { fromWorkbenchStep } from "./fromWorkbench";
+import { optionsStep, type OptionsState } from "./options";
 import { packsStep, ResultSlot, type PacksState } from "./packs";
 import "./build.css";
 import type { AnyStep, BuildCtx, DeriveCtx, SummaryLine } from "./steps";
+import type { ToolId } from "../workbench/parts";
+import { useCheck, useHandoff, type Handoff } from "../workbench/store";
 
 /** In screen order: a step reads the facts of those before it. */
-const STEPS: AnyStep[] = [packsStep, backportStep, dlcStep, optionsStep];
+const STEPS: AnyStep[] = [fromWorkbenchStep, packsStep, backportStep, optionsStep];
 
 const KRAKEN_LEVEL: Record<KrakenLevel, number> = { stored: 0, fast: 1, balanced: 2, smallest: 3 };
 
@@ -37,13 +39,6 @@ function estimateOf(
   // An unpack into a target that doesn't compress needs only the decoded size. ponytail: zlib 0 still samples 64 MiB.
   if (unpack) return { kind: "zlib", level: 0, unpack, sizeOnly: true };
   return null;
-}
-
-/** Decimal GB (one decimal under 10), MB under 1 GB. */
-function size(bytes: number): string {
-  if (bytes < 1e9) return `${num(Math.max(1, Math.round(bytes / 1e6)))} MB`;
-  const tenths = Math.round(bytes / 1e8) / 10;
-  return `${tenths < 10 ? num(tenths, 1) : num(Math.round(bytes / 1e9))} GB`;
 }
 
 const MIB = 2 ** 20;
@@ -81,13 +76,15 @@ function neededBytes(format: string, inner: string, data: number, slack: number,
 
 /** The game as it is stored now (`onDisk`: a .pkg's or archive's file, an image's; `source` is its files) beside
  * about what the build weighs, and a gauge between them: its full height the larger of the two. */
-function ResultPanel(props: { source: number; onDisk: number; same: boolean; est: PackEstimate | null; estimating: boolean; sizeOnly: boolean; rules: boolean; layout?: (data: number) => number }) {
+function ResultPanel(props: { source: number; onDisk: number; same: boolean; est: PackEstimate | null; estimating: boolean; sizeOnly: boolean; rules: boolean; layout?: (data: number) => number; left: number }) {
   const bm = useMessages().build;
   const { source, onDisk, est } = props;
   // Into its own format: about the size it has now (an estimate would only add sampling noise).
   const data = props.same ? onDisk : props.rules || !est ? (props.estimating ? null : source) : props.sizeOnly ? est.logical_bytes : est.estimated_bytes;
   // An exfat, ffpkg or ffpfs image: the data as its writer lays it out (blocks, metadata, spare).
-  const out = data !== null && !props.same && props.layout ? props.layout(data) : data;
+  const laid = data !== null && !props.same && props.layout ? props.layout(data) : data;
+  // ponytail: the left-out files scale the estimate by size, as if they compressed like the rest.
+  const out = laid !== null && source > 0 ? (laid * Math.max(0, source - props.left)) / source : laid;
   const top = Math.max(onDisk, out ?? 0);
   const fill = out === null || top === 0 ? 0 : (out / top) * 100;
   const over = out !== null && out > onDisk;
@@ -100,6 +97,7 @@ function ResultPanel(props: { source: number; onDisk: number; same: boolean; est
       <div className="b-col">
         <span className="b-k">{bm.resultNow}</span>
         <span className="b-now">{size(onDisk)}</span>
+        {props.left > 0 && <span className="b-k">{bm.wbLeftOut(size(props.left))}</span>}
         <div className="grow" />
         <span className="b-k">{bm.resultTitle}</span>
         {out === null ? (
@@ -124,7 +122,7 @@ const heavy = (j: Job) => !j.result && jobType(j.request) !== "transfer" && jobT
 type States = Record<string, unknown>;
 const initialStates = (): States => Object.fromEntries(STEPS.map((s) => [s.id, s.initial]));
 
-function baseCtx(source: string | null, sourceIsImage: boolean, ins: Inspection | null): DeriveCtx {
+function baseCtx(source: string | null, sourceIsImage: boolean, ins: Inspection | null, handoff: Handoff | null = null): DeriveCtx {
   return {
     source,
     sourceIsImage,
@@ -137,6 +135,7 @@ function baseCtx(source: string | null, sourceIsImage: boolean, ins: Inspection 
     formatDisabled: () => undefined,
     format: "pkg",
     removeBackport: false,
+    handoff,
   };
 }
 
@@ -162,13 +161,14 @@ export function Build(props: {
   active: boolean;
   /** A game the File explorer opened here; each new `id` is read once. */
   selection?: SourceSelection | null;
-  /** Open this source in the Edit tab (a patch package, which only Edit reads). */
-  onEdit?: (path: string) => void;
   onCompare: () => void;
   onQueue?: () => void;
+  /** `path`: the game the tool opens on. */
+  openWorkbench: (tool: ToolId, path?: string) => void;
 }) {
   const t = useMessages().convert;
   const bm = useMessages().build;
+  const wb = useMessages().workbench;
   const shown = usePeerPath();
   const [source, setSource] = useState<string | null>(null);
   const [sourceIsImage, setSourceIsImage] = useState(false);
@@ -186,12 +186,16 @@ export function Build(props: {
   // Only the latest pick may land (an older inspect can finish last).
   const sourceSeq = useRef(0);
 
+  const sent = useHandoff();
+  const handoff = sent && sent.source === source ? sent : null;
+  const check = useCheck(source);
   const { ctx: derived, active } = useMemo(
-    () => derive(baseCtx(source, sourceIsImage, ins), states),
-    [source, sourceIsImage, ins, states],
+    () => derive(baseCtx(source, sourceIsImage, ins, handoff), states),
+    [source, sourceIsImage, ins, states, handoff],
   );
   const out = useOutput(derived.format, props.jobs, setError, derived.packKind, props.active);
-  const ctx: BuildCtx = { ...derived, jobs: props.jobs, out };
+  const fmt = derived.format;
+  const ctx: BuildCtx = { ...derived, jobs: props.jobs, out, openWorkbench: props.openWorkbench };
 
   // The (format, pack kind) the output was last named for: a change names it again.
   const named = useRef<string | null>(null);
@@ -321,28 +325,41 @@ export function Build(props: {
     .map((l) => ({ l, kind: classify(l).kind }))
     .filter((f) => f.kind !== "block")
     .map((f) => ({ text: f.l, tone: f.kind === "warn" ? "warn" : "muted" }));
-  const summary: SummaryLine[] = ins ? [...sourceLines, ...summaryOf(active, ctx, states)] : [];
+  // The last Dump check of this source: its problems by name, at most 5.
+  const problems = check?.check.findings.filter((f) => f.level === "problem") ?? [];
+  const checkLines: SummaryLine[] = [
+    ...problems.slice(0, 5).map((f) => ({
+      text: (
+        <>
+          <button type="button" className="link" onClick={() => props.openWorkbench("check", source ?? undefined)}>
+            {wb.tools.check.name}
+          </button>
+          {bm.checkProblem(f.path, f.detail)}
+        </>
+      ),
+      tone: "warn" as const,
+    })),
+    ...(problems.length > 5 ? [{ text: bm.checkMore(problems.length - 5), tone: "warn" } as const] : []),
+    ...(check?.stale
+      ? [{ text: bm.checkStale(dateTime(check.at, true)), tone: "muted" } as const]
+      : check && check.pending > 0
+        ? [{ text: bm.checkedAt(dateTime(check.at, true), check.pending), tone: "muted" } as const]
+        : []),
+  ];
+  // Left-out files are in no output: with Delete the source their only copy goes.
+  const lost =
+    handoff && source && active.includes(fromWorkbenchStep) && (states[optionsStep.id] as OptionsState).deleteSource && !isNas(source)
+      ? [{ text: bm.wbDeletes(handoff.leaveOut.length), tone: "warn" } as const]
+      : [];
+  const summary: SummaryLine[] = ins ? [...checkLines, ...sourceLines, ...summaryOf(active, ctx, states), ...lost] : [];
+  // Its own job now, in Workbench: said where the DLC step was.
+  const dlcLine = fmt === "pkg" && !!ins && !ins.patch && ins.dlcs.some(buildable);
 
   const { target } = out;
 
-  // Free space in the output folder, asked 300 ms after it (or a finished job) last changed; null: unknown.
-  const finished = props.jobs.filter((j) => j.result).length;
-  const [free, setFree] = useState<{ dir: string; bytes: number } | null>(null);
+  // Free space in the output folder, asked again after a finished job; null: unknown.
   const outDir = out.dir;
-  useEffect(() => {
-    if (!outDir) return;
-    let gone = false;
-    const timer = setTimeout(() => {
-      api
-        .freeSpace(outDir)
-        .then((bytes) => !gone && setFree(bytes === null ? null : { dir: outDir, bytes }))
-        .catch(() => !gone && setFree(null));
-    }, 300);
-    return () => {
-      gone = true;
-      clearTimeout(timer);
-    };
-  }, [outDir, finished]);
+  const freeHere = useFreeSpace(outDir, props.jobs.filter((j) => j.result).length);
   // Core's estimate, asked 500 ms after the choice last changed; only the latest answer lands.
   // A source into its own format (pkg -> pkg, an image rebuilt) keeps about its size: nothing to estimate.
   // Stored (Kraken stored, zlib 0) is no longer "about the same": every block is raw, so it is estimated.
@@ -366,7 +383,7 @@ export function Build(props: {
   }, [wantKey]);
   const settled = !want || estimate?.key === wantKey;
   const est = estimate && estimate.key === wantKey ? estimate.value : null;
-  const fmt = derived.format;
+  const left = handoff?.bytes ?? 0;
   const slack = useMemo(() => (ins ? slackOf(ins.files, ins.empty_dirs) : 0), [ins]);
   const entries = ins ? ins.files.length + ins.empty_dirs.length : 0;
   const inner = p0.inner;
@@ -384,15 +401,15 @@ export function Build(props: {
       estimating={!settled}
       sizeOnly={!!want?.sizeOnly}
       rules={!!derived.packKind && (states["packs"] as PacksState).rules !== null}
+      left={left}
     />
   ) : null;
   // An unpack's decoded size is known only from the estimate: until then (or if it fails) no figure.
   // Packs are sized as stored raw (core measures them first; a sample can't promise they fit).
   const data = est ? est.logical_bytes : want?.unpack ? undefined : ins?.total_bytes;
-  const needed = ins && data !== undefined ? neededBytes(fmt, inner, data, slack, entries, derived.packKind) : null;
+  const needed = ins && data !== undefined ? neededBytes(fmt, inner, Math.max(0, data - left), slack, entries, derived.packKind) : null;
   // The panel shows a compressed size but core checks room for the uncompressed one.
   const raw = !!est && est.estimated_bytes < est.logical_bytes * 0.95 && (!!derived.packKind || fmt === "pkg" || fmt === "ffpfsc");
-  const freeHere = free && free.dir === outDir ? free.bytes : null;
 
   const queue = props.jobs.some(heavy);
   const [queued, setQueued] = useState(false);
@@ -470,9 +487,22 @@ export function Build(props: {
         )}
         {ins &&
           active.map((s) => (
-            <section key={s.id} className="card build-step" aria-labelledby={`b-step-${s.id}`}>
+            <Fragment key={s.id}>
+            {s.id === optionsStep.id && dlcLine && source && (
+              <p className="note-line muted">
+                <Icon name="package" />
+                <span>
+                  {bm.dlcMoved}{" "}
+                  <button type="button" className="link" onClick={() => props.openWorkbench("dlc", source)}>
+                    {bm.dlcOpen}
+                  </button>
+                </span>
+              </p>
+            )}
+            <section className="card build-step" aria-labelledby={`b-step-${s.id}`}>
               <div className="build-step-head">
                 <h3 id={`b-step-${s.id}`}>{s.title()}</h3>
+                {s.id === fromWorkbenchStep.id && <span className="tag blue">{wb.isNew}</span>}
                 {s.id === "packs" && (
                   <button type="button" className="small b-head-btn" onClick={props.onCompare}>
                     <Icon name="table" />
@@ -484,6 +514,7 @@ export function Build(props: {
                 <s.Body ctx={ctx} state={states[s.id]} set={(patch: object) => setStep(s.id, patch)} />
               </ResultSlot.Provider>
             </section>
+            </Fragment>
           ))}
         {ins && (
           <section className="card build-step" aria-labelledby="b-step-summary">
@@ -514,8 +545,8 @@ export function Build(props: {
                     </span>
                   </p>
                 ))}
-                {ins?.patch && source && props.onEdit && (
-                  <button type="button" className="small" onClick={() => props.onEdit?.(source)}>
+                {ins?.patch && source && (
+                  <button type="button" className="small" onClick={() => props.openWorkbench("edit", source)}>
                     <Icon name="pencil" />
                     {t.openInEdit}
                   </button>

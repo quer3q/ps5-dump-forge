@@ -15,7 +15,7 @@ use crate::extract_paths::preflight_failed;
 use crate::jobs::Ctx;
 use ps5upload_fpkg::source::SourceTree;
 
-use crate::{ConvertRequest, JobReport, MetadataRecovery, VerifyMode, VerifySummary};
+use crate::{ConvertRequest, JobReport, MetadataFile, MetadataRecovery};
 
 const PARAM_JSON: &str = "sce_sys/param.json";
 
@@ -88,6 +88,10 @@ fn request_findings(req: &ConvertRequest) -> Vec<String> {
         );
     }
     let source = &req.source;
+    // A preview only reads: any source a job opens will do.
+    if req.recover_metadata.as_ref().is_some_and(|o| o.preview) {
+        return findings;
+    }
     if crate::remote::is_remote(source) {
         findings.push(format!(
             "{}: metadata is recovered only into a game on this device",
@@ -412,13 +416,31 @@ struct Change {
     new: bool,
 }
 
-/// Sony's records that differ from the game's copy in `tree`; the download's progress under `stage`.
+/// `list` cut to the game paths in `only`; one that is no metadata file is refused by name.
+fn limit(list: Vec<Change>, only: Option<&[String]>) -> anyhow::Result<Vec<Change>> {
+    let Some(only) = only else {
+        return Ok(list);
+    };
+    let known = |p: &str| {
+        p.strip_prefix("sce_sys/")
+            .is_some_and(|n| RESTORED.contains(&n))
+    };
+    if let Some(p) = only.iter().find(|p| !known(p)) {
+        bail!("{p}: not a metadata file this restores: nothing was changed");
+    }
+    Ok(list
+        .into_iter()
+        .filter(|c| only.contains(&c.path))
+        .collect())
+}
+
+/// Sony's records that differ from the game's copy in `tree`, and every candidate file compared; the download's progress under `stage`.
 fn changes(
     tree: &mut dyn SourceTree,
     options: &MetadataRecovery,
     ctx: &Ctx,
     stage: &str,
-) -> anyhow::Result<Vec<Change>> {
+) -> anyhow::Result<(Vec<Change>, Vec<MetadataFile>)> {
     let size_of = |tree: &dyn SourceTree, path: &str| {
         (tree.files().iter())
             .find(|f| f.path == path)
@@ -471,16 +493,23 @@ fn changes(
     }
     let mut out = Vec::new();
     let mut same = Vec::new();
+    let mut compared = Vec::new();
     for r in restore {
         let path = format!("sce_sys/{}", r.name);
-        let new = match size_of(tree, &path) {
-            None => true,
-            Some(size) if size == r.bytes.len() as u64 && tree.read(&path)? == r.bytes => {
-                same.push(r.name);
-                continue;
-            }
-            Some(_) => false,
-        };
+        let game = size_of(tree, &path);
+        let sony = r.bytes.len() as u64;
+        let differs = game != Some(sony) || tree.read(&path)? != r.bytes;
+        compared.push(MetadataFile {
+            path: path.clone(),
+            game,
+            sony: Some(sony),
+            differs,
+        });
+        if !differs {
+            same.push(r.name);
+            continue;
+        }
+        let new = game.is_none();
         out.push(Change {
             path,
             bytes: r.bytes,
@@ -490,7 +519,20 @@ fn changes(
     if !same.is_empty() {
         ctx.log(format!("metadata: already identical: {}", same.join(", ")));
     }
-    Ok(out)
+    // The game's own files Sony's piece has none of (or keeps protected).
+    for name in RESTORED {
+        let path = format!("sce_sys/{name}");
+        if let Some(size) = size_of(tree, &path).filter(|_| compared.iter().all(|f| f.path != path))
+        {
+            compared.push(MetadataFile {
+                path,
+                game: Some(size),
+                sony: None,
+                differs: false,
+            });
+        }
+    }
+    Ok((limit(out, options.only.as_deref())?, compared))
 }
 
 /// One line on what changes: "N files (A added, R replaced): names".
@@ -512,7 +554,7 @@ pub(crate) fn overlay(
     ctx: &Ctx,
 ) -> anyhow::Result<Box<dyn SourceTree>> {
     let list = match changes(source.as_mut(), &MetadataRecovery::default(), ctx, "scan") {
-        Ok(list) => list,
+        Ok((list, _)) => list,
         Err(_) if ctx.cancel.load(std::sync::atomic::Ordering::Relaxed) => {
             ctx.check()?;
             return Ok(source);
@@ -662,7 +704,9 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
         ..req.clone()
     };
     let mut stages = STAGES.to_vec();
-    stages.extend(crate::convert::stages(&edit));
+    if !options.preview {
+        stages.extend(crate::convert::stages(&edit));
+    }
     ctx.stages(&stages);
     ctx.fix_stages();
     if !findings.is_empty() {
@@ -670,34 +714,36 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
     }
     let kind = kind.ok_or_else(|| anyhow::anyhow!("{}: not a game", req.source.display()))?;
     ctx.progress("download", 0, 1);
-    let mut tree = crate::convert::open_source(&req.source, kind, ctx.cancel)?;
+    let (mut tree, stamp) =
+        crate::convert::open_stamped(&req.source, kind, req.archive_password.as_ref(), ctx)?;
     let before = tree.read(PARAM_JSON).ok();
-    let list = changes(tree.as_mut(), &options, ctx, "download")?;
+    let (list, compared) = changes(tree.as_mut(), &options, ctx, "download")?;
+    // A folder has no stamp: its param.json is read again. ponytail: an archive's stamp only (a second read re-decodes it).
+    let folder = kind == crate::convert::Kind::Folder;
+    if options.preview && (!stamp.unchanged() || (folder && tree.read(PARAM_JSON).ok() != before)) {
+        bail!(
+            "{} changed while the metadata downloaded: preview it again",
+            req.source.display()
+        );
+    }
     drop(tree);
-    if list.is_empty() {
-        let line = "metadata: nothing to restore: the game's files match Sony's".to_string();
+    if list.is_empty() || options.preview {
+        let line = match list.is_empty() {
+            true => "metadata: nothing to restore: the game's files match Sony's".to_string(),
+            false => format!("metadata: Sony's copy differs in {}", summary(&list)),
+        };
         ctx.log(line.clone());
         // The user's own changes still go in.
-        if !req.edits.is_empty() {
+        if !req.edits.is_empty() && !options.preview {
             let mut report = crate::convert::convert(&edit, ctx)?;
             report.checks.insert(0, line);
             return Ok(report);
         }
         return Ok(JobReport {
             output: req.source.clone(),
-            bytes: 0,
-            files: 0,
             checks: vec![line],
-            verify: VerifySummary {
-                mode: VerifyMode::Fast,
-                checked_bytes: 0,
-                total_bytes: 0,
-                samples: 0,
-                seed: 0,
-            },
-            source_bytes: 0,
-            started_at_ms: 0,
-            ended_at_ms: 0,
+            metadata: options.preview.then_some(compared),
+            ..Default::default()
         });
     }
     let line = format!("metadata: restoring {}", summary(&list));
@@ -776,6 +822,38 @@ mod tests {
         );
         assert!(piece_of(two.as_bytes()).is_err());
         assert!(piece_of(br#"{"pieces":[]}"#).is_err());
+    }
+
+    /// `only` restores just the named files; a path that is no metadata file is refused.
+    #[test]
+    fn only_limits_the_restored_files() {
+        let list = || {
+            ["sce_sys/param.json", "sce_sys/icon0.png"]
+                .map(|p| Change {
+                    path: p.into(),
+                    bytes: Vec::new(),
+                    new: false,
+                })
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(limit(list(), None).unwrap().len(), 2);
+        // pic0.png is a candidate Sony's copy doesn't change: no error, nothing more restored.
+        let only = [
+            "sce_sys/icon0.png".to_string(),
+            "sce_sys/pic0.png".to_string(),
+        ];
+        let got = limit(list(), Some(&only)).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].path, "sce_sys/icon0.png");
+        assert!(limit(list(), Some(&[])).unwrap().is_empty());
+        for bad in [
+            "eboot.bin",
+            "sce_sys/about/right.sprx",
+            "sce_sys/../eboot.bin",
+        ] {
+            assert!(limit(list(), Some(&[bad.to_string()])).is_err(), "{bad}");
+        }
     }
 
     /// A backported dump keeps its lowered SDK and firmware; another version's param.json is refused.

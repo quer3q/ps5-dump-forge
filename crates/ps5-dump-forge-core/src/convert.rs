@@ -50,14 +50,14 @@ pub(crate) fn launch_order(path: &str) -> u8 {
 }
 
 /// The files and empty folders of a tree that `keep` takes, in the tree's order.
-struct Only<T> {
+pub(crate) struct Only<T> {
     inner: T,
     files: Vec<SourceFile>,
     empty_dirs: Vec<String>,
 }
 
 impl<'a, T: DerefMut<Target = dyn SourceTree + 'a>> Only<T> {
-    fn new(inner: T, keep: impl Fn(&str) -> bool) -> Self {
+    pub(crate) fn new(inner: T, keep: impl Fn(&str) -> bool) -> Self {
         let files: Vec<SourceFile> = inner
             .files()
             .iter()
@@ -175,6 +175,20 @@ pub(crate) fn refuse_interrupted_edit(path: &Path, kind: Kind) -> anyhow::Result
         );
     }
     Ok(())
+}
+
+/// [`open_source`], or the archive's game folder, with the stamp taken before the open (an archive's over every part).
+pub(crate) fn open_stamped(
+    path: &Path,
+    kind: Kind,
+    password: Option<&crate::ArchivePassword>,
+    ctx: &Ctx,
+) -> anyhow::Result<(Box<dyn SourceTree>, SourceStamp)> {
+    let stamp = SourceStamp::take(path, kind)?;
+    Ok(match kind {
+        Kind::Archive(format) => crate::archive::open(path, password, ctx, format, stamp)?,
+        _ => (open_source(path, kind, ctx.cancel)?, stamp),
+    })
 }
 
 /// The source as a tree; image readers are [`JunkFiltered`] as the folder scanner filters.
@@ -616,6 +630,12 @@ pub(crate) fn log_cadence(cadence: &mut crate::durable::Cadence, ctx: &Ctx) {
 
 /// The `Progress` stages a job reports, in order: the request decides them (`.pkg`'s middle ones are the builder's).
 pub(crate) fn stages(req: &ConvertRequest) -> Vec<&'static str> {
+    if req.check {
+        return vec!["scan", "check"];
+    }
+    if req.compare.is_some() {
+        return vec!["scan", "compare"];
+    }
     if req.install.is_some() {
         return crate::install::STAGES.to_vec();
     }
@@ -653,7 +673,53 @@ fn conversion_stages(format: Format, packing: bool) -> Vec<&'static str> {
     stages
 }
 
+/// Why a read-only mode (check, compare, metadata preview) or `leave_out` can't go with the rest of `req`.
+fn mode_refusal(req: &ConvertRequest) -> Option<&'static str> {
+    let job = req.install.is_some()
+        || !req.transfer.is_empty()
+        || !req.extract.is_empty()
+        || !req.edits.is_empty()
+        || !req.dlc.is_empty();
+    let recovery = req.recover_metadata.as_ref();
+    let preview = recovery.is_some_and(|m| m.preview);
+    let modes =
+        u8::from(req.check) + u8::from(req.compare.is_some()) + u8::from(recovery.is_some());
+    if (req.check || req.compare.is_some() || preview)
+        && (job
+            || modes > 1
+            || req.lz4.is_some()
+            || req.zstd_pack
+            || req.zstd_unpack
+            || req.remove_backport
+            || req.restore_metadata
+            || req.delete_source
+            || !req.leave_out.is_empty())
+    {
+        return Some(
+            "a dump check, a compare and a metadata preview only read the game, one at a time: \
+             no edit, extract, transfer, install, DLC, LZ4, zstd, backport, metadata, delete or \
+             leave-out option",
+        );
+    }
+    if !req.leave_out.is_empty() && (job || recovery.is_some()) {
+        return Some(
+            "files are left out of a conversion's or a pack's output only: not an edit, an \
+             extract, a transfer, an install, a DLC package or a metadata recovery",
+        );
+    }
+    None
+}
+
 pub(crate) fn convert(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> {
+    if let Some(why) = mode_refusal(req) {
+        return Err(preflight_failed(vec![why.to_string()]));
+    }
+    if req.check {
+        return crate::check::run(req, ctx);
+    }
+    if req.compare.is_some() {
+        return crate::compare::run(req, ctx);
+    }
     if req.delete_source
         && (req.install.is_some()
             || !req.transfer.is_empty()
@@ -765,17 +831,16 @@ pub(crate) fn build(
         (scanned.tree, scanned.stamp)
     } else {
         refuse_interrupted_edit(&req.source, kind)?;
-        // Before the open: a change after this point, however early, fails the publish.
-        let stamp = SourceStamp::take(&req.source, kind)?;
+        // Stamped before the open: a change after this point, however early, fails the publish.
         let (source, stamp) = match kind {
-            Kind::Archive(format) => crate::archive::open(req, ctx, format, stamp)?,
             Kind::Folder if req.delete_source => {
+                let stamp = SourceStamp::take(&req.source, kind)?;
                 let (tree, listing) = FolderListing::open(&req.source, ctx.cancel)?;
                 let read = ReadSource::Folder(req.source.clone(), listing);
                 *ctx.read.borrow_mut() = Some(read);
                 (tree, stamp)
             }
-            _ => (open_source(&req.source, kind, ctx.cancel)?, stamp),
+            _ => open_stamped(&req.source, kind, req.archive_password.as_ref(), ctx)?,
         };
         if req.delete_source && kind != Kind::Folder {
             *ctx.read.borrow_mut() = Some(ReadSource::File(stamp.clone()));
@@ -789,6 +854,11 @@ pub(crate) fn build(
             tree
         }
         None => source,
+    };
+    let source = match req.leave_out.is_empty() {
+        true => source,
+        false => crate::languages::leave_out(source, &req.leave_out)
+            .map_err(|e| preflight_failed(vec![format!("{e:#}")]))?,
     };
     ctx.log(format!("source: {}", source.describe()));
     // The job's one timestamp (whole seconds) for what it generates.
@@ -1492,8 +1562,7 @@ pub(crate) fn build(
         checks,
         verify: summary,
         source_bytes: summary.total_bytes,
-        started_at_ms: 0,
-        ended_at_ms: 0,
+        ..Default::default()
     })
 }
 

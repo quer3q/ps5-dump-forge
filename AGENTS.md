@@ -2,8 +2,8 @@
 
 ps5-dump-forge: converts a PS5 game between a folder and every image format ShadowMountPlus 1.7
 mounts (`.exfat`, `.ffpkg` UFS2, `.ffpfs` PFS, `.ffpfsc` compressed PFS container; read and write), plus
-debug FPKG `.pkg` (create and extract; on the PS5 also install), and edits a game's files in a folder or image (the Edit screen:
-in place or rebuilt) or copies some out (Extract). Rust core, Tauri 2 GUI (`PS5 Dump Forge.app`/`.exe`/`.AppDir`), a
+debug FPKG `.pkg` (create and extract; on the PS5 also install), and edits a game's files in a folder or image (Workbench's Edit files:
+in place or rebuilt; its other tools check, compare, trim languages, package DLC and restore metadata) or copies some out (Extract). Rust core, Tauri 2 GUI (`PS5 Dump Forge.app`/`.exe`/`.AppDir`), a
 CLI (`ps5-dump-forge`), and a PS5 ELF payload (the CLI's `serve`: the same UI as a web page on port 8095).
 Releases: single files, no archives (by user decision): per OS and arch (arm64, x86-64) the app (macOS `.dmg`, Windows `.exe`, Linux `.AppImage`) and the bare CLI `ps5-dump-forge-cli-<v>-<os>-<arch>[.exe]` (the web UI embedded, `FORGE_REQUIRE_WEB=1`; Linux's static musl, `release.yml`'s `linux-musl` job, built natively in the pinned Rust Alpine image), the PS5 `.elf` (and `payloads.json`, its ps5-payload-manager catalog), SHA256SUMS (the binaries); the licences ship in the source archives only.
 `ps5/README.md` holds the payload's details (harness, HTTP routes, tile/self copy/launch on open, U1–U10
@@ -27,6 +27,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   Storage's move; `in_use`, the job-path guard; a `flink://` path handed to its peer, `delete_remote`/`move_remote`;
   a NAS path through its adapter, `nas_delete`/`nas_move`/`nas_root`), `listing.rs` (`list_dir`; `list_explorer`, the PS5 explorer's ShadowMount+ rule), `library_roots.rs` (PS5 filesystem classifier, the refused-folder
   list) and `library.rs` (`scan_packages`, the Package installer's `.pkg` walk; `folder_refusal`; `archive_game_root`).
+  `check.rs` (a Dump check job, reads only; `convert::open_stamped` and `lz4::unpack_all` are the openers it shares with Compare and the pack paths; `archive::open(source, password, ctx, format, stamp)`; `JobReport` derives `Default`, reports are built `..Default::default()`; `used_paths` reserves a check's source only, a compare's both games, no output), `compare.rs` (a Compare job), `languages.rs` (`read`/`report`: a game's files by language; `leave_out`: the tree without files; `Jobs::languages`).
   `install.rs` (an install job: a `.pkg` served on a 127.0.0.1 port of its own and handed to the PS5's
   installer, `ps5/installer.c`). Edits: `edit.rs` (`Edited`: the `Edit`s folded
   over a source tree, every refusal listed, host files stamped and re-checked on each read; records the
@@ -230,14 +231,15 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `npm run build:http` (Vite mode `http`) builds the web UI into `app/dist-http`: `transport-http.tsx`
   replaces `transport-tauri.tsx`, `main-http.tsx` runs `launcher.ts`
   (start the payload via elfldr) and `appcache.ts` first.
-  Shell: `App.tsx` (the side rail of screens, its foot; L2/R2), `prefs.tsx` (`forge.ui`: theme, scheme, rail,
+  Shell: `App.tsx` (the side rail of screens (Build, Queue, Transfer, Workbench, Storage, Connect, Settings, About), its foot; L2/R2), `prefs.tsx` (`forge.ui`: theme, scheme, rail,
   advanced folds, the replace switch).
   Build screen (`app/src/build/`; Convert and Pack merged): `Build.tsx` (folds `STEPS`, the summary, the space
   line, Build / Add to queue), `steps.ts` (the step contract), `packs.tsx` (the Target step: packs and format,
   levels, the result panel, output), `backport.tsx` (the Backport step), `options.tsx` (Restore metadata,
-  Delete the source, full verification), `build.css`, `fields.tsx` (Build's fields, explanations in tooltips), `formats.ts` (targets,
+  Delete the source, full verification), `fromWorkbench.tsx` (the From Workbench step: Languages' hand-off as `leave_out`), `build.css`, `fields.tsx` (Build's fields, explanations in tooltips), `formats.ts` (targets,
   pack levels); `PackHelp.tsx` (How pack works).
-  Edit screen: `Edit.tsx` (card, explorer, row actions, drops), `EditChanges.tsx` (pending bar, conflict
+  Workbench (`app/src/workbench/`): `Workbench.tsx` (the hub: game slot, tool tiles in the groups Check / Change / Package; mounts `Edit` always, it loads the shared game), `parts.tsx` (`ToolId`, the one `TOOL` table (icon, group, New tag), `ToolProps`, `readRequest`, `useToolJob` and its `Running` line, `ToolHeader`, `ToolEmpty`, `ClosingCard`), `store.ts` (memory-only stores: `Handoff`, the last `Checked`, pending count, `queueEdits`), `Check.tsx`, `Compare.tsx`, `Languages.tsx`, `Dlc.tsx` (Build's old DLC step, now its own job), `Metadata.tsx`, `workbench.css`.
+  Edit files tool (the Edit screen's code): `Edit.tsx` (card, explorer, row actions, drops), `EditChanges.tsx` (pending bar, conflict
   and Discard questions, what an add brings: `fromHost`, `dropped`), `EditApply.tsx` (mode, `edit_check`,
   confirm, uploads), `explorer.ts` (pure: the tree, the pending changes' fold, a port of core's `Edited`
   rules, `planAdds` (clashes), `pendingReducer` (batches), `toEdits`, `checkable`, `stagingNames`).
@@ -256,7 +258,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   Devices list (peers and NAS) with its filter and Nearby (Autodiscovery's finds); device and NAS
   details, the pairing wait, Add SMB / FTP / NFS; File Transfer and Send open the Transfer screen), `ConnectHelp.tsx` (How to connect), `useConnectState.ts` (polls
   `connect_state`; selectors `useOnlineCount`, `useRemoteJobs` (kept until its JSON text changes) and
-  `useSavedNames` (kept until a name or address changes); `common.tsx`'s `usePeerPath`/`useDeviceName` read
+  `useSavedNames` (kept until a name or address changes); `common.tsx`'s `useFreeSpace` (the free-space line, Build's and Workbench's), `usePeerPath`/`useDeviceName` read
   names only, so a poll that changes nothing re-renders nothing). `Picker.tsx`: the tabbed picker (a tab per online device; this device's bookmarks on its tab).
   Settings screen: `Settings.tsx` (appearance, advanced, language, output names, the PS5 notification switch).
   About screen: `Formats.tsx` (features, Compare formats, credits).
@@ -413,7 +415,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   decodes it again); an executable inside a third-party pack isn't seen.
 - Every conversion repairs an AMPR title (`eboot.bin` imports libSceAmpr; by user decision): any target, Build,
   CLI, server and pack jobs alike (`lz4::plain` for a request without LZ4 options, `prepare`'s full path otherwise).
-  Edit jobs are the exception (their own index rule, runtime never swapped; see the Edit screen below).
+  Edit jobs are the exception (their own index rule, runtime never swapped; see Edit files below).
   Runtime (by user decision, the redesign's rule): one bundled runtime, ampr-emu-ng 0.5.1 (`runtime::zstd()`), no
   version selector; drakmor's ampr_emu is no longer shipped, only detected (`classify`, `version_of`,
   `Lz4Facts.runtime`). `lz4::runtime_of(tree)` → `Runtime`, then `Runtime::action(ampr, packs,
@@ -487,7 +489,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   ≥ 90% of the blocks stay RAW; one log line `auto-loose: N large files kept loose (incompressible samples): …`.
 - Never touch the source: junk (`.DS_Store`, `._*`, `.fseventsd`, ...) is filtered, not deleted.
   Three exceptions, by user decision, each an explicit request:
-  1. Deleting the Edit screen's source, a File explorer or Package installer row (the trash button of the Edit
+  1. Deleting Edit files' source, a File explorer or Package installer row (the trash button of the Edit
      card or of a row, or its Delete key; one **No** / **Yes, delete**
      dialog and one route; core `Jobs::delete_path(path, protected)`
      → `DeleteError` `Refused`/`Missing`/`Busy`/`Failed`, `core/src/delete.rs`; server
@@ -517,7 +519,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
      at the new name) refused. Both folders synced. No copy, no new folder, no upload (by user decision).
      A peer's path goes to that peer's own Delete and Move to, a NAS's to its adapter (A peer's files and
      Managed from the File explorer, under Connect below).
-  2. Edits (the Edit screen, below): a request with non-empty `ConvertRequest.edits` is an edit job, which
+  2. Edits (Edit files, below): a request with non-empty `ConvertRequest.edits` is an edit job, which
      changes its source (`output` and `format` ignored; `JobReport.output` is the source). A folder is
      changed directly (no rollback); an image is edited in place by its format's editor behind an undo
      journal, or rebuilt beside and renamed over it (`edit_rebuild`): the job writes
@@ -579,13 +581,10 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `<game> - <label>`; nothing else of the game reads through it: the builder reads `sce_sys/icon0.*` by name),
   which the PS5 installs as an add-on (checked on a console: The Quarry's `[PSAL]` entry listed as installed); the
   builder adds the debug licence as for any package (`cnt_write::license_extras`). The game's own
-  package is built as it is (emulator, `dlc_emu.ini` and `addcontN` kept). Build's DLC step (`build/dlc.tsx`, FPKG
-  target only, off by default, in memory): **Build a package for each DLC (N)**, the folder the game's output folder
-  or one picked; `BuildStep.extraJobs` queues the DLC job before the game's (heavy jobs run in order), so the game's
-  Delete the source runs once the DLC job is done (its packages built or not: the game's `.pkg` keeps `dlc_emu.ini`
-  and the `addcontN` folders, a source for them again); a DLC job the server won't take (`startJob` fails) starts
-  nothing more, one core refuses at start (a path conflict) ends failed and the game's job runs as after any failure.
-  Job rows: a violet **DLC · N** tag, named by the game (the PS5 toast too: `<game> DLC`). An existing
+  package is built as it is (emulator, `dlc_emu.ini` and `addcontN` kept). Workbench's DLC packages tool (`workbench/Dlc.tsx`; it was Build's DLC step, `build/dlc.tsx`, gone): the picked game's buildable DLC
+  (`Dlc.section`), each checked by default, an output folder (beside the game, or picked) with its free space, a closing card whose
+  **Build N packages** starts this one job (FPKG; no password for a locked archive, its job fails saying so). Build keeps no DLC step:
+  an FPKG build of a game with DLC shows a note linking the tool (`bm.dlcMoved`); `BuildStep.extraJobs` stays in the contract, unused. Job rows: a violet **DLC · N** tag, named by the game (the PS5 toast too: `<game> DLC`). An existing
   `<content id>.pkg` is kept and logged, never replaced, so a Retry builds only the missing ones. The job reserves
   only its packages and their `.part`s (`dlc_outputs`, also the server's running parts), not the output folder.
   A UTF-8 BOM before the ini's first section is dropped; a `[PSAC]` folder's own `param.json` naming another
@@ -613,12 +612,12 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
     pack built later lists them; the download's progress under `scan`). Never blocking: any failure but a cancel
     is one `warning: metadata not restored, building the game as it is: ...` line. With an edit, extract,
     transfer, install or recovery a preflight finding.
-  - Edit's **Restore metadata online** switch (by user decision: the same switch as Build's, off by default, in
-    memory across sources, on the game card for a game here, not an archive or a patch; tooltip
-    `metadata.editHint`; CLI `edit --restore-metadata [--metadata-url U] [--original-runtime]`) sends
-    `ConvertRequest.recover_metadata {url, original_runtime}` with Apply's edits, or alone (the pending slot then
-    shows a "Sony's metadata only" bar with its own Apply, the format's mode: folder directly, exfat/ffpkg in place,
-    the rest rebuilt); the confirm dialog says the metadata is downloaded first. Core (`metadata::run`): stages
+  - Workbench's **Restore metadata** tool (`workbench/Metadata.tsx`; Edit has no switch for it any more; CLI `edit
+    --restore-metadata [--metadata-url U] [--original-runtime]`) sends
+    `ConvertRequest.recover_metadata {url, original_runtime, preview, only}` as its own edit job, never with Edit files' edits
+    (the format's mode: folder directly, exfat/ffpkg in place, the rest rebuilt): a preview job first, then **Restore N files**
+    with `only` the ticked ones after a confirm dialog (Cancel focused; it says the metadata is downloaded first). **Keep the
+    runtime** (on) is `original_runtime: false`. A game here, not an archive or a patch. Core (`metadata::run`): stages
     `download` and then the edit's (`Ctx::fix_stages`, so the edit pipeline it hands over to announces none); the
     changed files written to a temporary folder (`metadata::Temp`, `forge-metadata-<pid>-<n>` in the system temp
     folder, on the PS5 `/data/dumpforge/tmp`; deleted when the job ends, and `metadata::clean_stale` at every
@@ -632,6 +631,14 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
     edit's own. Edit locks the changes and reads the source again when it ends. Refused: a NAS or peer source, an
     archive, a patch, (PS5) `/mnt/shadowmnt`, an extract, transfer, install, LZ4, zstd, backport, replace or
     delete option. `edit --check` with `--restore-metadata` is refused (a check doesn't download).
+  - Preview and `only` (`MetadataRecovery.preview`, `.only`): a preview job (stage `download` only; `jobType` `metadata`, tag
+    **Metadata**) downloads the same piece and writes nothing: `JobReport.metadata` lists every candidate file (`MetadataFile {path,
+    game, sony, differs}`, sizes in the game and in Sony's piece; `sony` null for a game file Sony's piece has none of, or keeps
+    protected), the log says "Sony's copy differs in ...", or "nothing to restore". Any source a job opens will do (an archive too);
+    a source that changed meanwhile (stamp; a folder's `param.json` re-read) fails "preview it again". `only` limits a restore to
+    those game paths (`metadata::limit`): one that isn't a file this restores (`sce_sys/` names only) is refused by name, nothing
+    changed; a listed file already equal stays untouched. A preview with edits, extract, transfer, install, DLC, LZ4, zstd,
+    backport, `restore_metadata`, delete, `leave_out`, a check or a compare is a preflight finding (`convert::mode_refusal`).
   A build or edit without them makes no network request (checked with networking denied: `sandbox-exec`).
 - Replace after confirmation (by user decision): transfer jobs (the Transfer screen), the phone upload
   (`/api/connect/upload`), Edit's Extract and the File explorer's Rename and Move to refuse a name
@@ -659,8 +666,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   removed; a failure part way says "N of M entries were moved before it and stay"). ponytail: checked at
   preflight; a target changed between the check and its rename isn't seen.
 - Shell (by user decision, the redesign after kraken-mount): a side rail (`<nav className="rail">`, `App.tsx`) with the screen
-  on its right; the rail lists Build, Queue, Transfer, Edit, Storage, Connect, Settings and About (`TAB_ORDER`, by user
-  decision; Transfer has its own `transfer` icon; the About screen's id stays `formats`), collapses to icons (its
+  on its right; the rail lists Build, Queue, Transfer, Workbench, Storage, Connect, Settings and About (`TAB_ORDER`, by user
+  decision; Workbench's tab id is `workbench`, its icon the anvil; Transfer has its own `transfer` icon; the About screen's id stays `formats`), collapses to icons (its
   toggle, kept in `forge.ui`) and under 700px becomes a bottom bar. No screen has a page header (by user decision:
   the rail names it; Queue's title is gone too, its counts lead its head). Every screen stays mounted (a half-filled
   form survives a switch); `#connect` opens Connect, else Build. Its foot: the Connect status (a button that opens
@@ -671,7 +678,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
 - Build (by user decision, Convert and Pack merged; `app/src/build/`): Source (no findings on its card: each is a Summary line, a blocking one a "Can't build" note; a source
   that can't be read, or that reads as no game (no title, no title ID: `inspectSource` throws its findings), an
   error card with Pick; a packed game's `zstd`/`LZ4` tag after its kind pill on every game card), then the steps in `STEPS`
-  (`Build.tsx`: `packsStep` (Target), `backportStep` (Backport), `dlcStep` (DLC packages), `optionsStep` (Options); no step numbers), then
+  (`Build.tsx`: `fromWorkbenchStep` (From Workbench, first, only with a hand-off), `packsStep` (Target), `backportStep` (Backport), `optionsStep` (Options); no DLC step (Workbench's); no step numbers), then
   the summary, the space line and one button. `steps.ts` is the
   contract (`BuildStep`, `defineStep`): `available`, `context` (facts for the later steps, `DeriveCtx`),
   `onSource` (a new source, or the page emptied after a start: choices that stick kept), `Body`, `request`,
@@ -712,7 +719,46 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   Tauri `free_space {path}`; server `POST /api/pack_estimate {source, kind, level, password?}` → `PackEstimate`
   (`kind` zstd/lz4/kraken/zlib; the 2-read cap; 400 with the error's text), Tauri `pack_estimate`; `GET
   /api/session` `bundled_ng_version` and Tauri `bundled_ng_version` (Settings).
-- Edit screen (after Build; it replaced Inspect, by user decision; `app/src/Edit.tsx`): left Build's game card
+- Workbench (by user decision, it replaced the Edit rail item and screen; `app/src/workbench/`): one picked game shared by six
+  tools: Edit files (the primary tile), then in groups Check (Dump check, Compare), Change (Languages, Restore metadata) and Package (DLC packages), each opened from a tile of the hub (`Workbench.tsx`; `ToolId` `edit` `dlc` `check` `compare` `languages`
+  `metadata`; the tool is in memory, back or Escape returns to its tile, Check, Compare and Languages carry a **New** tag). The game slot
+  holds the game `Edit` loaded (`onLoaded`; Edit stays mounted whatever tool shows); picking another game while Edit has changes asks
+  first (`confirmDiscard`). A Storage hand-off opens Workbench on Edit files; Build's notes open a tool (`openWorkbench(tool, path?)`). Each tool is mounted `key={source}`: a tool job running when the game changes is followed only in the Queue. Every other tool
+  has a `ToolHeader` (name, the game's chips, Back, Pick) and, empty, a `ToolEmpty` pick prompt; the closing card (`ClosingCard`:
+  Build's summary look, lines, optional space, left slot, one primary button, a disabled one's reason tied by `aria-describedby`)
+  ends each tool that starts a job. State shared with Build lives in `store.ts` (memory only, gone with the page): the Languages hand-off
+  and the last Dump check. Edit files' closing card is the pending bar: Undo and Discard left, the mode choice and Apply right.
+- Dump check (`ConvertRequest.check`, core `check.rs`; the Check tool; reads only): a job (`jobType` `check`, tag **Dump check**; stages
+  `scan`, `check`) of any source a job opens, an archive or a `.pkg` too, never refused for its kind; a folder is scanned with
+  `ScannedFolder::scan_readable`, entries the scanner can't read becoming `unreadable` findings instead of the job's failure (at most 1,000
+  listed). Every file is read whole in 8 MiB slices (an error or a short read is `unreadable`). A packed game's packs are read first (`lz4::unpack_all`): the files they serve, decoded, and the volumes (`ampr_assets-NNN.pak`, `ampr_zstd-NNN.pak`) left out of the raw pass, counted as read
+  (`packs`: the packs don't open). `DumpCheck {findings, passed (kinds checked that found nothing), files, bytes, truncated}` (at most 1,000 findings listed per kind, `truncated` past that; the report line says how many more), each `CheckFinding
+  {level problem|warning, kind (the `CheckKind` enum, snake_case on the wire), path, detail, fix}`: `missing` (no `sce_sys/param.json`: problem; no `eboot.bin`: warning),
+  `module_case` (problem, `fix` is `Edit::Rename`: a button adds it to Edit files' pending changes via `queueEdits`, `module_case::tree_fixes`),
+  `case_collision` and `unsigned` (warnings), `ampr_index` (a loose `ampr_emu.index` stale: warning, damaged: problem; not checked on a packed
+  game), `leftover` (not for a network source: an interrupted edit's undo journal beside an image: problem; `.part`s named after the source: warning),
+  `unreadable`, `packs`. The source is stamped and re-checked: "changed while it was read" fails the job. The result (`Done` report
+  `dump_check`) is kept as `Checked` with the time and the pending edit count; the tool tags itself **out of date** once edits are pending, and Build's
+  summary shows its problems (5, then "and N more", each linking the tool) and, when edits were pending then, a muted "checked at".
+- Compare (`ConvertRequest.compare` = the other game, core `compare.rs`, the Compare tool; reads only; `jobType` `compare`, tag **Compare**; stages
+  `scan`, `compare`): both sides open as a job opens a source (`convert::open_stamped`, shared with Dump check; archives too; the job's paths hold both and their later parts); by size, or by content
+  when `full_verify` is set (`Comparison.full`): the same-size files read slice by slice (8 MiB, each side through `Prefetch`), stopping at a file's first differing slice; any short read fails the job. `Comparison {other, full, added (only in the other),
+  removed, changed, same, a_bytes, b_bytes, added_bytes, removed_bytes, entries, truncated}`: the counts are exact, `entries` (`CompareEntry {path, status (the `CompareStatus` enum: `added`/`removed`/`changed`), a, b}`) holds the files that
+  differ, at most 2,000, `truncated` past that. Either side changing during the job fails it. The tool picks game B with the source picker and refuses B equal to A.
+- Languages (`languages.rs`; `Jobs::languages(source, password)` through the capped shared-read route `POST /api/languages {source, password?}`, Tauri
+  `languages`, counted as an inspection: the 2-read cap; the Languages tool): the game's files by language, no job. Declared languages come from
+  `param.json`'s `localizedParameters` (`defaultLanguage` is the default, never listed); a path is matched to a PS5 tag by an alias table (the tag, English and native names) over its
+  tokens split on `/ _ - .` (`frfr`; `a-b` as two tokens in a row or joined; a bare two-letter code only as a whole folder name; no three-letter codes: `fin`, `por`,
+  `ger` are words in file names); a file matching two or more languages is skipped. At most 200,000 files (`LanguageReport.truncated`). In an LZ4 or zstd
+  packed game the files inside the packs are `packed: true`, in no `bytes`, never offered to leave out. The tool keeps every language ticked; the unticked
+  ones go out by **Send to Edit** (their loose files as pending `Delete`s through `queueEdits`) or **Use in Build** (`setHandoff`: source, languages, `leave_out`, bytes).
+- Leave out (`ConvertRequest.leave_out`, `languages::leave_out`; Build's From Workbench step, a tag **Experimental**; CLI none): game paths a conversion or a pack
+  leaves out of its output only, as an `lz4::Overlay` without them before anything else wraps the tree; the source isn't touched. Preflight refuses (one finding, nothing
+  built): a path not in the source ("not in the source: ..." naming up to 10), a path the game needs (`zstd_pack::loose` files: packs, runtime, executables, `sce_sys`; a
+  top-level `ampr_assets*`), and `leave_out` with an edit, extract, transfer, install, DLC or metadata recovery; a Dump check, a Compare or a preview refuses it too
+  (`mode_refusal`). The step shows only for the source its hand-off came from (and not a patch); **Change** reopens Languages, **Remove** drops the hand-off; with **Delete the source** on, Build's summary adds a warn line (`wbDeletes`: the left-out files' only copy goes); the Target
+  step's space gauge and result estimate subtract its bytes (the estimate scales by size, ponytail).
+- Edit files (Workbench's first tool, the old Edit screen, which replaced Inspect, by user decision; `app/src/Edit.tsx`, mounted by `Workbench.tsx` for good, its own card Pick hidden: the Workbench header picks): left Build's game card
   stacked (`SourceCard stacked`, by user decision: the cover above the text in its 1fr:2fr column from 1100px,
   the same chips and tiles, findings; folds Game facts, param.json, Details; Delete in its head,
   none for a NAS or peer source; under it a Leftovers card only when `.part`s were found),
@@ -1390,9 +1436,9 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   readers, which read "N active"). Head: running, queued and failed counts; **Retry failed** (each failed row
   started again one after another, the old rows kept as the per-job Retry keeps its row, D4; a row it retried
   isn't retried twice); **Clear finished** (this device's only); filters All / Running / Failed / Done. No reorder
-  (D6). By type (`jobType`: install, transfer, edit for edits and Extract, pack for any LZ4 or zstd pack or unpack
-  (`packJob`), else convert) a row is a tile in the app's black (`--inset`, by user decision; no edge ring) with its
-  type's tag: Edit blue (`.tag.edit`), Pack (`.tag.lz4`), Transfer and Install green (`.tag.transfer`,
+  (D6). By type (`jobType`: install, transfer, check (Dump check), compare, metadata (a preview), edit for edits, a metadata restore and Extract, pack for any LZ4 or zstd pack or unpack
+  (`packJob`), else convert; check, compare and metadata rows show the game, no format pill) a row is a tile in the app's black (`--inset`, by user decision; no edge ring) with its
+  type's tag: Edit blue (`.tag.edit`), Dump check, Compare and Metadata tags, Pack (`.tag.lz4`), Transfer and Install green (`.tag.transfer`,
   `.tag.install`; "Can't transfer:", "Can't install:"), a peer's job a green tag with its device.
   Progress (after issue #70's mockup by contributor dark2y; credit them in the release notes, D5): a segmented
   bar (`SegmentBar`), one segment per `job.stages`, weighted (`STAGE_WEIGHT`: compress, write, install 4; measure,
@@ -1467,7 +1513,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `app/src/locales/<lang>.tsx`, one file per language, grouped by the file that shows them
   (`lz4`, `convert`, ...): `en.tsx` is the source and defines `Messages`, every other one is typed
   `Messages` (tsc fails on a missing key). A new language: copy `en.tsx`, translate, add one line to
-  `LANGUAGES` in `i18n.ts` (`tag` where `<html lang>` needs more: `zh-Hans`, `pt-BR`). Each language is its own Vite chunk inside the bundle (embedded in the
+  `LANGUAGES` in `i18n.ts` (`dateTime`, its one date formatter; `tag` where `<html lang>` needs more: `zh-Hans`, `pt-BR`). Each language is its own Vite chunk inside the bundle (embedded in the
   `.elf`, listed in the AppCache manifest; nothing is downloaded), loaded by `initLang` before the
   first render (both entries) and by `setLang` before a switch shows it (one that fails to load leaves
   the language, and the selector, as they were). Components use

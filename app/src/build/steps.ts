@@ -5,6 +5,8 @@ import type { ComponentType, ReactNode } from "react";
 import type { ConvertRequest, Format, Inspection, PackKind } from "../api";
 import type { Job } from "../jobs";
 import type { Output } from "../target";
+import type { ToolId } from "../workbench/parts";
+import type { Handoff } from "../workbench/store";
 
 /** The packs row's chip: the pack format the output gets (none: plain files). */
 export type PacksChoice = "none" | "zstd" | "lz4";
@@ -28,11 +30,14 @@ export interface DeriveCtx {
   /** `lz4`: LZ4's packed folder. */
   format: Format;
   removeBackport: boolean;
+  /** What Workbench's Languages sent for this source. */
+  handoff: Handoff | null;
 }
 
 export interface BuildCtx extends DeriveCtx {
   jobs: Job[];
   out: Output;
+  openWorkbench: (tool: ToolId, path?: string) => void;
 }
 
 export interface SummaryLine {

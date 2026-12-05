@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import { createRoot } from "react-dom/client";
 
 import {
+  api,
   APP_NAME,
   ARCHIVE_PASSWORD_REQUIRED,
   pick,
@@ -418,6 +419,26 @@ export interface SourceSelection {
   id: number;
   path: string;
   kind: Kind | ArchiveKind;
+}
+
+/** Free bytes in `dir`, asked 300 ms after it (or `dep`) last changed; null: unknown, or no `dir`. */
+export function useFreeSpace(dir: string, dep?: unknown): number | null {
+  const [free, setFree] = useState<{ dir: string; bytes: number } | null>(null);
+  useEffect(() => {
+    if (!dir) return;
+    let gone = false;
+    const timer = setTimeout(() => {
+      api
+        .freeSpace(dir)
+        .then((bytes) => !gone && setFree(bytes === null ? null : { dir, bytes }))
+        .catch(() => !gone && setFree(null));
+    }, 300);
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, [dir, dep]);
+  return free && free.dir === dir ? free.bytes : null;
 }
 
 export function notifyDeleted(path: string): void {

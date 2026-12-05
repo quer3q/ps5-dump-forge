@@ -10,6 +10,7 @@
     "allow-host-tree",
     "allow-pack-estimate",
     "allow-edit-check",
+    "allow-languages",
     "allow-existing-targets",
     "allow-default-output",
     "allow-generated-output",
