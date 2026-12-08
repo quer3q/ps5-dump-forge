@@ -1,6 +1,6 @@
 //! Metadata recovery: a game's plaintext `sce_sys` metadata from Sony's own copy of the same version.
 //!
-//! `versionFileUri` → version XML → the manifest for `contentVersion` → its one `_sc.pkg` piece (a `\x7FCNT` container), size and SHA-256 checked; or a given URL of any of the three.
+//! `versionFileUri` → version XML → the manifest for `contentVersion` under the game's content ID → its one `_sc.pkg` piece (a `\x7FCNT` container), size and SHA-256 checked; or a given URL of any of the three.
 //!
 //! Taken: the [`RESTORED`] records that differ from the game's; protected records and the rest left alone. `param.json` must name the game's ids and version and keeps [`RUNTIME_KEYS`] unless `original_runtime`.
 //!
@@ -155,6 +155,43 @@ fn unescape(v: &str) -> String {
         .replace("&amp;", "&")
 }
 
+/// A tag's `name="value"` pairs.
+fn attributes(body: &str) -> Vec<(String, String)> {
+    let mut attrs = Vec::new();
+    let mut s = body;
+    while let Some(eq) = s.find('=') {
+        let name = s[..eq].trim().to_string();
+        let after = s[eq + 1..].trim_start();
+        let Some(quote) = after.chars().next().filter(|c| *c == '"' || *c == '\'') else {
+            break;
+        };
+        let Some(end) = after[1..].find(quote) else {
+            break;
+        };
+        attrs.push((name, unescape(&after[1..1 + end])));
+        s = &after[end + 2..];
+    }
+    attrs
+}
+
+/// The `app_tag` or `ac_tag` of `content_id`, else the whole XML. A title's XML lists its DLC too,
+/// many at the same version.
+fn section<'a>(xml: &'a str, content_id: &str) -> &'a str {
+    for (open, close) in [("<app_tag", "</app_tag"), ("<ac_tag", "</ac_tag")] {
+        for (start, _) in xml.match_indices(open) {
+            let rest = &xml[start..];
+            let head = rest[open.len()..].split('>').next().unwrap_or("");
+            if attributes(head)
+                .iter()
+                .any(|(n, v)| n == "content_id" && v == content_id)
+            {
+                return &rest[..rest.find(close).unwrap_or(rest.len())];
+            }
+        }
+    }
+    xml
+}
+
 /// Each `<package .../>` element's attributes in a version XML.
 fn packages(xml: &str) -> Vec<Vec<(String, String)>> {
     let mut out = Vec::new();
@@ -165,29 +202,14 @@ fn packages(xml: &str) -> Vec<Vec<(String, String)>> {
         if !rest.starts_with(|c: char| c.is_whitespace() || c == '/' || c == '>') {
             continue;
         }
-        let body = rest.split('>').next().unwrap_or("");
-        let mut attrs = Vec::new();
-        let mut s = body;
-        while let Some(eq) = s.find('=') {
-            let name = s[..eq].trim().to_string();
-            let after = s[eq + 1..].trim_start();
-            let Some(quote) = after.chars().next().filter(|c| *c == '"' || *c == '\'') else {
-                break;
-            };
-            let Some(end) = after[1..].find(quote) else {
-                break;
-            };
-            attrs.push((name, unescape(&after[1..1 + end])));
-            s = &after[end + 2..];
-        }
-        out.push(attrs);
+        out.push(attributes(rest.split('>').next().unwrap_or("")));
     }
     out
 }
 
-/// The manifest URL a version XML offers for `version`, else why there is none.
-fn manifest_for(xml: &str, version: &str) -> anyhow::Result<String> {
-    let all = packages(xml);
+/// The manifest URL a version XML offers for `content_id` at `version`, else why there is none.
+fn manifest_for(xml: &str, content_id: &str, version: &str) -> anyhow::Result<String> {
+    let all = packages(section(xml, content_id));
     let attr =
         |p: &Vec<(String, String)>, k: &str| p.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
     let offered: Vec<String> = all
@@ -252,7 +274,13 @@ fn piece_of(manifest: &[u8]) -> anyhow::Result<(String, u64, String)> {
 }
 
 /// The metadata piece for `url`: a piece itself, or found through a version XML or a manifest.
-fn download(url: &str, version: &str, ctx: &Ctx, stage: &str) -> anyhow::Result<Vec<u8>> {
+fn download(
+    url: &str,
+    content_id: &str,
+    version: &str,
+    ctx: &Ctx,
+    stage: &str,
+) -> anyhow::Result<Vec<u8>> {
     let mut quiet = |_: u64, _: u64| {};
     let mut url = url.trim().to_string();
     let mut expected: Option<(u64, String)> = None;
@@ -265,7 +293,7 @@ fn download(url: &str, version: &str, ctx: &Ctx, stage: &str) -> anyhow::Result<
             .trim_start()
             .starts_with('<')
         {
-            url = manifest_for(&text, version)?;
+            url = manifest_for(&text, content_id, version)?;
             ctx.log(format!("metadata: reading {url}"));
             doc = fetch(&url, MAX_DOC, ctx, &mut quiet)?;
         }
@@ -475,7 +503,7 @@ fn changes(
         local.text("titleId"),
         local.text("contentId")
     ));
-    let piece = download(&url, &version, ctx, stage)?;
+    let piece = download(&url, local.text("contentId"), &version, ctx, stage)?;
     let (mut restore, left) = records(piece, local.text("contentId"))?;
     let Some(param) = restore.iter_mut().find(|r| r.name == "param.json") else {
         bail!("the metadata piece has no param.json, so it can't be checked against this game");
@@ -779,18 +807,28 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
 mod tests {
     use super::*;
 
-    /// The version XML Sony serves (PPSA22946's, trimmed): the manifest for the dump's version; another refused.
+    /// The version XML Sony serves (PPSA22946's, trimmed, two DLC added): the manifest for the dump's content ID and version.
     #[test]
     fn version_xml_names_the_manifest_of_the_dump_version() {
         let xml = r#"<?xml version="1.0" encoding="UTF-8"?><title_patch nptitleid="PPSA22946_00">
 <app_tag content_id="EP1018-PPSA22946_00-HARRYPOTTER17000" revision="3">
 <package content_ver="01.000.001" delta_url="http://gst/x-DP.pkg" manifest_url="https://sgst/a/b.json?x=1&amp;y=2" system_ver="268500992"/>
-</app_tag></title_patch>"#;
+</app_tag>
+<ac_tag content_id="DLC1"><package content_ver="01.000.000" manifest_url="https://sgst/one.json"/></ac_tag>
+<ac_tag content_id="DLC2"><package content_ver="01.000.000" manifest_url="https://sgst/two.json"/></ac_tag>
+</title_patch>"#;
+        let game = "EP1018-PPSA22946_00-HARRYPOTTER17000";
         assert_eq!(
-            manifest_for(xml, "01.000.001").unwrap(),
+            manifest_for(xml, game, "01.000.001").unwrap(),
             "https://sgst/a/b.json?x=1&y=2"
         );
-        let err = manifest_for(xml, "01.000.002").unwrap_err().to_string();
+        assert_eq!(
+            manifest_for(xml, "DLC2", "01.000.000").unwrap(),
+            "https://sgst/two.json"
+        );
+        let err = manifest_for(xml, game, "01.000.002")
+            .unwrap_err()
+            .to_string();
         assert!(
             err.contains("offers 01.000.001 but not this game's version 01.000.002"),
             "{err}"
