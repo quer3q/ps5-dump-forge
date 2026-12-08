@@ -356,6 +356,9 @@ pub(crate) fn run(
     for line in prepared.log() {
         ctx.log(format!("fpkg: {line}"));
     }
+    if let Some(line) = crate::backport::playgo_line(tree.as_mut()) {
+        ctx.log(format!("fpkg: {line}"));
+    }
     // The builder spools its compressed image inside the package itself: the package is the only thing written.
     let size = prepared.estimated_size();
     estimate.set(size);

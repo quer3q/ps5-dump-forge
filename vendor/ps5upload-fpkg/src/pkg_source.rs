@@ -1150,8 +1150,20 @@ impl PkgSource {
     }
 }
 
+/// What a package whose blocks are stored shuffled is told.
+pub const SHUFFLED_MESSAGE: &str =
+    "this package stores its data in a shuffled byte order, which this reader does not read yet";
+
 /// The block layout's boundary table: each file's logical start in afid order, then the data
-/// end, the metadata base and the mount size. Laid out as [`kraken_image::describe`] reads it.
+/// end, the metadata base and the mount size. Laid out as [`kraken_image::describe`] reads it:
+/// the outer-block digests (8 B each), then the shuffle-pattern table (header bits 28..31, 8 B a
+/// pattern), then the table. Reading it from straight after the digests took a shuffle table for
+/// boundaries, and the metadata from the wrong place.
+///
+/// A table that names any pattern but the identity (all zeros) is refused: the per-block shuffle
+/// is undone by [`kraken_image::decode_described`], but no package with one has been read back
+/// here (the builder writes none, and there is no sample), so such a package is refused in words
+/// rather than read as bytes no one has checked.
 fn block_bounds(blob: &[u8]) -> Result<Vec<u64>> {
     if blob.len() < 16 {
         return Err(bad("the package's layout descriptor is too short"));
@@ -1159,7 +1171,14 @@ fn block_bounds(blob: &[u8]) -> Result<Vec<u64>> {
     let (w0, w1) = (le64(blob, 0), le64(blob, 8));
     let files = (w0 & 0xFF_FFFF) as usize + 1;
     let outer = (w1 & 0xFF_FFFF) as usize;
-    let at = 16 + outer * 8;
+    let shuffles = ((w0 >> 28) & 0xF) as usize;
+    let patterns = blob
+        .get(16 + outer * 8..16 + (outer + shuffles) * 8)
+        .ok_or_else(|| bad("the package's layout descriptor ends inside its shuffle table"))?;
+    if patterns.iter().any(|&b| b != 0) {
+        return Err(bad(SHUFFLED_MESSAGE));
+    }
+    let at = 16 + (outer + shuffles) * 8;
     let table = blob
         .get(at..at + files * 6)
         .ok_or_else(|| bad("the package's layout descriptor ends inside its file table"))?;

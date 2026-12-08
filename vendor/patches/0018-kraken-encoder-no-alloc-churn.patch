@@ -101,10 +101,7 @@ index 331fb832652280401db8513512a4d613f0025785..742cdc94ed81e85b488be961fc73ae54
 -        leaf[s] = parent.len();
 -        heap.push(Reverse((u64::from(w), parent.len())));
 -        parent.push(usize::MAX);
-+        leaf[s] = n;
-+        leaves[n] = (u64::from(w), n);
-+        n += 1;
-     }
+-    }
 -    while heap.len() > 1 {
 -        let Reverse((wa, a)) = heap.pop().unwrap();
 -        let Reverse((wb, b)) = heap.pop().unwrap();
@@ -113,6 +110,10 @@ index 331fb832652280401db8513512a4d613f0025785..742cdc94ed81e85b488be961fc73ae54
 -        parent[a] = n;
 -        parent[b] = n;
 -        heap.push(Reverse((wa + wb, n)));
++        leaf[s] = n;
++        leaves[n] = (u64::from(w), n);
++        n += 1;
++    }
 +    let leaves = &mut leaves[..n];
 +    leaves.sort_unstable();
 +    let mut merged = [(0u64, 0usize); 255];

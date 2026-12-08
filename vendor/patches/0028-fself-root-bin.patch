@@ -1,10 +1,10 @@
 diff --git a/ps5upload-fpkg/src/fself.rs b/ps5upload-fpkg/src/fself.rs
-index f474761..b4200eb 100644
+index fb0be26a6f8749beb77f409e48768fbc764331b7..e8bc7535aa8fc0e48fddb6087238cf95a4fe8852 100644
 --- a/ps5upload-fpkg/src/fself.rs
 +++ b/ps5upload-fpkg/src/fself.rs
-@@ -44,17 +44,18 @@ const MAX_EXECUTABLES: usize = 4096;
- /// A path index this big is not read.
- const MAX_INDEX: u64 = 64 << 20;
+@@ -118,17 +118,18 @@ fn fself_header_size(head: &[u8], size: u64) -> Option<usize> {
+     }
+ }
  
 -/// An executable by extension, a `.bin` only when named `eboot*`: games hold thousands of data
 -/// `.bin` files, and a solid archive would be decoded to the last one just to look.

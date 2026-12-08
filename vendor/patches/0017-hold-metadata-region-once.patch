@@ -1,14 +1,14 @@
 diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
-index 2f7145d14d60ea826565bfc16aed36067dca81c1..c312ab425e1facb89b7cc7f56c4a85c12769329d 100644
+index 77759fab56561eb9dd1c94a92dd27a115aea159c..74c8a83911e2e31ca0fd532730daab7ae1771a1c 100644
 --- a/ps5upload-fpkg/src/build.rs
 +++ b/ps5upload-fpkg/src/build.rs
-@@ -1340,7 +1340,7 @@ fn write_mode(
+@@ -1590,7 +1590,7 @@ fn write_mode(
                  param_json: param_json.clone(),
                  icon_png: prepared.icon_png.clone(),
                  icon_dds: prepared.icon_dds.clone(),
 -                extras: prepared.extras.clone(),
 +                extras: &prepared.extras,
-                 playgo_chunks: request.playgo_chunks,
+                 playgo_chunks: prepared.playgo_chunks,
                  kraken_spool: request
                      .kraken
 diff --git a/ps5upload-fpkg/src/inner.rs b/ps5upload-fpkg/src/inner.rs
@@ -168,12 +168,7 @@ index 4496575e732fc4295e15c1d2831e1dfb8ca376fb..c8feed056ebec3a522a0736113cc8849
          let mut read_all =
              |path: &str| -> Result<Vec<u8>> { Ok(payloads.get(path).cloned().unwrap_or_default()) };
 -        let whole = write(&plan, crate::crypto::DEFAULT_PASSCODE, &mut read_all, time).unwrap();
-+        // Zlib leaves a short last metadata block, which the block source pads; Stored keeps
-+        // the region once and serves its blocks from it.
-+        for codec in [MetaCodec::Zlib, MetaCodec::Stored] {
-+            let pass = crate::crypto::DEFAULT_PASSCODE;
-+            let whole = write_with(&plan, pass, &mut read_all, time, codec).unwrap();
- 
+-
 -        let mut source = BlockSource::new(&plan, crate::crypto::DEFAULT_PASSCODE, time).unwrap();
 -        let mut image = Vec::with_capacity((source.disk_blocks() * BLOCK) as usize);
 -        for index in 0..source.disk_blocks() {
@@ -187,6 +182,12 @@ index 4496575e732fc4295e15c1d2831e1dfb8ca376fb..c8feed056ebec3a522a0736113cc8849
 -                .unwrap()
 -                .to_vec();
 -            image.extend_from_slice(&block);
++        // Zlib leaves a short last metadata block, which the block source pads; Stored keeps
++        // the region once and serves its blocks from it.
++        for codec in [MetaCodec::Zlib, MetaCodec::Stored] {
++            let pass = crate::crypto::DEFAULT_PASSCODE;
++            let whole = write_with(&plan, pass, &mut read_all, time, codec).unwrap();
++
 +            let mut source = BlockSource::new_with(&plan, pass, time, codec).unwrap();
 +            let mut image = Vec::with_capacity((source.disk_blocks() * BLOCK) as usize);
 +            for index in 0..source.disk_blocks() {
@@ -211,10 +212,10 @@ index 4496575e732fc4295e15c1d2831e1dfb8ca376fb..c8feed056ebec3a522a0736113cc8849
  
      /// `webbrowser.pkg` stores its keystone raw at the inner image's offset 0, so those
 diff --git a/ps5upload-fpkg/src/kraken_image.rs b/ps5upload-fpkg/src/kraken_image.rs
-index 32c4a817c0de1328a8c9d5a3f32dde36dab1dfc5..51c0f59fa01817c6331a3042b624a3b23205689d 100644
+index a102c4936870add31354a7d75453d0111c2fbbcf..d8bc2abe4430b3f869df37390afe042f6b3b8914 100644
 --- a/ps5upload-fpkg/src/kraken_image.rs
 +++ b/ps5upload-fpkg/src/kraken_image.rs
-@@ -163,7 +163,7 @@ fn pipeline_local<T: Send, U: Send>(
+@@ -203,7 +203,7 @@ fn pipeline_local<T: Send, U: Send>(
  ) -> Result<()> {
      use std::sync::mpsc::sync_channel;
      use std::sync::{Arc, Mutex};
@@ -224,7 +225,7 @@ index 32c4a817c0de1328a8c9d5a3f32dde36dab1dfc5..51c0f59fa01817c6331a3042b624a3b2
          let (tx_in, rx_in) = sync_channel::<(u64, T)>(depth);
          let (tx_out, rx_out) = sync_channel::<(u64, Result<U>)>(depth);
 diff --git a/ps5upload-fpkg/src/stream.rs b/ps5upload-fpkg/src/stream.rs
-index 2c3a277e46ec3eec5df05b585f1b34346331140f..758e529a4e657f9ad2ae9454e4aed20b4124c37b 100644
+index 0b13b7113a60e029c66246ebeb3ae18773c90fd2..79ede200ea771261dc3d914881628db752b4585c 100644
 --- a/ps5upload-fpkg/src/stream.rs
 +++ b/ps5upload-fpkg/src/stream.rs
 @@ -40,8 +40,8 @@ pub struct StreamRequest<'a> {
@@ -238,7 +239,7 @@ index 2c3a277e46ec3eec5df05b585f1b34346331140f..758e529a4e657f9ad2ae9454e4aed20b
      /// PlayGo chunks; see [`crate::playgo`].
      pub playgo_chunks: u16,
      /// Compress the inner image with Kraken (see [`crate::kraken_image`]), spooling it where
-@@ -260,10 +260,9 @@ pub fn write_package(
+@@ -266,10 +266,9 @@ pub fn write_package(
              (progress.phase)("compressing the image");
              let threads = compression_threads(request.threads);
              let keystone = crate::inner::keystone(request.passcode);
@@ -250,7 +251,7 @@ index 2c3a277e46ec3eec5df05b585f1b34346331140f..758e529a4e657f9ad2ae9454e4aed20b
                  &keystone,
                  read,
                  spool_file(out, where_to)?,
-@@ -504,7 +503,7 @@ pub fn write_package(
+@@ -516,7 +515,7 @@ pub fn write_package(
          param_json: &request.param_json,
          icon_png: &request.icon_png,
          icon_dds: &request.icon_dds,
@@ -259,7 +260,7 @@ index 2c3a277e46ec3eec5df05b585f1b34346331140f..758e529a4e657f9ad2ae9454e4aed20b
          playgo_chunk: &playgo.chunk_dat,
          playgo_hash_table: &playgo.hash_table,
          playgo_ficm: &playgo.ficm,
-@@ -541,7 +540,7 @@ pub fn write_package(
+@@ -553,7 +552,7 @@ pub fn write_package(
              image.image_len,
              inner_size,
              &digests_18,
@@ -268,7 +269,7 @@ index 2c3a277e46ec3eec5df05b585f1b34346331140f..758e529a4e657f9ad2ae9454e4aed20b
              &files,
              &si_write::kraken_blocks(image),
              plan.meta_base,
-@@ -550,7 +549,7 @@ pub fn write_package(
+@@ -562,7 +561,7 @@ pub fn write_package(
          None => si_write::naps_meta_18(
              inner_size,
              &digests_18,
@@ -277,7 +278,7 @@ index 2c3a277e46ec3eec5df05b585f1b34346331140f..758e529a4e657f9ad2ae9454e4aed20b
              &files,
              plan.data_end,
              plan.meta_base,
-@@ -721,7 +720,7 @@ mod tests {
+@@ -734,7 +733,7 @@ mod tests {
                  blocks: blocks_streamed,
                  files: files_streamed,
              },
@@ -287,10 +288,10 @@ index 2c3a277e46ec3eec5df05b585f1b34346331140f..758e529a4e657f9ad2ae9454e4aed20b
              plan.data_end,
              plan.meta_base,
 diff --git a/ps5upload-fpkg/tests/pkg_source.rs b/ps5upload-fpkg/tests/pkg_source.rs
-index 73c6d204b70d1edcd3440a072b8cf19bc2bddbe6..d8ff08759b8b8eed5e8bfc3985a0e4f1e0bb64f3 100644
+index 3032ef8a50f089255e5afda378f6f4a5efa5ad96..6e0a44c36932ea263edc7fee9aeff3425fa8b506 100644
 --- a/ps5upload-fpkg/tests/pkg_source.rs
 +++ b/ps5upload-fpkg/tests/pkg_source.rs
-@@ -549,7 +549,7 @@ fn packages_with_os_junk_convert_with_the_same_visible_tree() {
+@@ -700,7 +700,7 @@ fn packages_with_os_junk_convert_with_the_same_visible_tree() {
              param_json: Vec::new(),
              icon_png: Vec::new(),
              icon_dds: Vec::new(),

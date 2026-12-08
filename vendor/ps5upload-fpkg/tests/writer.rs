@@ -14,7 +14,7 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("fpkg-writer-{}-{name}", std::process::id()));
+        let dir = crate::test_tmp::temp_path(format!("fpkg-writer-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Self(dir)
@@ -97,6 +97,9 @@ fn gate_g2_a_built_package_verifies_and_round_trips() {
         metadata_codec: MetaCodec::Zlib,
         // The flat layout, which this gate reads back directly.
         kraken: false,
+        // One chunk: this gate re-plans the source as it is, without the PlayGo placeholders a
+        // game build adds.
+        playgo_chunks: ps5upload_fpkg::playgo::DEFAULT_CHUNKS,
         ..BuildRequest::new(source_dir.path(), output_dir.path())
     };
     let mut phases = Vec::new();
@@ -240,6 +243,124 @@ fn gate_g2_a_built_package_verifies_and_round_trips() {
     );
 }
 
+/// The chunk count of the `playgo-chunk.dat` a package of `source` carries.
+fn packaged_chunk_count(source: &Path, name: &str) -> u16 {
+    let output_dir = TempDir::new(name);
+    let request = BuildRequest {
+        time: Some((1_700_000_000, 0)),
+        seed: Some([7; 16]),
+        playgo_chunks: 1,
+        ..BuildRequest::new(source, output_dir.path())
+    };
+    let report = build::build(&request, &mut |_| {}).unwrap();
+    assert!(report.verify.ok());
+    let mut pkg = PkgFile::open(&report.path).unwrap();
+    let head = pkg.read_at(0, fih::HEADER_LEN).unwrap();
+    let parsed = fih::parse(&head).unwrap();
+    let container = cnt::read(&mut pkg, parsed.cnt_offset).unwrap();
+    let entry = container.entry(cnt::ids::PLAYGO_CHUNK).unwrap();
+    ps5upload_fpkg::playgo::source_chunk_count(container.payload(entry)).unwrap()
+}
+
+/// A package has every PlayGo chunk its game asks about. The console answers a question about a
+/// chunk the package doesn't declare with an error (0x80B2000C, measured on FW 13.60). An
+/// Unreal game's pak chunks are PlayGo chunks (`pakchunk3-ps5.pak` is chunk 3), and a dump's own
+/// chunk table says how many chunks its game was shipped with.
+#[test]
+fn a_package_declares_the_chunks_its_game_asks_about() {
+    // Bytes that don't compress, so the image has a 64 KiB unit for every chunk.
+    let noise = |len: usize| -> Vec<u8> {
+        let mut x = 0x2545_F491_4F6C_DD1Du64;
+        (0..len)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x as u8
+            })
+            .collect()
+    };
+    let plain = TempDir::new("chunks-plain");
+    write_tree(plain.path());
+    std::fs::write(plain.path().join("data/noise.bin"), noise(500 * 1024)).unwrap();
+    assert_eq!(packaged_chunk_count(plain.path(), "chunks-plain-out"), 1);
+
+    let unreal = TempDir::new("chunks-unreal");
+    write_tree(unreal.path());
+    let paks = unreal.path().join("Game/Content/Paks");
+    std::fs::create_dir_all(&paks).unwrap();
+    for (name, len) in [
+        ("pakchunk0-ps5.pak", 300 * 1024),
+        ("pakchunk0-ps5.utoc", 2048),
+        ("pakchunk3-ps5.ucas", 200 * 1024),
+    ] {
+        std::fs::write(paks.join(name), noise(len)).unwrap();
+    }
+    assert_eq!(packaged_chunk_count(unreal.path(), "chunks-unreal-out"), 4);
+
+    // The dump's own chunk table (left out of the package as a stale copy) counts too.
+    let own = TempDir::new("chunks-own");
+    write_tree(own.path());
+    std::fs::write(own.path().join("data/noise.bin"), noise(500 * 1024)).unwrap();
+    let chunks: Vec<Vec<u32>> = (0..6).map(|k| vec![k]).collect();
+    let mchunks: Vec<(u64, u64)> = (0..6).map(|k| (k * 0x10000, 0x10000)).collect();
+    std::fs::write(
+        own.path().join("sce_sys/playgo-chunk.dat"),
+        ps5upload_fpkg::playgo::chunk_dat(CONTENT_ID, &chunks, &mchunks, true),
+    )
+    .unwrap();
+    assert_eq!(packaged_chunk_count(own.path(), "chunks-own-out"), 6);
+}
+
+/// A libSceAmpr game whose own `ampr_emu.index` is stale: the check of the folder says so (it
+/// matters for the folder used as it is), but the package leaves it out, so the build reports no
+/// warning about it.
+#[test]
+fn a_stale_index_the_build_replaces_is_no_warning() {
+    let source_dir = TempDir::new("stale-warning-source");
+    let output_dir = TempDir::new("stale-warning-out");
+    write_tree(source_dir.path());
+    let mut eboot = vec![0u8; 8192];
+    eboot[4096..4096 + 14].copy_from_slice(b"libSceAmpr.prx");
+    std::fs::write(source_dir.path().join("eboot.bin"), &eboot).unwrap();
+    // The index of some other day: a file that is gone, and eboot.bin at another size.
+    let stale = ps5upload_fpkg::ampr_index::build(
+        &[
+            ("eboot.bin".to_string(), 100),
+            ("data/gone.bin".to_string(), 5),
+        ],
+        0,
+    )
+    .unwrap();
+    std::fs::write(source_dir.path().join("ampr_emu.index"), &stale).unwrap();
+
+    let inspection = build::inspect(source_dir.path(), output_dir.path()).unwrap();
+    let check = inspection
+        .checks
+        .iter()
+        .find(|c| c.name == "ampr_emu.index for a libSceAmpr title")
+        .expect("the index check");
+    assert!(!check.ok, "{}", check.detail);
+    assert!(check.detail.contains("is stale"), "{}", check.detail);
+    assert_eq!(check.applies_to, Some(source::applies::SOURCE_AS_IS));
+
+    let request = BuildRequest {
+        time: Some((1_700_000_000, 0)),
+        seed: Some([7; 16]),
+        ..BuildRequest::new(source_dir.path(), output_dir.path())
+    };
+    let report = build::build(&request, &mut |_| {}).unwrap();
+    assert!(report.verify.ok());
+    assert!(
+        !report.warnings.iter().any(|w| w.contains("ampr_emu.index")),
+        "{:?}",
+        report.warnings
+    );
+    // Left out: ampr-emu-ng builds its own.
+    let pkg = source::open(&report.path).unwrap();
+    assert!(!pkg.files().iter().any(|f| f.path == "ampr_emu.index"));
+}
+
 /// A game whose param.json names a content id with a path in it (36 characters, like a real
 /// one) is refused: the id names the package file, which landed outside the chosen folder.
 #[test]
@@ -300,6 +421,8 @@ fn a_kraken_package_decodes_back_to_its_source() {
     let mut request = BuildRequest::new(source_dir.path(), out.path());
     assert!(request.kraken, "the block layout is the default");
     request.time = Some((1_700_000_000, 0));
+    // One chunk (the source is re-planned below as it is).
+    request.playgo_chunks = ps5upload_fpkg::playgo::DEFAULT_CHUNKS;
     let report = build::build(&request, &mut |_| {}).unwrap();
     assert!(report.verify.ok(), "{}", report.verify);
 
@@ -431,3 +554,142 @@ fn a_dumps_ampr_index_is_left_out() {
             .len()
     );
 }
+
+/// A package too big for the console it is for is refused before a byte of the game is read or
+/// written: 300 GiB (a sparse file, so no disk is used) is past what 9.60 opens.
+#[cfg(unix)]
+#[test]
+fn a_package_too_big_for_its_firmware_is_refused_before_any_work() {
+    use ps5upload_fpkg::package_limit::Firmware;
+    let source_dir = TempDir::new("too-big-src");
+    let out = TempDir::new("too-big-out");
+    write_tree(source_dir.path());
+    let huge = std::fs::File::create(source_dir.path().join("data/huge.bin")).unwrap();
+    huge.set_len(300 << 30).unwrap();
+    drop(huge);
+    let mut request = BuildRequest::new(source_dir.path(), out.path());
+    request.level = ps5upload_fpkg::kraken::Level::Stored;
+    request.size_target.target = Firmware::parse("9.60");
+    let started = std::time::Instant::now();
+    let mut lines = Vec::new();
+    let err = build::build(&request, &mut |l| lines.push(l.to_string()))
+        .map(|_| ())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("This package would be 300.5 GiB. PS5 firmware 7.xx to 10.xx can't open a fake package larger than 256 GiB")
+            && err.contains("Keep it as a game image instead"),
+        "{err}"
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(60));
+    assert!(
+        !lines.iter().any(|l| l.contains("planning")),
+        "refused before planning: {lines:?}"
+    );
+    assert_eq!(
+        std::fs::read_dir(out.path()).unwrap().count(),
+        0,
+        "nothing written"
+    );
+}
+
+/// A game with a file no compressor shrinks (`size` bytes of a hashed counter, made as it is
+/// read: nothing on disk) beside the real tree.
+struct Incompressible {
+    inner: Box<dyn source::SourceTree>,
+    files: Vec<source::SourceFile>,
+    size: u64,
+}
+
+const NOISE: &str = "data/noise.bin";
+
+/// `len` bytes of noise at `offset`: each 8-byte word from its own index, so any range reads
+/// the same bytes.
+fn noise(offset: u64, len: usize) -> Vec<u8> {
+    let skip = (offset % 8) as usize;
+    let mut out = Vec::with_capacity(len + 16);
+    let mut word = offset / 8;
+    while out.len() < len + skip {
+        let mut x = word.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x2545_F491_4F6C_DD1D;
+        x ^= x >> 31;
+        x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x ^= x >> 29;
+        out.extend_from_slice(&x.to_le_bytes());
+        word += 1;
+    }
+    out[skip..skip + len].to_vec()
+}
+
+impl source::SourceTree for Incompressible {
+    fn files(&self) -> &[source::SourceFile] {
+        &self.files
+    }
+    fn read(&mut self, path: &str) -> ps5upload_fpkg::Result<Vec<u8>> {
+        assert_ne!(path, NOISE, "the whole noise file is never read");
+        self.inner.read(path)
+    }
+    fn read_range(
+        &mut self,
+        path: &str,
+        offset: u64,
+        len: usize,
+    ) -> ps5upload_fpkg::Result<Vec<u8>> {
+        if path == NOISE {
+            let len = self.size.saturating_sub(offset).min(len as u64) as usize;
+            return Ok(noise(offset, len));
+        }
+        self.inner.read_range(path, offset, len)
+    }
+    fn describe(&self) -> String {
+        "a game with noise".into()
+    }
+}
+
+/// A compressed build whose uncompressed size is past the ceiling is refused before anything
+/// is written when a sample shows it doesn't shrink enough: 300 GiB of noise is past what 9.60
+/// opens, compressed or not.
+#[test]
+fn a_compressed_package_that_wont_shrink_enough_is_refused_before_any_work() {
+    use ps5upload_fpkg::package_limit::Firmware;
+    if std::env::var("PS5UPLOAD_FPKG_KRAKEN_STORE").as_deref() == Ok("1") {
+        return;
+    }
+    let source_dir = TempDir::new("noise-src");
+    let out = TempDir::new("noise-out");
+    write_tree(source_dir.path());
+    let mut request = BuildRequest::new(source_dir.path(), out.path());
+    request.kraken = true;
+    request.level = ps5upload_fpkg::kraken::Level::Fast;
+    request.size_target.target = Firmware::parse("9.60");
+    request.reader = Some(build::SourceReader(std::sync::Arc::new(|inner| {
+        let size = 300u64 << 30;
+        let mut files = inner.files().to_vec();
+        files.push(source::SourceFile {
+            path: NOISE.into(),
+            size,
+        });
+        Ok(Box::new(Incompressible { inner, files, size }) as Box<dyn source::SourceTree>)
+    })));
+    let mut lines = Vec::new();
+    let err = build::build(&request, &mut |l| lines.push(l.to_string()))
+        .map(|_| ())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.starts_with("This package would be about 29")
+            && err.contains(
+                "PS5 firmware 7.xx to 10.xx can't open a fake package larger than 256 GiB"
+            ),
+        "{err}"
+    );
+    assert!(
+        lines.iter().any(|l| l.contains("sampling how far")),
+        "{lines:?}"
+    );
+    assert!(!lines.iter().any(|l| l.contains("planning")), "{lines:?}");
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+}
+
+// Test scratch paths removed when the test process exits (engine/test-support/test_tmp.rs).
+#[path = "../../test-support/test_tmp.rs"]
+mod test_tmp;

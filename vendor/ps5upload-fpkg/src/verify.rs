@@ -12,11 +12,42 @@ use crate::xts::{Xts, SIGNED_SECTOR_FLAG};
 use crate::{fih, flt, le32, si, PkgFile, Result};
 use crate::{format_err, BLOCK};
 
+/// What a check looks at, so a caller can say in plain words what a failure of it means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// What the package says about itself: the header, and the container's digests, descriptors
+    /// and install manifest. Small; a tool that edits a package without redoing them fails these
+    /// while every byte of the game is right.
+    Metadata,
+    /// The image's own tables: its superblock, inodes, folders and the layout descriptor.
+    Structure,
+    /// The game's data blocks against the digest the package carries for each.
+    Data,
+    /// The file ends before the package does.
+    Truncated,
+}
+
+impl Kind {
+    /// The word an API gives for it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Metadata => "metadata",
+            Kind::Structure => "structure",
+            Kind::Data => "data",
+            Kind::Truncated => "truncated",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Check {
     pub name: String,
     pub ok: bool,
     pub detail: String,
+    pub kind: Kind,
+    /// For a check that counts: how many of `total` failed (the data sweep's blocks), or how
+    /// many bytes of `total` the file has ([`Kind::Truncated`]).
+    pub count: Option<(u64, u64)>,
 }
 
 #[derive(Debug)]
@@ -25,18 +56,104 @@ pub struct Report {
     pub checks: Vec<Check>,
 }
 
+/// What a report's failed checks add up to: the one thing to tell someone who asks what is
+/// wrong with their package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Damage {
+    /// The file is `have` bytes and the package needs at least `need` (both 0 when only the
+    /// end of the file, the install manifest, is missing).
+    Truncated { have: u64, need: u64 },
+    /// `bad` of `total` data blocks (of [`BLOCK`] bytes each) are not the bytes the package's
+    /// digests say they are. With a sampled sweep, `total` is the number looked at.
+    Data { bad: u64, total: u64 },
+    /// The image's own tables fail and no data block was found bad: the game can't be read
+    /// out of it.
+    Structure { failed: u64 },
+    /// Only what the package says about itself fails: every data block and table checked is
+    /// right.
+    Metadata { failed: u64 },
+}
+
+/// The check that the header marks a debug image.
+const DEBUG_IMAGE: &str = "fih debug image";
+
 impl Report {
     pub fn ok(&self) -> bool {
         self.checks.iter().all(|c| c.ok)
     }
 
-    fn push(&mut self, name: impl Into<String>, ok: bool, detail: impl Into<String>) {
+    /// Whether the package is a debug image, the only kind these checks can read: a retail
+    /// one is encrypted with keys this does not have, so what it reports about one (every
+    /// block "failing") says nothing about the file.
+    pub fn is_debug(&self) -> bool {
+        !self.checks.iter().any(|c| c.name == DEBUG_IMAGE && !c.ok)
+    }
+
+    /// The worst thing the failed checks say, `None` when every check holds: a file cut short
+    /// before damaged data (the rest of it was never read), damaged data before broken tables,
+    /// and metadata alone last.
+    pub fn damage(&self) -> Option<Damage> {
+        let failed = |kind: Kind| self.checks.iter().filter(move |c| !c.ok && c.kind == kind);
+        if let Some(c) = failed(Kind::Truncated).next() {
+            let (have, need) = c.count.unwrap_or((0, 0));
+            return Some(Damage::Truncated { have, need });
+        }
+        if failed(Kind::Data).next().is_some() {
+            // The streaming sweep is one counted check; the in-memory verifier has one per block.
+            let (mut bad, mut total) = (0u64, 0u64);
+            for c in self.checks.iter().filter(|c| c.kind == Kind::Data) {
+                let (b, t) = c.count.unwrap_or((u64::from(!c.ok), 1));
+                bad += b;
+                total += t;
+            }
+            return Some(Damage::Data { bad, total });
+        }
+        let structure = failed(Kind::Structure).count() as u64;
+        if structure > 0 {
+            return Some(Damage::Structure { failed: structure });
+        }
+        let metadata = failed(Kind::Metadata).count() as u64;
+        (metadata > 0).then_some(Damage::Metadata { failed: metadata })
+    }
+
+    fn push(&mut self, kind: Kind, name: impl Into<String>, ok: bool, detail: impl Into<String>) {
         self.checks.push(Check {
             name: name.into(),
             ok,
             detail: detail.into(),
+            kind,
+            count: None,
         });
     }
+
+    /// [`Self::push`] for a check that counts ([`Check::count`]).
+    fn push_counted(
+        &mut self,
+        kind: Kind,
+        name: impl Into<String>,
+        (failed, total): (u64, u64),
+        ok: bool,
+        detail: impl Into<String>,
+    ) {
+        self.push(kind, name, ok, detail);
+        if let Some(c) = self.checks.last_mut() {
+            c.count = Some((failed, total));
+        }
+    }
+}
+
+/// The least a debug package's file has to hold for its header to be true: the outer image and
+/// the start of the container behind it. `None` when the file is long enough (or the header is
+/// a retail one, whose layout this does not judge).
+fn cut_short(fih: &fih::Fih, len: u64) -> Option<(u64, u64)> {
+    if !fih.is_debug() {
+        return None;
+    }
+    let need = fih
+        .pfs_offset
+        .saturating_add(fih.pfs_size)
+        .max(fih.cnt_offset.saturating_add(1));
+    (len < need).then_some((len, need))
 }
 
 impl fmt::Display for Report {
@@ -143,44 +260,75 @@ fn inner_mount_ok(image_len: u64, image: &[u8], layout: &crate::naps::Layout) ->
 
 /// Every check that needs only the header and the container — the two things both
 /// verifiers read whole.
-fn container_report(fih_block: &[u8], fih: &fih::Fih, cnt: &cnt::Cnt) -> Report {
+pub(crate) fn container_report(fih_block: &[u8], fih: &fih::Fih, cnt: &cnt::Cnt) -> Report {
     let mut r = Report {
         content_id: cnt.content_id.clone(),
         checks: Vec::new(),
     };
     r.push(
-        "fih debug image",
+        Kind::Metadata,
+        DEBUG_IMAGE,
         fih.is_debug(),
         format!("signed byte {:#04x}", fih.signed_byte),
     );
     r.push(
+        Kind::Metadata,
         "fih format version 3",
         fih.format_version == 3,
         fih.format_version.to_string(),
     );
-    r.push("cnt package digest", cnt.package_digest_ok(), "");
-    r.push("cnt digest-table digest", cnt.digest_table_digest_ok(), "");
-    r.push("cnt header rollup digest", cnt.header_rollup_ok(), "");
-    r.push("cnt second rollup digest", cnt.sc_entries2_ok(), "");
-    r.push("cnt body digest", cnt.body_digest_ok(), "");
     r.push(
+        Kind::Metadata,
+        "cnt package digest",
+        cnt.package_digest_ok(),
+        "",
+    );
+    r.push(
+        Kind::Metadata,
+        "cnt digest-table digest",
+        cnt.digest_table_digest_ok(),
+        "",
+    );
+    r.push(
+        Kind::Metadata,
+        "cnt header rollup digest",
+        cnt.header_rollup_ok(),
+        "",
+    );
+    r.push(
+        Kind::Metadata,
+        "cnt second rollup digest",
+        cnt.sc_entries2_ok(),
+        "",
+    );
+    r.push(Kind::Metadata, "cnt body digest", cnt.body_digest_ok(), "");
+    r.push(
+        Kind::Metadata,
         "cnt finalized-image digest",
         cnt.fih_digest_ok(fih_block),
         "",
     );
-    r.push("cnt descriptor pairs", cnt.descriptor_ok(), "");
     r.push(
+        Kind::Metadata,
+        "cnt descriptor pairs",
+        cnt.descriptor_ok(),
+        "",
+    );
+    r.push(
+        Kind::Metadata,
         "cnt image-key digest",
         cnt.entry_digest_at(cnt::ids::IMAGE_KEY, 0x520),
         "",
     );
     r.push(
+        Kind::Metadata,
         "cnt imagedigs digest",
         cnt.entry_digest_at(cnt::ids::IMAGE_DIGESTS, 0x540),
         "",
     );
     for (id, verdict) in cnt.entry_digests() {
         r.push(
+            Kind::Metadata,
             format!("cnt entry {id:#06x} digest"),
             verdict != EntryDigest::Mismatch,
             format!("{verdict:?}"),
@@ -193,16 +341,28 @@ fn container_report(fih_block: &[u8], fih: &fih::Fih, cnt: &cnt::Cnt) -> Report 
             .map(|g| cnt.payload(g))
             .unwrap_or(&[]);
         r.push(
+            Kind::Metadata,
             "param.json digest in GeneralDigests",
             general.windows(32).any(|w| w == param),
             "",
         );
     }
     for (name, ok) in cnt.general_digests(&fih.game_digest) {
-        r.push(name, ok, "");
+        r.push(Kind::Metadata, name, ok, "");
     }
 
     r
+}
+
+/// The checks that need only a PS5 package's header and its container: every digest and
+/// descriptor the container carries about itself. Nothing of the image is read, so it costs the
+/// container's size whatever the package's (a rename is checked with it before and after).
+pub fn container_checks(path: &Path) -> Result<Report> {
+    let mut file = PkgFile::open(path)?;
+    let fih_block = file.read_at(0, BLOCK as usize)?;
+    let fih = fih::parse(&fih_block)?;
+    let cnt = cnt::read(&mut file, fih.cnt_offset)?;
+    Ok(container_report(&fih_block, &fih, &cnt))
 }
 
 pub fn verify_package(path: &Path, passcode: &str) -> Result<Report> {
@@ -214,6 +374,7 @@ pub fn verify_package(path: &Path, passcode: &str) -> Result<Report> {
 
     let img = outer::open(&mut file, &fih, &cnt, passcode)?;
     r.push(
+        Kind::Structure,
         "outer superblock ICV",
         img.superblock.icv_ok,
         format!("block {}", img.superblock.index),
@@ -223,6 +384,7 @@ pub fn verify_package(path: &Path, passcode: &str) -> Result<Report> {
     let plaintext = img.superblock.mode == crate::ImageMode::PlaintextNoAuth;
     for v in &img.verdicts {
         r.push(
+            Kind::Data,
             format!(
                 "outer block {} {} its imagedigs entry",
                 v.index,
@@ -243,7 +405,7 @@ pub fn verify_package(path: &Path, passcode: &str) -> Result<Report> {
         .plaintext
         .get(img.superblock.inode_table_block as usize)
         .is_some_and(|b| sha3(b) == img.superblock.inode_table_digest);
-    r.push("outer inode table digest", table_ok, "");
+    r.push(Kind::Structure, "outer inode table digest", table_ok, "");
     let nodes = img.dinodes();
     for (ino, n) in nodes.iter().enumerate() {
         let direct_ok = n
@@ -259,6 +421,7 @@ pub fn verify_package(path: &Path, passcode: &str) -> Result<Report> {
         // so every level is checked against the one above it.
         let used = n.indirect.iter().take_while(|t| t.block != 0).count();
         r.push(
+            Kind::Structure,
             format!("outer inode {ino} block signatures"),
             direct_ok && img.indirect_ok(n),
             format!("{} block(s), {used} indirect level(s)", n.blocks),
@@ -269,6 +432,7 @@ pub fn verify_package(path: &Path, passcode: &str) -> Result<Report> {
         .map(|n| img.dirents(n).into_iter().map(|d| d.name).collect())
         .unwrap_or_default();
     r.push(
+        Kind::Structure,
         "outer uroot holds pfs_image.dat and naps_pkg_layout.dat",
         uroot.iter().any(|n| n == "pfs_image.dat")
             && uroot.iter().any(|n| n == "naps_pkg_layout.dat"),
@@ -297,6 +461,7 @@ pub fn verify_package(path: &Path, passcode: &str) -> Result<Report> {
             // package's — `naps::parse` reads the smallest sample exactly and the large ones not
             // at all — so it is reported without failing the package.
             Err(e) => r.push(
+                Kind::Structure,
                 "the inner image expands to the mount its descriptor fixes",
                 true,
                 format!("the descriptor is not parsed here: {e}"),
@@ -304,6 +469,7 @@ pub fn verify_package(path: &Path, passcode: &str) -> Result<Report> {
             Ok(layout) => {
                 let (ok, detail) = inner_mount_ok(image.len() as u64, &image, &layout);
                 r.push(
+                    Kind::Structure,
                     "the inner image expands to the mount its descriptor fixes",
                     ok,
                     detail,
@@ -322,19 +488,11 @@ pub fn verify_package(path: &Path, passcode: &str) -> Result<Report> {
             if d.name == "." || d.name == ".." {
                 continue;
             }
-            let want = flt::hash_path(&d.name);
-            let found = (0..count).any(|i| {
-                let e = 0x40 + i * 16;
-                flt.get(e..e + 16).is_some_and(|rec| {
-                    u64::from_le_bytes(rec[..8].try_into().unwrap()) == want
-                        && (u64::from_le_bytes(rec[8..].try_into().unwrap()) & 0xFF_FFFF)
-                            == d.ino as u64
-                })
-            });
             checked += 1;
-            ok &= found;
+            ok &= flt_holds(&flt, count, flt::hash_path(&d.name), d.ino as u64);
         }
         r.push(
+            Kind::Structure,
             "outer flat-path table hashes the uroot names",
             ok && checked > 0,
             format!("{checked} name(s), {count} table entries"),
@@ -349,17 +507,63 @@ pub fn verify_package(path: &Path, passcode: &str) -> Result<Report> {
                     let stored = file.read_at(m.offset, m.size as usize)?;
                     let expected = si::chunk_crc_table(&mut file, s.zip_start)?;
                     r.push(
+                        Kind::Metadata,
                         "si playgo-chunk.crc",
                         stored == expected,
                         format!("{} bytes", m.size),
                     );
                 }
-                None => r.push("si playgo-chunk.crc", false, format!("{crc_name} missing")),
+                None => r.push(
+                    Kind::Metadata,
+                    "si playgo-chunk.crc",
+                    false,
+                    format!("{crc_name} missing"),
+                ),
             }
         }
-        None => r.push("si zip present", false, "no trailing STORED ZIP"),
+        None => r.push(
+            Kind::Truncated,
+            "si zip present",
+            false,
+            "no trailing STORED ZIP",
+        ),
     }
     Ok(r)
+}
+
+/// Whether the flat-path table `flt` (a 0x40-byte header, then 16-byte records of a name's
+/// hash and its inode) maps `hash` to `ino` in its first `count` records. `count` is the
+/// table's own claim: only the records the table has room for are looked at (a count of
+/// four billion once meant that many empty lookups per name, with no way to stop it).
+fn flt_holds(flt: &[u8], count: usize, hash: u64, ino: u64) -> bool {
+    let (records, _) = flt.get(0x40..).unwrap_or_default().as_chunks::<16>();
+    records.iter().take(count).any(|rec| {
+        let (name, node) = rec.split_at(8);
+        u64::from_le_bytes(name.try_into().unwrap()) == hash
+            && (u64::from_le_bytes(node.try_into().unwrap()) & 0xFF_FFFF) == ino
+    })
+}
+
+/// Whether the file at `path` is a package written to its end: its header block is in place (a
+/// streamed build writes it after the last data block), the file is as long as the header says,
+/// and the install metadata closes it. Reads a few hundred kilobytes; says nothing about whether
+/// the blocks are sound, which is what a read-back checks.
+///
+/// What tells a build that stopped during its read-back (hours of writing kept, #1002) from one
+/// that stopped while writing.
+pub fn written_in_full(path: &Path) -> bool {
+    let probe = || -> Result<bool> {
+        let mut file = PkgFile::open(path)?;
+        if file.len() < BLOCK {
+            return Ok(false);
+        }
+        let fih = fih::parse(&file.read_at(0, BLOCK as usize)?)?;
+        if cut_short(&fih, file.len()).is_some() || fih.cnt_offset >= file.len() {
+            return Ok(false);
+        }
+        Ok(si::read(&mut file)?.is_some())
+    };
+    probe().unwrap_or(false)
 }
 
 /// Verify a package without holding it: every block is read and decrypted on demand, and
@@ -384,7 +588,7 @@ pub fn verify_streaming_sampled(
     seed: Option<u64>,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Report> {
-    verify_streaming_controlled(path, passcode, seed, None, progress)
+    verify_streaming_inner(path, passcode, seed, None, progress, &mut |_| {})
 }
 
 /// [`verify_streaming`] that stops with [`crate::Error::Cancelled`] once `cancel` is set: the
@@ -395,7 +599,40 @@ pub fn verify_streaming_cancellable(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Report> {
-    verify_streaming_controlled(path, passcode, None, Some(cancel), progress)
+    verify_streaming_inner(path, passcode, None, Some(cancel), progress, &mut |_| {})
+}
+
+/// The passes a full read of a package makes, in order: what a caller can show beside the
+/// progress, which counts both in one total.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// Every block of the image against its digest.
+    Blocks,
+    /// The PlayGo chunk CRCs (`playgo-chunk.crc`): a second read of everything before the SI ZIP,
+    /// in a full check of a debug package that carries one.
+    PlaygoCrc,
+}
+
+impl Phase {
+    /// The word an API gives for it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Phase::Blocks => "blocks",
+            Phase::PlaygoCrc => "playgo",
+        }
+    }
+}
+
+/// [`verify_streaming_cancellable`] that also says which pass it is on (`phase`, each time it
+/// starts one).
+pub fn verify_streaming_phased(
+    path: &Path,
+    passcode: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+    phase: &mut dyn FnMut(Phase),
+) -> Result<Report> {
+    verify_streaming_inner(path, passcode, None, Some(cancel), progress, phase)
 }
 
 /// [`verify_streaming_sampled`] that also stops with [`crate::Error::Cancelled`] once `cancel`
@@ -409,10 +646,7 @@ pub fn verify_streaming_controlled(
     cancel: Option<&AtomicBool>,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Report> {
-    if cancel.is_some_and(crate::workshop::checkpoint) {
-        return Err(crate::Error::Cancelled);
-    }
-    verify_file_controlled(PkgFile::open(path)?, passcode, seed, cancel, progress)
+    verify_streaming_inner(path, passcode, seed, cancel, progress, &mut |_| {})
 }
 
 /// Outer blocks the sweep reads per batch (8 MiB).
@@ -466,11 +700,43 @@ fn failing_blocks(
 /// [`verify_streaming_controlled`] over a package already open, e.g. through the handle it was
 /// just written with, so the bytes checked are that file's whatever its path now names.
 pub fn verify_file_controlled(
+    file: PkgFile,
+    passcode: &str,
+    seed: Option<u64>,
+    cancel: Option<&AtomicBool>,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<Report> {
+    verify_file_inner(file, passcode, seed, cancel, progress, &mut |_| {})
+}
+
+fn verify_streaming_inner(
+    path: &Path,
+    passcode: &str,
+    seed: Option<u64>,
+    cancel: Option<&AtomicBool>,
+    progress: &mut dyn FnMut(u64, u64),
+    phase: &mut dyn FnMut(Phase),
+) -> Result<Report> {
+    if cancel.is_some_and(crate::workshop::checkpoint) {
+        return Err(crate::Error::Cancelled);
+    }
+    verify_file_inner(
+        PkgFile::open(path)?,
+        passcode,
+        seed,
+        cancel,
+        progress,
+        phase,
+    )
+}
+
+fn verify_file_inner(
     mut file: PkgFile,
     passcode: &str,
     seed: Option<u64>,
     cancel: Option<&AtomicBool>,
     progress: &mut dyn FnMut(u64, u64),
+    phase: &mut dyn FnMut(Phase),
 ) -> Result<Report> {
     let stop = || -> Result<()> {
         if cancel.is_some_and(crate::workshop::checkpoint) {
@@ -481,6 +747,23 @@ pub fn verify_file_controlled(
     stop()?;
     let fih_block = file.read_at(0, BLOCK as usize)?;
     let fih = fih::parse(&fih_block)?;
+    // A file that stops before its image or container does: said as that, where reading on
+    // would only fail with a read past the end (and a copy check would then read the file as
+    // some other kind of package and find nothing wrong).
+    if let Some((have, need)) = cut_short(&fih, file.len()) {
+        let mut r = Report {
+            content_id: String::new(),
+            checks: Vec::new(),
+        };
+        r.push_counted(
+            Kind::Truncated,
+            "the file is as long as its header says",
+            (have, need),
+            false,
+            format!("{have} bytes, at least {need} needed"),
+        );
+        return Ok(r);
+    }
     let cnt = cnt::read(&mut file, fih.cnt_offset)?;
     let mut r = container_report(&fih_block, &fih, &cnt);
 
@@ -492,6 +775,7 @@ pub fn verify_file_controlled(
         Some(d) if d.len() as u64 == count => d,
         _ => {
             r.push(
+                Kind::Structure,
                 "outer imagedigs table",
                 false,
                 "missing or the wrong length",
@@ -509,12 +793,18 @@ pub fn verify_file_controlled(
         return format_err("the header's superblock offset is outside the image");
     };
     r.push(
+        Kind::Structure,
         "outer superblock is where the header says",
         sha3(&sb_block) == fih.game_digest,
         format!("block {sb_index}"),
     );
     let superblock = outer::parse_superblock(sb_index, &sb_block)?;
-    r.push("outer superblock ICV", superblock.icv_ok, "");
+    r.push(
+        Kind::Structure,
+        "outer superblock ICV",
+        superblock.icv_ok,
+        "",
+    );
 
     // A native image derives its keys here; a plaintext one stores its blocks as they are, so
     // there is nothing to derive and nothing to undo.
@@ -548,6 +838,7 @@ pub fn verify_file_controlled(
 
     let table = read_block(&mut file, superblock.inode_table_block as u64)?;
     r.push(
+        Kind::Structure,
         "outer inode table digest",
         sha3(&table) == superblock.inode_table_digest,
         "",
@@ -561,6 +852,7 @@ pub fn verify_file_controlled(
             outer::verify_dinode(node, false, &mut read)?
         };
         r.push(
+            Kind::Structure,
             format!("outer inode {ino} block signatures"),
             ok,
             format!("{} block(s)", node.blocks),
@@ -575,8 +867,19 @@ pub fn verify_file_controlled(
     // The game's data comes first; everything past it is the format's own (the layout
     // descriptor, the superblock, every table and directory) and is always swept. Only the
     // data is sampled; no pfs_image.dat found means every block is swept.
-    let uroot_bytes = read_block(&mut file, nodes[2].direct[0].block as u64)?;
-    let uroot = outer::OuterImage::parse_dirents(&uroot_bytes, nodes[2].size);
+    // Inode 1 is the flat-path table and inode 2 the root folder. An image whose superblock
+    // counts fewer inodes than that is damaged: reported, not indexed past its end.
+    let (Some(flt_node), Some(uroot_node)) = (nodes.get(1), nodes.get(2)) else {
+        r.push(
+            Kind::Structure,
+            "outer image holds its flat-path table and root folder",
+            false,
+            format!("{} inode(s)", nodes.len()),
+        );
+        return Ok(r);
+    };
+    let uroot_bytes = read_block(&mut file, uroot_node.direct[0].block as u64)?;
+    let uroot = outer::OuterImage::parse_dirents(&uroot_bytes, uroot_node.size);
     let data = uroot
         .iter()
         .find(|d| d.name == "pfs_image.dat")
@@ -588,6 +891,23 @@ pub fn verify_file_controlled(
     let sweep = batches.as_ref().map_or(count, |v| {
         v.iter().map(|b| span(*b).end - span(*b).start).sum::<u64>() + (count - data)
     });
+    // A full check also reads everything before the SI ZIP a second time for the PlayGo chunk
+    // CRCs (#951): counted in the same total, so the progress never says 100% while that pass
+    // still has a whole package to read. Asked of the SI here only for its size; the check
+    // itself reads it again below and says what is wrong with it.
+    let crc_bytes = match seed {
+        Some(_) => 0,
+        None => si::read(&mut file).ok().flatten().map_or(0, |s| {
+            let crc_name = format!("config/{}/playgo-chunk.crc", cnt.content_id);
+            if s.members.iter().any(|m| m.name == crc_name) {
+                s.zip_start
+            } else {
+                0
+            }
+        }),
+    };
+    let total = sweep * BLOCK + crc_bytes;
+    phase(Phase::Blocks);
     let runs: Vec<std::ops::Range<u64>> = match batches {
         None => std::iter::once(0..count).collect(),
         Some(v) => v
@@ -605,17 +925,20 @@ pub fn verify_file_controlled(
             bad += failing_blocks(&raw, at, sb_index, xts.as_ref(), &digests);
             at += n;
             done += n;
-            progress(done * BLOCK, sweep * BLOCK);
+            progress(done * BLOCK, total);
         }
     }
     stop()?;
-    progress(done * BLOCK, sweep * BLOCK);
-    r.push(
+    progress(done * BLOCK, total);
+    r.push_counted(
+        Kind::Data,
         if plaintext_mode {
             "outer blocks match their imagedigs entry"
         } else {
             "outer blocks decrypt to their imagedigs entry"
         },
+        // Of the blocks looked at: every one, or the sample's.
+        (bad, sweep),
         bad == 0,
         match seed {
             None => format!("{} of {count} failed", bad),
@@ -629,6 +952,7 @@ pub fn verify_file_controlled(
     // The uroot dirents (read above) and the flat-path table.
     let names: Vec<String> = uroot.iter().map(|d| d.name.clone()).collect();
     r.push(
+        Kind::Structure,
         "outer uroot holds pfs_image.dat and naps_pkg_layout.dat",
         names.iter().any(|n| n == "pfs_image.dat")
             && names.iter().any(|n| n == "naps_pkg_layout.dat"),
@@ -636,24 +960,21 @@ pub fn verify_file_controlled(
     );
     {
         // The flat-path table hashes each uroot name to the inode its dirent records.
-        let flt = read_block(&mut file, nodes[1].direct[0].block as u64)?;
+        let flt = read_block(&mut file, flt_node.direct[0].block as u64)?;
         let count = crate::le32(&flt, 0x2C) as usize;
         let mut checked = 0usize;
         let mut ok = count > 0;
         for entry in uroot.iter().filter(|d| !d.name.starts_with('.')) {
-            let want = flt::hash_path(&entry.name);
-            let found = (0..count).any(|i| {
-                let at = 0x40 + i * 16;
-                flt.get(at..at + 16).is_some_and(|rec| {
-                    u64::from_le_bytes(rec[..8].try_into().unwrap()) == want
-                        && (u64::from_le_bytes(rec[8..].try_into().unwrap()) & 0xFF_FFFF)
-                            == u64::from(entry.ino)
-                })
-            });
             checked += 1;
-            ok &= found;
+            ok &= flt_holds(
+                &flt,
+                count,
+                flt::hash_path(&entry.name),
+                u64::from(entry.ino),
+            );
         }
         r.push(
+            Kind::Structure,
             "outer flat-path table hashes the uroot names",
             ok && checked > 0,
             format!("{checked} name(s), {count} table entries"),
@@ -669,17 +990,42 @@ pub fn verify_file_controlled(
                     // Sampled with the sweep: the whole table would read the package again.
                     let ok = match seed {
                         None => {
-                            stored
-                                == si::chunk_crc_table_controlled(&mut file, s.zip_start, cancel)?
+                            phase(Phase::PlaygoCrc);
+                            let before = sweep * BLOCK;
+                            let table = si::chunk_crc_table_with(
+                                &mut file,
+                                s.zip_start,
+                                cancel,
+                                &mut |read| progress(before + read, total.max(before + read)),
+                            )?;
+                            stored == table
                         }
                         Some(seed) => si::chunk_crc_sampled(&mut file, s.zip_start, &stored, seed)?,
                     };
-                    r.push("si playgo-chunk.crc", ok, format!("{} bytes", m.size));
+                    r.push(
+                        Kind::Metadata,
+                        "si playgo-chunk.crc",
+                        ok,
+                        format!("{} bytes", m.size),
+                    );
                 }
-                None => r.push("si playgo-chunk.crc", false, format!("{crc_name} missing")),
+                None => r.push(
+                    Kind::Metadata,
+                    "si playgo-chunk.crc",
+                    false,
+                    format!("{crc_name} missing"),
+                ),
             }
         }
-        None => r.push("si zip present", false, "no trailing STORED ZIP"),
+        None => r.push(
+            Kind::Truncated,
+            "si zip present",
+            false,
+            "no trailing STORED ZIP",
+        ),
     }
     Ok(r)
 }
+
+#[cfg(test)]
+mod tests;

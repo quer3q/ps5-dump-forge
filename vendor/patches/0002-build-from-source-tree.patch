@@ -1,5 +1,5 @@
 diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
-index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867dfff6043f2 100644
+index dc2beec185ffdbc2d4eb852cb021f8594fa5eaf1..0b975c0f6a7b6b579554964cec80094e1ef47095 100644
 --- a/ps5upload-fpkg/src/build.rs
 +++ b/ps5upload-fpkg/src/build.rs
 @@ -4,6 +4,10 @@
@@ -13,7 +13,7 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
  
  use std::path::{Path, PathBuf};
  
-@@ -316,27 +320,227 @@ enum Mode {
+@@ -327,39 +331,258 @@ enum Mode {
      InMemory,
  }
  
@@ -30,7 +30,8 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 +    /// A malformed executable served repaired (see [`self_repair`]); its size may differ.
 +    Repaired,
 +    /// Made by the build: `ampr_emu.index` for a libSceAmpr title (in place of the source's
-+    /// own, if it has one), `sce_sys/keystone` when the source has none.
++    /// own, if it has one), `sce_sys/keystone` when the source has none, and the PlayGo
++    /// placeholders (see [`crate::playgo::placeholders`]).
 +    Generated,
 +}
 +
@@ -62,6 +63,11 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 +    repairs: std::collections::HashMap<String, (self_repair::SelfRepair, u64)>,
 +    /// Files the build made, by path, with their bytes.
 +    generated: std::collections::HashMap<String, Vec<u8>>,
++    /// The PlayGo placeholders, served as zeros.
++    placeholders: std::collections::HashSet<String>,
++    playgo_chunks: u16,
++    param_sizes: package_limit::ParamSizes,
++    required_fw: Option<package_limit::Firmware>,
 +    icon_png: Vec<u8>,
 +    icon_dds: Vec<u8>,
 +    extras: Vec<cnt_write::ExtraEntry>,
@@ -134,6 +140,24 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 +        &self.plan
 +    }
 +
++    /// The PlayGo chunks the package declares (see [`crate::playgo::chunks_for_request`]).
++    pub fn playgo_chunks(&self) -> u16 {
++        self.playgo_chunks
++    }
++
++    /// Whether a package of `package` bytes fits the request's size target (see
++    /// [`package_limit::check`]).
++    fn fit(&self, package: u64, estimated: bool) -> package_limit::Fit {
++        package_limit::check(
++            package,
++            estimated,
++            self.request.size_target.target,
++            self.request.size_target.console,
++            self.required_fw,
++            &self.param_sizes,
++        )
++    }
++
 +    /// The bytes of a packaged file the preparation already holds: `sce_sys/param.json` as
 +    /// packaged (whether or not it was rewritten), and every [`Origin::Generated`] file. `None`
 +    /// for anything else, whose bytes [`Prepared::read_range`] serves from the tree.
@@ -143,6 +167,9 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 +        }
 +        if path == PARAM_JSON {
 +            return Some(&self.param_json);
++        }
++        if self.placeholders.contains(path) {
++            return Some(&PLACEHOLDER_ZEROS[..crate::playgo::PLACEHOLDER_LEN as usize]);
 +        }
 +        self.generated.get(path).map(Vec::as_slice)
 +    }
@@ -182,6 +209,10 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 +
 +/// The packaged `param.json`'s path.
 +const PARAM_JSON: &str = "sce_sys/param.json";
++
++/// A PlayGo placeholder's bytes.
++static PLACEHOLDER_ZEROS: [u8; crate::playgo::PLACEHOLDER_LEN as usize] =
++    [0; crate::playgo::PLACEHOLDER_LEN as usize];
 +
 +/// The most bytes [`prepare`] reads whole: `param.json` and the container's payloads together
 +/// (see [`read_whole`]). Real ones are a few megabytes, trophies included.
@@ -228,8 +259,20 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 +        log.push(line.to_string());
 +        progress(line);
      };
--    // An unsigned executable would install and then never start: it goes in fake-signed.
--    let (mut tree, signing) = crate::fself::wrap(opened);
+-    let mut opened = opened;
+-    // An unsigned executable would install and then never start: it goes in fake-signed, its
+-    // NPDRM block naming the content id the package is built under (checked again below).
+-    let signing_id = request.content_id.clone().or_else(|| {
+-        source::read_small(
+-            opened.as_mut(),
+-            "sce_sys/param.json",
+-            source::MAX_PARAM_BYTES,
+-        )
+-        .ok()
+-        .and_then(|p| source::content_id(&p))
+-    });
+-    let signing_id = signing_id.filter(|id| id.len() == 36 && content_id_is_plain(id));
+-    let (mut tree, signing) = crate::fself::wrap_with(opened, signing_id.as_deref());
 -    if let Some(line) = signing.describe() {
 -        progress(&line);
 -    }
@@ -251,17 +294,53 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 +            tree.describe()
 +        ));
 +    }
-     // Leftovers of an earlier build stay out of this one (see `sdk_rules`).
-     let before = files.len();
-     files.retain(|f| match sdk_rules::excluded(&f.path) {
-@@ -352,19 +556,18 @@ fn build_mode(
-             before - files.len()
-         ));
+     // Leftovers of an earlier build stay out of this one (see `sdk_rules`). In an Unreal game,
+     // what a run left in its `Saved` folders stays out too, empty folders included.
+     let unreal = sdk_rules::is_unreal_game(files.iter().map(|f| f.path.as_str()));
+@@ -403,9 +626,8 @@ fn build_mode(
+     }
+     // A package the console can't open for its size is refused here, before the walk below
+     // reads a byte of the game (on a large game that walk alone takes minutes).
+-    let early_param =
+-        source::read_small(tree.as_mut(), "sce_sys/param.json", source::MAX_PARAM_BYTES)
+-            .unwrap_or_default();
++    let early_param = source::read_small(&mut *tree, "sce_sys/param.json", source::MAX_PARAM_BYTES)
++        .unwrap_or_default();
+     let param_sizes = package_limit::param_sizes(&early_param);
+     let required_fw = source::parse_param_json(&early_param)
+         .as_ref()
+@@ -424,7 +646,6 @@ fn build_mode(
+     let compressing = request.kraken
+         && request.level != crate::kraken::Level::Stored
+         && std::env::var("PS5UPLOAD_FPKG_KRAKEN_STORE").as_deref() != Ok("1");
+-    let mut notes: Vec<String> = Vec::new();
+     {
+         let early = plan::build_tree(&files, &empty_dirs, request.kraken)?;
+         let stored = estimate_size(&early)?;
+@@ -437,7 +658,7 @@ fn build_mode(
+             // Compressed, it may yet fit: a sample of its blocks says how far it shrinks. Only
+             // a clear miss is refused now; the size once compressed is checked again exactly.
+             progress("sampling how far the game compresses, for the size check");
+-            let ratio = sampled_ratio(tree.as_mut(), &files, request.level)?;
++            let ratio = sampled_ratio(&mut *tree, &files, request.level)?;
+             let estimate = (stored as f64 * ratio) as u64;
+             let fit = fit_of(estimate, true);
+             if let (Some(refusal), Some(limit)) = (fit.refusal, fit.limit) {
+@@ -456,24 +677,23 @@ fn build_mode(
+             ));
+         }
      }
 -    let readiness = source::readiness(tree.as_mut());
-+    let readiness = source::readiness(tree);
-     let warnings: Vec<String> = readiness
++    let readiness = source::readiness(&mut *tree);
+     // Only what this package will carry: `tree` is the game as it is packaged, so a game still
+     // in packs here keeps its own `ampr_emu.index`, and any other gets one generated below. A
+     // stale index that is about to be replaced is no warning.
+-    let packs_kept = source::packed_kind(tree.as_mut()).ok().flatten().is_some();
+-    let mut warnings: Vec<String> = readiness
++    let packs_kept = source::packed_kind(&mut *tree).ok().flatten().is_some();
++    let warnings: Vec<String> = readiness
          .warnings()
+         .filter(|c| source::applies::to_output(c.applies_to, packs_kept))
          .map(|c| format!("{}: {}", c.name, c.detail))
          .collect();
 -    let param_json =
@@ -278,7 +357,7 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
      let param_json = source::launch_rewrite(&param_json).unwrap_or(param_json);
      let content_id = match &request.content_id {
          Some(id) => id.clone(),
-@@ -464,7 +667,7 @@ fn build_mode(
+@@ -573,7 +793,7 @@ fn build_mode(
      // The declared size class, from everything but `param.json` itself.
      let unpacked: u64 = files
          .iter()
@@ -287,7 +366,7 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
          .map(|f| f.size)
          .sum();
      let param_json = match sdk_rules::size_class_rewrite(&param_json, unpacked, files.len() as u64)
-@@ -496,7 +699,7 @@ fn build_mode(
+@@ -605,7 +825,7 @@ fn build_mode(
          }
          _ => param_json,
      };
@@ -296,7 +375,7 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
          entry.size = param_json.len() as u64;
      }
      if !files.iter().any(|f| f.path == "eboot.bin") {
-@@ -505,7 +708,7 @@ fn build_mode(
+@@ -614,7 +834,7 @@ fn build_mode(
      let content_version = source::content_version_word(&param_json).unwrap_or(0);
      // The container's payloads, read once: the streaming arm hands them to the writer,
      // and reading them here keeps the source free for the range reader below.
@@ -305,16 +384,16 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
      let icon_png = small("sce_sys/icon0.png").unwrap_or_default();
      let icon_dds = small("sce_sys/icon0.dds").unwrap_or_default();
      // Only files still in the package: an excluded one must not reappear in the container.
-@@ -524,7 +727,7 @@ fn build_mode(
-     // language list and default are the game's). Packages used to declare all 31 languages,
-     // Japanese first, with en-US as the default, whatever the game shipped with.
-     let own_scenario = source::read_small(
--        tree.as_mut(),
-+        tree,
-         "sce_sys/playgo-scenario.json",
-         source::MAX_PARAM_BYTES,
-     )
-@@ -553,9 +756,19 @@ fn build_mode(
+@@ -634,7 +854,7 @@ fn build_mode(
+     // all 31 languages for a game that has neither file, and the console then listed a language
+     // pack for each one (#939).
+     let mut own = |name: &str| {
+-        source::read_small(tree.as_mut(), name, source::MAX_PARAM_BYTES).unwrap_or_default()
++        source::read_small(&mut *tree, name, source::MAX_PARAM_BYTES).unwrap_or_default()
+     };
+     let own_scenario = own("sce_sys/playgo-scenario.json");
+     let own_chunks = own("sce_sys/playgo-chunk.dat");
+@@ -692,9 +912,19 @@ fn build_mode(
      if !icon_dds.is_empty() {
          carried.insert("sce_sys/icon0.dds");
      }
@@ -337,7 +416,7 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
      let time = request.time.unwrap_or_else(now);
      // A libSceAmpr title looks its files up through `ampr_emu.index` at the image root (see
      // `ampr_index`), and `ampr_emu` trusts its sizes. It is always generated from exactly the
-@@ -568,18 +781,16 @@ fn build_mode(
+@@ -707,18 +937,16 @@ fn build_mode(
      let dump_index = files
          .iter()
          .any(|f| f.path.eq_ignore_ascii_case(AMPR_INDEX));
@@ -361,7 +440,7 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
              None => false,
          };
          if !readable {
-@@ -592,7 +803,7 @@ fn build_mode(
+@@ -731,7 +959,7 @@ fn build_mode(
          progress(&format!(
              "keeping the {packs}-packed game's {AMPR_INDEX}: it has to match the packs"
          ));
@@ -370,7 +449,7 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
          files.retain(|f| !f.path.eq_ignore_ascii_case(AMPR_INDEX));
          let mut listed: Vec<(String, u64)> =
              files.iter().map(|f| (f.path.clone(), f.size)).collect();
-@@ -641,13 +852,172 @@ fn build_mode(
+@@ -780,13 +1008,190 @@ fn build_mode(
              (outer_write::max_inner_blocks() * BLOCK) as f64 / (1u64 << 30) as f64,
          ));
      }
@@ -423,7 +502,7 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 +        .map(|f| ManifestEntry {
 +            path: f.path.clone(),
 +            size: f.size,
-+            origin: if generated.contains_key(&f.path) {
++            origin: if generated.contains_key(&f.path) || placeholder_paths.contains(&f.path) {
 +                Origin::Generated
 +            } else if repairs.contains_key(&f.path) {
 +                Origin::Repaired
@@ -454,6 +533,10 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 +        param_json,
 +        repairs,
 +        generated,
++        placeholders: placeholder_paths,
++        playgo_chunks,
++        param_sizes,
++        required_fw,
 +        icon_png,
 +        icon_dds,
 +        extras,
@@ -504,12 +587,17 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 +        control,
 +        Mode::Streaming,
 +    )?;
++    let warnings = written.warnings(prepared, progress);
 +    let report = verify_written(prepared, out_path, progress, control)?;
++    if !report.ok() {
++        return format_err(format!("the built package failed verification:\n{report}"));
++    }
 +    let size = out.metadata()?.len();
-+    if size != written {
++    if size != written.size {
 +        return format_err(format!(
-+            "{} is {size} bytes where the writer wrote {written}",
-+            out_path.display()
++            "{} is {size} bytes where the writer wrote {}",
++            out_path.display(),
++            written.size
 +        ));
 +    }
 +    progress("done");
@@ -518,7 +606,8 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 +        size,
 +        content_id: prepared.content_id.clone(),
 +        verify: report,
-+        warnings: prepared.warnings.clone(),
++        warnings,
++        layout_index: written.layout_index,
 +    })
 +}
 +
@@ -533,8 +622,16 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 +        Some(reader) => (reader.0)(opened).map_err(crate::Error::Format)?,
 +        None => opened,
 +    };
-+    // An unsigned executable would install and then never start: it goes in fake-signed.
-+    let (mut tree, signing) = crate::fself::wrap(opened);
++    let mut opened = opened;
++    // An unsigned executable would install and then never start: it goes in fake-signed, its
++    // NPDRM block naming the content id the package is built under (checked again in prepare).
++    let signing_id = request.content_id.clone().or_else(|| {
++        source::read_small(opened.as_mut(), PARAM_JSON, source::MAX_PARAM_BYTES)
++            .ok()
++            .and_then(|p| source::content_id(&p))
++    });
++    let signing_id = signing_id.filter(|id| id.len() == 36 && content_id_is_plain(id));
++    let (mut tree, signing) = crate::fself::wrap_with(opened, signing_id.as_deref());
 +    if let Some(line) = signing.describe() {
 +        progress(&line);
 +    }
@@ -547,16 +644,16 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
      if let Some(free) = free_bytes(&request.output_dir) {
          if let Some(message) = shortfall(free, planned + planned / 100) {
              return format_err(format!("{}: {message}", request.output_dir.display()));
-@@ -656,7 +1026,7 @@ fn build_mode(
+@@ -795,7 +1200,7 @@ fn build_mode(
      let stem = request
          .file_name
          .clone()
 -        .unwrap_or_else(|| content_id.clone());
 +        .unwrap_or_else(|| prepared.content_id.clone());
-     std::fs::create_dir_all(&request.output_dir)?;
+     std::fs::create_dir_all(&request.output_dir)
+         .map_err(|e| crate::Error::Format(crate::finish::write_error(&request.output_dir, &e)))?;
      let final_path = request.output_dir.join(format!("{stem}.pkg"));
-     let partial = request.output_dir.join(format!("{stem}.pkg.partial"));
-@@ -667,41 +1037,109 @@ fn build_mode(
+@@ -807,46 +1212,154 @@ fn build_mode(
              partial.display()
          ));
      }
@@ -566,7 +663,8 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 +        .read(true)
 +        .write(true)
 +        .create_new(true)
-+        .open(&partial)?;
++        .open(&partial)
++        .map_err(|e| crate::Error::Format(crate::finish::write_error(&partial, &e)))?;
      // The `.partial` goes on every way out but success: a write or verify error, a failed
      // rename, a cancel, a panic. It is armed only once this build has created it.
 -    let mut leftover = Leftover(None);
@@ -581,32 +679,58 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 +        mode,
 +    )?;
 +    drop(file);
-+    let report = verify_written(&prepared, &partial, progress, control)?;
-+    if final_path.exists() {
-+        return format_err(format!(
-+            "output appeared during conversion: {}",
-+            final_path.display()
-+        ));
++    let warnings = written.warnings(&prepared, progress);
++    let report = match verify_written(&prepared, &partial, progress, control) {
++        Ok(report) => report,
++        Err(e) => {
++            // Stopped by the user: the package goes, as it does when the write is stopped. A
++            // read-back that could not run (a read error, say) proves nothing against a package
++            // that took hours to write: it is kept, to be checked again (#1002).
++            let stopped = control
++                .cancel
++                .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
++            if !stopped && verify::written_in_full(&partial) {
++                leftover.keep();
++                return format_err(format!(
++                    "the package was written but could not be checked ({e}). It is kept as {}: \
++                     check it again on the Convert screen",
++                    partial.display()
++                ));
++            }
++            return Err(e);
++        }
++    };
++    if !report.ok() {
++        return format_err(format!("the built package failed verification:\n{report}"));
 +    }
 +    // Written and verified: from here the `.partial` is never removed. A rename that still
-+    // fails after its retries leaves it for the user to rename.
++    // fails after its retries leaves it for the user to rename, and so does a file that took
++    // the name while the package was being made (hours of work are not thrown away for it).
 +    leftover.keep();
++    if final_path.exists() {
++        return format_err(crate::finish::kept_message(
++            &partial,
++            &final_path,
++            &"a file with that name appeared during the conversion",
++        ));
++    }
 +    if let Err(e) = crate::finish::rename(&partial, &final_path) {
 +        return format_err(crate::finish::kept_message(&partial, &final_path, &e));
 +    }
 +    let size = std::fs::metadata(&final_path)?.len();
-+    debug_assert_eq!(size, written);
++    debug_assert_eq!(size, written.size);
 +    progress("done");
 +    Ok(BuildReport {
 +        path: final_path,
 +        size,
 +        content_id: prepared.content_id,
 +        verify: report,
-+        warnings: prepared.warnings,
++        warnings,
++        layout_index: written.layout_index,
 +    })
 +}
 +
-+/// Read the package at `path` back and require every check to pass.
++/// Read the package at `path` back; the caller requires `report.ok()`.
 +fn verify_written(
 +    prepared: &Prepared,
 +    path: &Path,
@@ -629,20 +753,37 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 +        }
 +    };
 +    // Stop ends the read-back as it does the write (a 155 GB package takes minutes to check).
-+    let report = verify::verify_streaming_controlled(
++    verify::verify_streaming_controlled(
 +        path,
 +        &prepared.request.passcode,
 +        control.sample,
 +        control.cancel,
 +        &mut verify_bytes,
-+    )?;
-+    if !report.ok() {
-+        return format_err(format!("the built package failed verification:\n{report}"));
-+    }
-+    Ok(report)
++    )
 +}
 +
-+/// Write the package into `out` (empty, readable and writable) and return its length.
++/// What [`write_mode`] wrote.
++struct Written {
++    size: u64,
++    /// `naps_pkg_layout.dat`'s length (see [`BuildReport::layout_index`]).
++    layout_index: u64,
++    /// Size notes (older firmware, layout index) that don't stop the build.
++    notes: Vec<String>,
++}
++
++impl Written {
++    /// The prepared warnings and the size notes, each note logged as a warning.
++    fn warnings(&self, prepared: &Prepared, progress: &mut dyn FnMut(&str)) -> Vec<String> {
++        let mut warnings = prepared.warnings.clone();
++        for note in &self.notes {
++            progress(&format!("warning: {note}"));
++            warnings.push(note.clone());
++        }
++        warnings
++    }
++}
++
++/// Write the package into `out` (empty, readable and writable).
 +fn write_mode(
 +    prepared: &Prepared,
 +    tree: &mut dyn source::SourceTree,
@@ -651,7 +792,7 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 +    progress: &mut dyn FnMut(&str),
 +    control: &mut BuildControl,
 +    mode: Mode,
-+) -> Result<u64> {
++) -> Result<Written> {
 +    let request = &prepared.request;
 +    let plan = &prepared.plan;
 +    let content_id = prepared.content_id.as_str();
@@ -659,6 +800,7 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 +    let content_version = prepared.content_version;
 +    let (time, seed) = (prepared.time, prepared.seed);
 +    let cancelled = || crate::workshop::checkpoint_opt(control.cancel);
++    let mut notes: Vec<String> = Vec::new();
  
      let written = match mode {
          Mode::Streaming => {
@@ -667,7 +809,8 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 -                .read(true)
 -                .write(true)
 -                .create_new(true)
--                .open(&partial)?;
+-                .open(&partial)
+-                .map_err(|e| crate::Error::Format(crate::finish::write_error(&partial, &e)))?;
 -            leftover.0 = Some(partial.clone());
              let mut read_range = |path: &str, offset: u64, len: usize| -> Result<Vec<u8>> {
 -                if !sizes.contains_key(path) {
@@ -682,6 +825,10 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 -                    let at = (offset as usize).min(param_json.len());
 -                    return Ok(param_json[at..(at + len).min(param_json.len())].to_vec());
 -                }
+-                if placeholder_paths.contains(path) {
+-                    let left = crate::playgo::PLACEHOLDER_LEN.saturating_sub(offset);
+-                    return Ok(vec![0u8; (len as u64).min(left) as usize]);
+-                }
 -                if let Some(bytes) = generated.get(path) {
 -                    let at = (offset as usize).min(bytes.len());
 -                    return Ok(bytes[at..(at + len).min(bytes.len())].to_vec());
@@ -695,9 +842,18 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
              };
              let mut bytes = |done: u64, total: u64| {
                  if let Some(f) = control.bytes.as_deref_mut() {
-@@ -721,20 +1159,20 @@ fn build_mode(
-             let idle = std::sync::atomic::AtomicBool::new(false);
-             let cancel = control.cancel.unwrap_or(&idle);
+@@ -868,7 +1381,7 @@ fn build_mode(
+             // The package's size once compressed, exactly: the last word on whether it fits.
+             let found = std::cell::RefCell::new(Vec::<String>::new());
+             let size_check = |package: u64, index: u64| -> Result<()> {
+-                let fit = fit_of(package, false);
++                let fit = prepared.fit(package, false);
+                 if let Some(refusal) = fit.refusal {
+                     return format_err(refusal);
+                 }
+@@ -877,20 +1390,20 @@ fn build_mode(
+                 Ok(())
+             };
              let stream_request = stream::StreamRequest {
 -                plan: &plan,
 +                plan,
@@ -713,24 +869,26 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 -                icon_png,
 -                icon_dds,
 -                extras,
+-                playgo_chunks,
+-                kraken_spool: request.kraken.then(|| spool_for(&partial)),
 +                icon_png: prepared.icon_png.clone(),
 +                icon_dds: prepared.icon_dds.clone(),
 +                extras: prepared.extras.clone(),
-                 playgo_chunks: request.playgo_chunks,
--                kraken_spool: request.kraken.then(|| spool_for(&partial)),
++                playgo_chunks: prepared.playgo_chunks,
 +                kraken_spool: request.kraken.then(|| spool_for(out_path)),
                  level: request.level,
                  metadata_codec: request.metadata_codec,
-             };
-@@ -743,18 +1181,19 @@ fn build_mode(
-                 Some(stream::KrakenSpool::File(spool)) => Some(spool.clone()),
+                 size_check: Some(&size_check),
+@@ -901,7 +1414,7 @@ fn build_mode(
                  _ => None,
              });
--            stream::write_package(&mut file, &stream_request, &mut read_range, &mut p, cancel)?.size
-+            stream::write_package(out, &stream_request, &mut read_range, &mut p, cancel)?.size
+             let streamed =
+-                stream::write_package(&mut file, &stream_request, &mut read_range, &mut p, cancel)?;
++                stream::write_package(out, &stream_request, &mut read_range, &mut p, cancel)?;
+             notes.extend(found.into_inner());
+             (streamed.size, streamed.layout_index)
          }
-         Mode::InMemory => {
-             if cancelled() {
+@@ -910,12 +1423,12 @@ fn build_mode(
                  return format_err("the build was cancelled");
              }
              let mut read = |path: &str| -> Result<Vec<u8>> {
@@ -739,6 +897,7 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
                      Some(0) => Ok(Vec::new()),
 -                    Some(_) if path == "sce_sys/param.json" => Ok(param_json.clone()),
 -                    Some(_) if generated.contains_key(path) => Ok(generated[path].clone()),
+-                    Some(&size) if placeholder_paths.contains(path) => Ok(vec![0u8; size as usize]),
 -                    Some(&size) => match repairs.get(path) {
 +                    Some(&size) if prepared.generated_bytes(path).is_some() => {
 +                        prepared.read_range(&mut *tree, path, 0, size as usize)
@@ -747,7 +906,7 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
                          Some((repair, original)) => {
                              let mut read = |o: u64, l: usize| tree.read_range(path, o, l);
                              repair.read(*original, 0, size as usize, &mut read)
-@@ -770,7 +1209,7 @@ fn build_mode(
+@@ -931,7 +1444,7 @@ fn build_mode(
              enter(control, Stage::Write);
              progress("writing the inner image");
              let inner = inner::write_with(
@@ -756,7 +915,7 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
                  &request.passcode,
                  &mut read,
                  crate::stream::image_time(request.image_mode, time),
-@@ -793,7 +1232,7 @@ fn build_mode(
+@@ -954,7 +1467,7 @@ fn build_mode(
                  &naps,
                  seed,
                  request.image_mode,
@@ -765,16 +924,18 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
                  &request.passcode,
                  crate::stream::image_time(request.image_mode, time),
              )?;
-@@ -820,17 +1259,17 @@ fn build_mode(
+@@ -980,14 +1493,18 @@ fn build_mode(
+ 
              progress("writing the container");
              let outer_size = outer.image.len() as u64;
-             let playgo = crate::playgo::build(
--                &content_id,
+-            let playgo =
+-                crate::playgo::build(&content_id, &plan.mount_files(), cnt_offset, playgo_chunks)?;
++            let playgo = crate::playgo::build(
 +                content_id,
-                 &plan.mount_files(),
-                 cnt_offset,
-                 request.playgo_chunks,
-             )?;
++                &plan.mount_files(),
++                cnt_offset,
++                prepared.playgo_chunks,
++            )?;
              let cnt = cnt_write::write(&CntParams {
 -                content_id: &content_id,
 -                param_json: &param_json,
@@ -789,7 +950,7 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
                  playgo_chunk: &playgo.chunk_dat,
                  playgo_hash_table: &playgo.hash_table,
                  playgo_ficm: &playgo.ficm,
-@@ -841,10 +1280,10 @@ fn build_mode(
+@@ -998,10 +1515,10 @@ fn build_mode(
                  cnt_offset,
                  seed,
                  passcode: &request.passcode,
@@ -802,7 +963,7 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
                  inner_size,
              })?;
  
-@@ -872,9 +1311,9 @@ fn build_mode(
+@@ -1029,9 +1546,9 @@ fn build_mode(
              let sb_at = outer.superblock_block as usize * BLOCK as usize;
              let manifest = pfsimage::build(&pfsimage::ManifestParams {
                  facts: &cnt.facts,
@@ -815,7 +976,7 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
                  content_version,
                  cnt_offset,
                  si_offset: cnt_offset + cnt.facts.container_size,
-@@ -886,7 +1325,7 @@ fn build_mode(
+@@ -1043,7 +1560,7 @@ fn build_mode(
                  playgo: &playgo,
                  outer: &outer_layout,
                  naps_len: naps.len() as u64,
@@ -824,7 +985,7 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
              });
              let members = vec![
                  ("common/etc/naps_meta_18.dat".to_string(), meta_18),
-@@ -905,12 +1344,8 @@ fn build_mode(
+@@ -1062,13 +1579,8 @@ fn build_mode(
  
              progress("writing the package");
              {
@@ -832,17 +993,29 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 -                let mut out = std::fs::OpenOptions::new()
 -                    .write(true)
 -                    .create_new(true)
--                    .open(&partial)?;
+-                    .open(&partial)
+-                    .map_err(|e| crate::Error::Format(crate::finish::write_error(&partial, &e)))?;
 -                leftover.0 = Some(partial.clone());
 +                use std::io::{Seek, Write};
 +                out.seek(std::io::SeekFrom::Start(0))?;
                  out.write_all(&fih)?;
                  out.write_all(&outer.image)?;
                  out.write_all(&cnt.bytes)?;
-@@ -920,55 +1355,7 @@ fn build_mode(
-             cnt_offset + cnt.bytes.len() as u64 + si.len() as u64
+@@ -1076,86 +1588,15 @@ fn build_mode(
+                 out.sync_all()?;
+             }
+             let total = cnt_offset + cnt.bytes.len() as u64 + si.len() as u64;
+-            notes.extend(fit_of(total, false).note);
++            notes.extend(prepared.fit(total, false).note);
+             notes.extend(package_limit::index_note(naps.len() as u64));
+             (total, naps.len() as u64)
          }
      };
+-    let (written, layout_index) = written;
+-    for note in notes {
+-        progress(&format!("warning: {note}"));
+-        warnings.push(note);
+-    }
 -
 -    enter(control, Stage::Verify);
 -    match control.sample {
@@ -860,25 +1033,46 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 -        }
 -    };
 -    // Stop ends the read-back as it does the write (a 155 GB package takes minutes to check).
--    let report = verify::verify_streaming_controlled(
+-    let report = match verify::verify_streaming_controlled(
 -        &partial,
 -        &request.passcode,
 -        control.sample,
 -        control.cancel,
 -        &mut verify_bytes,
--    )?;
+-    ) {
+-        Ok(report) => report,
+-        Err(e) => {
+-            // Stopped by the user: the package goes, as it does when the write is stopped. A
+-            // read-back that could not run (a read error, say) proves nothing against a package
+-            // that took hours to write: it is kept, to be checked again (#1002).
+-            let stopped = control
+-                .cancel
+-                .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+-            if !stopped && verify::written_in_full(&partial) {
+-                leftover.keep();
+-                return format_err(format!(
+-                    "the package was written but could not be checked ({e}). It is kept as {}: \
+-                     check it again on the Convert screen",
+-                    partial.display()
+-                ));
+-            }
+-            return Err(e);
+-        }
+-    };
 -    if !report.ok() {
 -        return format_err(format!("the built package failed verification:\n{report}"));
 -    }
+-    // Written and verified: from here the `.partial` is never removed. A rename that still
+-    // fails after its retries leaves it for the user to rename, and so does a file that took
+-    // the name while the package was being made (hours of work are not thrown away for it).
+-    leftover.keep();
 -    if final_path.exists() {
--        return format_err(format!(
--            "output appeared during conversion: {}",
--            final_path.display()
+-        return format_err(crate::finish::kept_message(
+-            &partial,
+-            &final_path,
+-            &"a file with that name appeared during the conversion",
 -        ));
 -    }
--    // Written and verified: from here the `.partial` is never removed. A rename that still
--    // fails after its retries leaves it for the user to rename.
--    leftover.keep();
 -    if let Err(e) = crate::finish::rename(&partial, &final_path) {
 -        return format_err(crate::finish::kept_message(&partial, &final_path, &e));
 -    }
@@ -891,13 +1085,16 @@ index 977725c0df4b1077ffb4a25d92374a7fab9119d8..da41c6f91ca5e2e93417209b3d1867df
 -        content_id,
 -        verify: report,
 -        warnings,
--    })
-+    Ok(written)
+-        layout_index,
++    Ok(Written {
++        size: written.0,
++        layout_index: written.1,
++        notes,
+     })
  }
  
- /// The package's size before it is written: the header block, the outer image the layout
 diff --git a/ps5upload-fpkg/src/source.rs b/ps5upload-fpkg/src/source.rs
-index b20bf7ebd5c73a713c3d3a1cac521f697c53976d..cb3ea8d173b4626e8ea1c420c17967b4919332dd 100644
+index bddf2caada1406507650899001d58de8f7d581bb..d37d435bf754d957f8ec7d07181c67fffa2de2ac 100644
 --- a/ps5upload-fpkg/src/source.rs
 +++ b/ps5upload-fpkg/src/source.rs
 @@ -17,8 +17,9 @@ pub const MAX_PARAM_BYTES: u64 = 4 << 20;
@@ -912,21 +1109,21 @@ index b20bf7ebd5c73a713c3d3a1cac521f697c53976d..cb3ea8d173b4626e8ea1c420c17967b4
  
  /// The whole of a file that is known to be small, refused when the tree lists it as larger than
  /// `cap`. A tree's sizes are the image's own claims: a crafted image that lists a terabyte
-@@ -1924,6 +1925,8 @@ mod tests {
+@@ -2156,6 +2157,8 @@ mod tests {
          send::<crate::exfat::ExFatSource>();
          send::<crate::ufs2_source::Ufs2Source>();
          send::<Box<dyn SourceTree>>();
 +        // And a prepared build, which goes with its tree.
 +        send::<crate::build::Prepared>();
  
-         let dir = std::env::temp_dir().join(format!("fpkg-send-{}", std::process::id()));
+         let dir = crate::test_tmp::temp_path(format!("fpkg-send-{}", std::process::id()));
          std::fs::create_dir_all(&dir).unwrap();
 diff --git a/ps5upload-fpkg/tests/prepared.rs b/ps5upload-fpkg/tests/prepared.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f6cc99e99ecf91e040bae29c264ce30f942b9bc9
+index 0000000000000000000000000000000000000000..decb3edcf2e58615bf17bfd84363aaf2c3d9e242
 --- /dev/null
 +++ b/ps5upload-fpkg/tests/prepared.rs
-@@ -0,0 +1,460 @@
+@@ -0,0 +1,464 @@
 +//! `prepare` and `write_package`: a build from an open source tree into a file the caller owns,
 +//! and the effective manifest that says what the package carries.
 +
@@ -1059,6 +1256,10 @@ index 0000000000000000000000000000000000000000..f6cc99e99ecf91e040bae29c264ce30f
 +        96
 +    );
 +    assert!(prepared.generated_bytes("eboot.bin").is_none());
++    // The PlayGo placeholders are generated files, checked against the image below.
++    assert!(prepared.manifest().iter().any(|e| {
++        ps5upload_fpkg::playgo::is_placeholder(&e.path) && e.origin == Origin::Generated
++    }));
 +    // The stale leftover is left out, and so is the artwork the container carries instead.
 +    assert_eq!(origin("sce_sys/playgo-chunk.dat"), None);
 +    assert_eq!(origin("sce_sys/icon0.png"), None);

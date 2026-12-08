@@ -268,8 +268,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   only there), `check-shoulders` (`shoulders.ts`: L2/R2 keys, tab order), `check-peers` (`peers.ts`: saved
   devices' names in paths and backend text), `smoke`); run by hand (`node scripts/<name>.mjs`; no npm
   script, not in CI).
-- `vendor/ps5upload-{fpkg,pkg}`: ps5upload v12.6.30 crates (readers, FPKG builder, verify) plus a
-  local patch series in `vendor/patches/`; see `vendor/README.md`. Edition 2021 on purpose.
+- `vendor/ps5upload-{fpkg,pkg}`: ps5upload v13.1.18 crates (readers, FPKG builder, verify) plus a
+  local patch series in `vendor/patches/` (`vendor/test-support/test_tmp.rs`, upstream's, for their tests); see `vendor/README.md`. Edition 2021 on purpose.
   `vendor/lzma-rust2`: crates.io 0.22.0 + patch 0021 (bounded multithreaded LZMA2 decode, which
   `sevenz.rs` sizes per block by dictionary and largest run), via `[patch.crates-io]`, excluded
   from the workspace.
@@ -1491,23 +1491,26 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   checks each record against the pack manifest by file id, and a zstd-packed source's index lists files that are
   inside its packs (upstream's `source::packed_kind`). So a plain `.pkg` of an unpacked AMPR title leaves out the
   old index, journal, logs and the runtime (the fpkg exception; `lz4::plain`). Vendor patch 0026 (Drakmor's
-  sdk-fpkg279-fix15, issue #90; by user decision): `fakelib/libScePlayGo.sprx` and `sce_sys/lem_notification.dat`
-  left out; `sdkVersion` 0 filled from eboot.bin's `.sceversion` records, `requiredSystemSoftwareVersion` raised
+  sdk-fpkg279-fix15, issue #90; by user decision): `sce_sys/lem_notification.dat` left out; `sdkVersion` 0 filled from eboot.bin's `.sceversion` records, `requiredSystemSoftwareVersion` raised
   unless a firmware is requested (core's preflight note shows the raised one).
-  PlayGo chunks (issue #87, vendor patches 0027, 0028): the larger of the source's own `sce_sys/playgo-chunk.dat`
-  count and the highest chunk id its `playgo-chunkdefs.xml` / `titlechunks.json` name + 1 (at most 255, and no
-  more than the image's 64 KiB units), as equal slices; else 1; a `warning:` line when the package gets fewer than
-  the game uses; every chunk initial in the scenario. A game asking PlayGo about a
-  chunk id the package lacks waits forever. ponytail: files aren't put back in their original chunks (fix15's
-  hash-table remap), the source's chunk labels and language masks aren't carried.
+  `fakelib/libScePlayGo.sprx` is kept whatever it is (issues #90/#102: without drakmor's pgo_stub some games
+  don't start), one log line `fpkg: keeping fakelib/libScePlayGo.sprx (pgo_stub)` or `(not a known stub)`
+  (`backport::playgo_line`, the emulator markers).
+  PlayGo chunks (issue #87, vendor patch 0027): upstream's count (the source's `sce_sys/playgo-chunk.dat`,
+  the Unreal pakchunk files' highest N + 1) raised by the highest chunk id its `playgo-chunkdefs.xml` /
+  `titlechunks.json` name + 1, at most 255 and no more than the image's 64 KiB units, as equal slices; a
+  `warning:` line when the package gets fewer than the game uses; every chunk initial in the scenario. No 100-chunk
+  floor and no 1 MiB placeholder files (upstream's #1122; `BuildRequest::production` sets `playgo_placeholders`
+  off). A game asking PlayGo about a chunk id the package lacks waits forever. ponytail: files aren't put back in
+  their original chunks (fix15's hash-table remap), the source's chunk labels aren't carried.
   A source without `eboot.bin` is built, not refused (vendor patch 0019; its content class: above).
-  Vendor patch 0025 (by user request): dumper and tool leftovers left out (`entitlements.txt`,
-  `entitlement_key.dat`, `decrypted/`, `.gp5-assets/`, `playgo-languages/`, `*/saved/config/*/*.ini`); the
-  generated `playgo-scenario.json` lists the game's own languages (upstream: its `playgo-scenario.json`, log
-  `languages as the game declares them: ...`), else those its `playgo-chunk.dat`'s chunk masks narrow to; past
-  level 2 the size class is level 3 (`attributePub` 4 + `kernel.appSizeInGib` 256..320; ponytail: not yet seen
-  installing); `warning:` log lines for a content ID off the PS5 pattern, a presentation PNG in the wrong color
-  mode and a UDS `.ucp` that is sealed or has a stale SHA-1 digest.
+  Vendor patch 0025: `*/saved/config/*/*.ini` left out, past level 2 the size class is level 3 (`attributePub` 4 +
+  `kernel.appSizeInGib` 256..320; ponytail: not yet seen installing), and `warning:` log lines for a content ID off
+  the PS5 pattern, a presentation PNG in the wrong color mode and a UDS `.ucp` that is sealed or has a stale SHA-1
+  digest. The other leftovers left out (`entitlements.txt`, `entitlement_key.dat`, `decrypted/`, `.gp5-assets/`,
+  `playgo-languages/`) and the generated `playgo-scenario.json` listing the game's own languages (log
+  `languages as the game declares them: ...`, else those its `playgo-chunk.dat`'s chunk masks narrow to) are
+  upstream's since v13.1.18.
 - The UI names formats without the dot (`ffpkg`, `exfat`, `ffpfs`, `ffpfsc`, `FPKG`; `KIND_LABEL` in
   `common.tsx`), and the pack formats ZSTD and LZ4 in capitals (by user decision, every language; ids,
   request fields, file names like `ampr_zstd.index` and CLI flags stay lowercase; older lines here still write `zstd`), and in running text in bold (`Prose`); paths and file names keep the extension. The debug

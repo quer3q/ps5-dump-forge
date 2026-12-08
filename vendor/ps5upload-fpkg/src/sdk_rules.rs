@@ -11,9 +11,13 @@
 //!   renders, `about/right.sprx`, `keystone`, `pfs-version.dat`, `ext_info.dat`); this
 //!   builder regenerates none of those, so it keeps the source's copies — except
 //!   `ext_info.dat`, a stale sidecar of the original package that working builds leave out. The same goes for
-//!   `fakelib/libSceAmpr.sprx`, which the kit strips: in a backported game it is APR Emu's
-//!   emulation library, and the title needs it to run on older firmware. A root
-//!   `fakelib/libScePlayGo.sprx` (a PlayGo emulator) is left out, as the kit does.
+//!   `ampr_emu.index` and `fakelib/libSceAmpr.sprx` / `libScePlayGo.sprx`, which the kit
+//!   strips: in a backported game they are APR Emu's file index and emulation library, and
+//!   the title needs them to run on older firmware.
+//! - **What a run left behind.** An Unreal Engine game run from a writable folder writes a
+//!   `Saved` tree next to its content (`Engine/Saved/`, `<Project>/Saved/`: config, logs,
+//!   crash reports), and a dump carries it. The kit leaves those trees out, files and empty
+//!   folders alike; packaged, the game would read that stale state from a read-only mount.
 //! - **Size class.** `attributePub` declares which large-package level a title needs, and
 //!   `kernel.addcontMountLevel` has to be compatible with it. The level is chosen from the
 //!   unpacked size with a safety allowance, exactly as the kit chooses it.
@@ -48,9 +52,10 @@ const GENERATED_SCE_SYS_FILES: &[&str] = &[
     "origin-relocinfo.dat",
     "target-relocinfo.dat",
 ];
-/// Top-level trees the publishing tools reserve, and the leftovers of other tools: host-side
+/// Top-level trees the publishing tools reserve, and other tools' leftovers: host-side
 /// decryption copies (`decrypted/`), a GP5 generator's generated inputs (`.gp5-assets/`) and the
 /// placeholder per-language payloads it packages (`playgo-languages/`, 1 MiB of zeros each).
+/// The leftovers' list is adapted from PS5 Dump Forge.
 const GENERATED_ROOT_DIRECTORIES: &[&str] = &[
     "sce_suppl",
     "sce_sc",
@@ -58,7 +63,8 @@ const GENERATED_ROOT_DIRECTORIES: &[&str] = &[
     ".gp5-assets",
     "playgo-languages",
 ];
-/// Root files a dumper writes beside the content (pfsdump's entitlement records).
+/// Root files a dumper writes beside the game: its entitlement records, the dumping user's own
+/// and no part of the game.
 const DUMPER_ROOT_FILES: &[&str] = &["entitlements.txt", "entitlement_key.dat"];
 /// Build-project files that sometimes sit in a game folder.
 const PROJECT_SUFFIXES: &[&str] = &[".gp4", ".gp5", ".esbak"];
@@ -75,16 +81,14 @@ pub fn excluded(path: &str) -> Option<&'static str> {
         return Some("build-project file");
     }
     if parts.len() == 1 && DUMPER_ROOT_FILES.contains(&parts[0]) {
-        return Some("dumper entitlement record");
+        return Some("a dumper's entitlement record");
     }
-    // `*/saved/config/*/*.ini`: an Unreal game's runtime settings, written while it ran.
+    // `*/saved/config/*/*.ini`: an Unreal game's runtime settings, written while it ran (also
+    // where `is_unreal_game` sees no Unreal game).
     if let Some(at) = lower.find("/saved/config/") {
         if lower[at + "/saved/config/".len()..].contains('/') && lower.ends_with(".ini") {
             return Some("runtime settings the game wrote");
         }
-    }
-    if lower == "fakelib/libsceplaygo.sprx" {
-        return Some("PlayGo emulator: a package has the console's own PlayGo");
     }
     if lower.ends_with(".playgo-scenario.json") {
         return Some("build-project scenario sidecar");
@@ -94,6 +98,52 @@ pub fn excluded(path: &str) -> Option<&'static str> {
     }
     if parts[0] == "sce_sys" && lower.ends_with(".auth_info") {
         return Some("decryption sidecar from an extraction");
+    }
+    None
+}
+
+/// Whether the source is an Unreal Engine game: it has `<Project>/Content/Paks/*.pak`
+/// (or `.utoc` / `.ucas`). Only then are its `Saved` folders a run's leftovers.
+pub fn is_unreal_game<'a>(paths: impl IntoIterator<Item = &'a str>) -> bool {
+    paths.into_iter().any(|path| {
+        let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+        parts.len() == 4
+            && parts[1].eq_ignore_ascii_case("content")
+            && parts[2].eq_ignore_ascii_case("paks")
+            && parts[3].rsplit_once('.').is_some_and(|(_, ext)| {
+                matches!(ext.to_ascii_lowercase().as_str(), "pak" | "utoc" | "ucas")
+            })
+    })
+}
+
+/// Why `path` (source-relative, `/`-separated, a file or a directory) of an Unreal Engine game
+/// (see [`is_unreal_game`]) stays out: it is in a `Saved` folder one level below the root
+/// (`Engine/Saved/...`, `<Project>/Saved/...`), which is what running the game from a writable
+/// folder leaves behind (config, logs, crash reports). Packaged, the game reads that stale state
+/// from a read-only mount; It Takes Two hung at its title screen with only these empty folders
+/// in its package. Unreal never puts game content in `Saved`. A game that isn't Unreal keeps
+/// every folder of that name.
+pub fn unreal_saved(path: &str) -> Option<&'static str> {
+    let mut parts = path.trim_matches('/').split('/');
+    let (Some(top), Some(second)) = (parts.next(), parts.next()) else {
+        return None;
+    };
+    if !top.is_empty()
+        && !top.eq_ignore_ascii_case("sce_sys")
+        && second.eq_ignore_ascii_case("saved")
+    {
+        return Some("Unreal Saved folder left by a run");
+    }
+    // Deeper down (a plugin's own `Saved`), only the runtime config a run writes:
+    // `<dir>/Saved/Config/<platform>/*.ini`.
+    let lower = path.to_ascii_lowercase();
+    let parts: Vec<&str> = lower.trim_matches('/').split('/').collect();
+    if lower.ends_with(".ini") {
+        if let Some(at) = parts.iter().position(|p| *p == "saved") {
+            if at >= 1 && parts.get(at + 1) == Some(&"config") && parts.len() >= at + 4 {
+                return Some("Unreal runtime config written by a run");
+            }
+        }
     }
     None
 }
@@ -121,8 +171,7 @@ pub struct SizeClass {
 }
 
 /// Choose the smallest level that fits `unpacked` bytes in `files` files, keeping the
-/// highest add-on mount level the estimate allows. Level 2 is the ceiling: past it the
-/// estimate is only an estimate, so the largest class is declared and the build goes on.
+/// highest add-on mount level the estimate allows. Past level 2 it is level 3.
 pub fn choose_size_class(unpacked: u64, files: u64, mount_level: u8) -> Result<SizeClass, String> {
     if mount_level > 2 {
         return Err(format!(
@@ -188,7 +237,6 @@ fn set_app_size(param_json: &[u8], gib: u64) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The byte span of the number value of the first `key` in `text`.
 /// A PS5 content id: `XX0000-XXXX00000_00-` and 16 letters or digits.
 fn content_id_ok(id: &str) -> bool {
     let b = id.as_bytes();
@@ -292,6 +340,7 @@ pub(crate) fn notes(content_id: &str, tree: &mut dyn source::SourceTree) -> Vec<
     out
 }
 
+/// The byte span of the number value of the first `key` in `text`.
 fn number_value_span(text: &str, key: &str) -> Option<(usize, usize)> {
     let at = text.find(key)? + key.len();
     let colon = at + text[at..].find(':')? + 1;
@@ -406,12 +455,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unreal_saved_folders_are_excluded() {
+        for p in [
+            "engine/saved/config/ps5",
+            "Nuts/Saved/Logs/x.log",
+            "game/saved",
+            "nuts/saved/",
+            "engine/saved/config/ps5/manifest.ini",
+            "Engine/Saved/Config/PS5/Engine.ini",
+            "nuts/plugins/x/saved/config/ps5/a.ini",
+        ] {
+            assert!(unreal_saved(p).is_some(), "{p}");
+        }
+        for p in [
+            "saved/x.bin",
+            "nuts/content/saved/x.uasset",
+            "sce_sys/saved/x",
+            "nuts/savedgames/x",
+            "engine/config/basegame.ini",
+            "nuts/plugins/x/saved/data.bin",
+        ] {
+            assert!(unreal_saved(p).is_none(), "{p}");
+        }
+        // Not a general rule: a game that isn't Unreal keeps its `Saved` folders.
+        assert!(excluded("data/Saved/defaults.bin").is_none());
+        // Its runtime config is left out anywhere (`excluded`'s own rule).
+        assert!(excluded("nuts/saved/config/ps5/engine.ini").is_some());
+        assert!(excluded("Game/Saved/Config/Engine.ini").is_none());
+    }
+
+    #[test]
+    fn only_an_unreal_game_is_unreal() {
+        assert!(is_unreal_game([
+            "eboot.bin",
+            "Nuts/Content/Paks/pakchunk0-ps5.pak"
+        ]));
+        assert!(is_unreal_game(["Game/content/paks/global.utoc"]));
+        assert!(!is_unreal_game(["eboot.bin", "data/Saved/defaults.bin"]));
+        assert!(!is_unreal_game(["Nuts/Content/Paks/sub/x.pak", "x.pak"]));
+    }
+
+    #[test]
     fn leftovers_are_excluded_and_game_files_are_kept() {
         for p in [
             "sce_sys/param.sfo",
             "sce_sys/playgo-chunk.dat",
             "sce_sys/lem_notification.dat",
-            "fakelib/libSCEPlayGo.sprx",
             "sce_sys/license.dat",
             "sce_sys/target-deltainfo.dat",
             "sce_sys/eboot.bin.auth_info",
@@ -419,11 +508,10 @@ mod tests {
             "sce_sc/keys/a",
             "game.gp5",
             "entitlements.txt",
-            "entitlement_key.dat",
+            "Entitlement_Key.dat",
             "decrypted/eboot.bin",
             "playgo-languages/01-en-US.bin",
             ".gp5-assets/x/sce_sys/param.json",
-            "Game/Saved/Config/WindowsNoEditor/Engine.ini",
         ] {
             assert!(excluded(p).is_some(), "{p}");
         }
@@ -437,16 +525,16 @@ mod tests {
             "sce_sys/nptitle.dat",
             "sce_sys/trophy2/trophy00.ucp",
             "fakelib/libSceAgc.sprx",
-            // APR Emu's library: a backported title needs it.
+            // APR Emu's library and index: a backported title needs both.
             "fakelib/libSceAmpr.sprx",
-            "fakelib2/libScePlayGo.sprx",
+            "fakelib/libScePlayGo.sprx",
             "ampr_emu.index",
             "data/sce_sys/param.sfo",
             "data/ampr_emu.index",
+            // Only at the root: a game's own files of these names stay.
             "data/entitlements.txt",
-            "Game/Config/DefaultEngine.ini",
-            "Game/Saved/Config/Engine.ini",
-            "dlc_emu.ini",
+            "data/decrypted/a.bin",
+            "decrypted",
         ] {
             assert!(excluded(p).is_none(), "{p}");
         }

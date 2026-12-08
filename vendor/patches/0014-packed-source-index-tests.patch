@@ -1,8 +1,8 @@
 diff --git a/ps5upload-fpkg/tests/prepared.rs b/ps5upload-fpkg/tests/prepared.rs
-index 3e0a31a892bdd5f1e2aeae255f56d397c4d09790..9d1bb91747224a2e383637a2a8766e8f2ffe2b2b 100644
+index d06ae42e25c5d065566331b143f0698ba260f430..13bcaab11d9b00a3d8f05b36992d5d178a076291 100644
 --- a/ps5upload-fpkg/tests/prepared.rs
 +++ b/ps5upload-fpkg/tests/prepared.rs
-@@ -493,6 +493,172 @@ fn a_dumps_own_ampr_index_is_generated_anew() {
+@@ -503,6 +503,172 @@ fn a_dumps_own_ampr_index_is_generated_anew() {
      assert!(prepared.log().iter().any(|l| l.contains("regenerating")));
  }
  

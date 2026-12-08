@@ -1,9 +1,9 @@
 diff --git a/ps5upload-fpkg/src/kraken_image.rs b/ps5upload-fpkg/src/kraken_image.rs
-index d0443f92e45ef12c08af3550e3f40c50458874a2..32c4a817c0de1328a8c9d5a3f32dde36dab1dfc5 100644
+index 017ba049e05eff6bf52780b1da63b86f93490ad6..a102c4936870add31354a7d75453d0111c2fbbcf 100644
 --- a/ps5upload-fpkg/src/kraken_image.rs
 +++ b/ps5upload-fpkg/src/kraken_image.rs
-@@ -222,6 +222,34 @@ fn pipeline_local<T: Send, U: Send>(
-     })
+@@ -270,6 +270,34 @@ fn is_placeholder(t: &Todo) -> bool {
+     )
  }
  
 +/// Blocks queued for [`hash_files`]: at most 32 × 256 KiB in memory.
@@ -37,7 +37,7 @@ index d0443f92e45ef12c08af3550e3f40c50458874a2..32c4a817c0de1328a8c9d5a3f32dde36
  /// Compress the image described by `plan` into `spool` from byte `base` on. `read` fetches a byte range of a source
  /// file, `metadata` is the metadata region's logical bytes and `keystone` the generated one.
  #[allow(clippy::too_many_arguments)]
-@@ -250,11 +278,17 @@ pub fn compress(
+@@ -298,13 +326,19 @@ pub fn compress(
      let mut blocks: Vec<StoredBlock> = Vec::new();
      let mut cursor = 0u64;
      let files = plan.afid_order.len();
@@ -46,6 +46,8 @@ index d0443f92e45ef12c08af3550e3f40c50458874a2..32c4a817c0de1328a8c9d5a3f32dde36
 -    let mut open: Option<(usize, Hasher)> = None;
 +    let mut last: Option<usize> = None;
      let mut done = 0u64;
+     // Whether the last block stored was a PlayGo placeholder's.
+     let mut in_placeholder = false;
 -    pipeline_local(
 +    // Each file's SHA3 runs on a thread of its own, fed its blocks in order, so the thread that
 +    // reads the source and keeps the pool fed does not also take it (~40% of its time). A panic
@@ -58,9 +60,9 @@ index d0443f92e45ef12c08af3550e3f40c50458874a2..32c4a817c0de1328a8c9d5a3f32dde36
          threads.max(1),
          || {
              let Some(t) = next.next() else {
-@@ -321,16 +355,13 @@ pub fn compress(
-             // Everything is stored back to back, so the stored position never jumps and the only
-             // anchors the descriptor needs are the ones that open each 16-record window.
+@@ -385,16 +419,13 @@ pub fn compress(
+             }
+             in_placeholder = placeholder;
              if let Owner::File(afid) = t.owner {
 -                if open.as_ref().is_none_or(|(a, _)| *a != afid) {
 -                    if let Some((a, h)) = open.take() {
@@ -80,7 +82,7 @@ index d0443f92e45ef12c08af3550e3f40c50458874a2..32c4a817c0de1328a8c9d5a3f32dde36
              }
              let stored_at = cursor;
              let mut parts = Vec::with_capacity(2);
-@@ -354,10 +385,13 @@ pub fn compress(
+@@ -418,10 +449,13 @@ pub fn compress(
              progress(done, total);
              Ok(())
          },
@@ -98,7 +100,7 @@ index d0443f92e45ef12c08af3550e3f40c50458874a2..32c4a817c0de1328a8c9d5a3f32dde36
      // Files with no bytes still have a digest: that of nothing.
      for (afid, &fi) in plan.afid_order.iter().enumerate() {
          if plan.files[fi].size == 0 {
-@@ -1953,4 +1987,72 @@ mod tests {
+@@ -2691,4 +2725,72 @@ mod tests {
          assert_eq!(out.len(), kraken::BLOCK);
          assert!(out[kraken::HALF..].iter().all(|&b| b == 0));
      }

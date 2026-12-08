@@ -130,6 +130,10 @@ fn a_prepared_build_writes_into_the_callers_file_and_its_manifest_is_the_image()
         96
     );
     assert!(prepared.generated_bytes("eboot.bin").is_none());
+    // The PlayGo placeholders are generated files, checked against the image below.
+    assert!(prepared.manifest().iter().any(|e| {
+        ps5upload_fpkg::playgo::is_placeholder(&e.path) && e.origin == Origin::Generated
+    }));
     // The stale leftover is left out, and so is the artwork the container carries instead.
     assert_eq!(origin("sce_sys/playgo-chunk.dat"), None);
     assert_eq!(origin("sce_sys/icon0.png"), None);
@@ -702,7 +706,8 @@ fn the_written_handle_is_what_gets_verified() {
 /// each with a position of its own. The package is the one a file gets, byte for byte, and its
 /// self-check (and the in-place Kraken spool) reads it back through clones. A plaintext Kraken
 /// build digests its blocks as it compresses them, so it reads none of its own output before
-/// the self-check; an encrypted one still reads its image back to transform it.
+/// the self-check (PlayGo placeholders on: their zero pads are digested too); an encrypted one
+/// still reads its image back to transform it.
 #[test]
 fn a_package_is_written_into_any_pkg_out() {
     use std::io::{Read, Seek, SeekFrom, Write};
@@ -894,50 +899,23 @@ fn a_zero_sdk_version_is_filled_from_the_executable() {
     assert!(!kept.contains("0x0900000000000000"), "{kept}");
 }
 
-/// A source's own `playgo-chunk.dat` sets the package's chunk count (issue #87).
+/// A production build takes the game's own chunk count, with no placeholders: chunk ids its
+/// `playgo-chunkdefs.xml` names up to 5 make 6 chunks (issue #87).
 #[test]
-fn the_package_has_as_many_playgo_chunks_as_the_source_declares() {
-    let src = TempDir::new("chunks-src");
-    let out = TempDir::new("chunks-out");
+fn production_takes_the_chunks_the_game_names_without_placeholders() {
+    let src = TempDir::new("chunkdefs-src");
     write_tree(src.path());
-    // Incompressible, so the package holds at least four 64 KiB blocks of it.
-    let mut x = 1u32;
-    let big: Vec<u8> = (0..1 << 20)
-        .map(|_| {
-            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            (x >> 24) as u8
-        })
-        .collect();
-    std::fs::write(src.path().join("data/big.bin"), big).unwrap();
-    let mut dat = vec![0u8; 0x100];
-    dat[..4].copy_from_slice(b"plgx");
-    dat[4..6].copy_from_slice(&0x1000u16.to_le_bytes());
-    dat[0x0a..0x0c].copy_from_slice(&4u16.to_le_bytes());
-    dat[0x10..0x14].copy_from_slice(&0x100u32.to_le_bytes());
-    std::fs::write(src.path().join("sce_sys/playgo-chunk.dat"), dat).unwrap();
-    let mut tree = FolderSource::open(src.path()).unwrap();
-    let request = request(src.path());
-    let prepared = build::prepare(&mut tree, &request, &mut BuildControl::default()).unwrap();
-    let path = out.path().join("game.pkg");
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .unwrap();
-    build::write_package(
-        &prepared,
-        &mut tree,
-        &mut file,
-        &path,
-        &mut |_| {},
-        &mut BuildControl::default(),
+    std::fs::write(
+        src.path().join("sce_sys/playgo-chunkdefs.xml"),
+        r#"<chunks><chunk id="0"/><chunk id="5" label="x"/></chunks>"#,
     )
     .unwrap();
-    let mut pkg = PkgFile::open(&path).unwrap();
-    let parsed = fih::parse(&pkg.read_at(0, fih::HEADER_LEN).unwrap()).unwrap();
-    let container = cnt::read(&mut pkg, parsed.cnt_offset).unwrap();
-    let entry = container.entry(cnt::ids::PLAYGO_CHUNK).unwrap();
-    let chunk = container.payload(entry);
-    assert_eq!(u16::from_le_bytes([chunk[0x0a], chunk[0x0b]]), 4);
+    let mut tree = FolderSource::open(src.path()).unwrap();
+    let request = BuildRequest::production(src.path(), src.path());
+    let prepared = build::prepare(&mut tree, &request, &mut BuildControl::default()).unwrap();
+    assert_eq!(prepared.playgo_chunks(), 6);
+    assert!(!prepared
+        .manifest()
+        .iter()
+        .any(|e| ps5upload_fpkg::playgo::is_placeholder(&e.path)));
 }

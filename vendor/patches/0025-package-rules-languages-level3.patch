@@ -1,5 +1,5 @@
 diff --git a/ps5upload-fpkg/Cargo.toml b/ps5upload-fpkg/Cargo.toml
-index 74be079..271c85c 100644
+index b6b1af8ff3fac9e69e35cdd4352d846b1922e247..104461c4c47e6f87bd157ede67af6949c8ec873d 100644
 --- a/ps5upload-fpkg/Cargo.toml
 +++ b/ps5upload-fpkg/Cargo.toml
 @@ -23,6 +23,8 @@ lz4_flex = { version = "0.14", default-features = false, features = ["std", "saf
@@ -12,10 +12,10 @@ index 74be079..271c85c 100644
  num-bigint = "0.5"
  ps5upload-pkg = { path = "../ps5upload-pkg" }
 diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
-index 7b2125f..1a3aca1 100644
+index cac6064fb712901b25cc1b3a6564003c0b517958..525d45d463119ea68cac6997eadd64a47cf631c5 100644
 --- a/ps5upload-fpkg/src/build.rs
 +++ b/ps5upload-fpkg/src/build.rs
-@@ -702,6 +702,10 @@ fn prepare_with(
+@@ -842,6 +842,10 @@ fn prepare_with(
               (only letters, digits, - and _)"
          ));
      }
@@ -26,145 +26,16 @@ index 7b2125f..1a3aca1 100644
      // The packaged copy has to name the id the package is built under, both in `contentId`
      // (the console checks it against the transfer's own) and in `titleId` (which it reads at
      // GetRawContentInfo). A source that says something else is the ordinary case for a rename.
-@@ -883,6 +887,25 @@ fn prepare_with(
-     )
-     .unwrap_or_default();
-     let game_languages = cnt_write::game_languages(&own_scenario, &param_json);
-+    // No scenario of the game's own naming fewer than all 31, but a chunk table of its own that
-+    // does (`playgo::source_languages`): those languages, the default kept where it is one.
-+    let game_languages = match game_languages {
-+        Some(g) if g.supported.len() < cnt_write::SCENARIO_LANGUAGES.len() => Some(g),
-+        other => match source::read_small(tree, "sce_sys/playgo-chunk.dat", 1 << 20)
-+            .ok()
-+            .and_then(|b| crate::playgo::source_languages(&b))
-+        {
-+            Some(supported) => {
-+                let default = [other.as_ref().map(|g| g.default), Some("en-US")]
-+                    .into_iter()
-+                    .flatten()
-+                    .find(|d| supported.contains(d))
-+                    .unwrap_or(supported[0]);
-+                Some(cnt_write::GameLanguages { supported, default })
-+            }
-+            None => other,
-+        },
-+    };
-     if let (None, Some(g)) = (request.language.as_deref(), &game_languages) {
-         progress(&format!(
-             "languages as the game declares them: {} ({} by default)",
-diff --git a/ps5upload-fpkg/src/playgo.rs b/ps5upload-fpkg/src/playgo.rs
-index fa62278..fdab648 100644
---- a/ps5upload-fpkg/src/playgo.rs
-+++ b/ps5upload-fpkg/src/playgo.rs
-@@ -26,6 +26,38 @@ pub const DEFAULT_CHUNKS: u16 = 1;
- /// The most chunks the format's scenario table and the SDK allow.
- pub const MAX_CHUNKS: u16 = 255;
- 
-+/// The languages a source's own `playgo-chunk.dat` gives its chunks (`plgx` version `0x1000`:
-+/// each chunk's attribute entry, `0x20` bytes from the table at header `0xC0`, holds a `u64`
-+/// language mask at `+0x10`, bit 63 the first of [`crate::cnt_write::SCENARIO_LANGUAGES`]),
-+/// in that list's order. `None` when the file doesn't read as one, or when its chunks name
-+/// every language or none of the known ones: nothing to narrow.
-+pub fn source_languages(chunk_dat: &[u8]) -> Option<Vec<&'static str>> {
-+    let le16 = |at: usize| u16::from_le_bytes([chunk_dat[at], chunk_dat[at + 1]]);
-+    let le32 = |at: usize| u32::from_le_bytes(chunk_dat[at..at + 4].try_into().unwrap()) as usize;
-+    if chunk_dat.len() < 0x100
-+        || &chunk_dat[..4] != b"plgx"
-+        || (le16(4), le16(6)) != (0x1000, 0)
-+        || le32(0x10) != chunk_dat.len()
-+    {
-+        return None;
-+    }
-+    let chunks = le16(0x0a) as usize;
-+    let (at, size) = (le32(0xc0), le32(0xc4));
-+    if chunks == 0 || size != chunks * 0x20 || at < 0x100 || at.checked_add(size)? > chunk_dat.len()
-+    {
-+        return None;
-+    }
-+    let mask = (0..chunks)
-+        .map(|k| u64::from_le_bytes(chunk_dat[at + k * 0x20 + 0x10..][..8].try_into().unwrap()))
-+        .fold(0, |all, m| all | m);
-+    let known = crate::cnt_write::SCENARIO_LANGUAGES.len();
-+    let list: Vec<&'static str> = (0..known)
-+        .filter(|&bit| mask >> (63 - bit) & 1 == 1)
-+        .map(|bit| crate::cnt_write::SCENARIO_LANGUAGES[bit])
-+        .collect();
-+    (!list.is_empty() && list.len() < known).then_some(list)
-+}
-+
- /// The three tables, and the map the install manifest repeats.
- #[derive(Debug, Clone)]
- pub struct PlayGo {
-@@ -262,6 +294,36 @@ fn ficm(entries: &[(u64, u16)]) -> Vec<u8> {
- 
- #[cfg(test)]
- mod tests {
-+    /// A source table's chunk masks narrow the languages; one naming them all doesn't.
-+    #[test]
-+    fn source_languages_follow_the_chunk_masks() {
-+        let table = |masks: &[u64]| {
-+            let at = 0x100;
-+            let mut b = vec![0u8; at + masks.len() * 0x20];
-+            b[..4].copy_from_slice(b"plgx");
-+            b[4..6].copy_from_slice(&0x1000u16.to_le_bytes());
-+            b[0x0a..0x0c].copy_from_slice(&(masks.len() as u16).to_le_bytes());
-+            let len = b.len() as u32;
-+            b[0x10..0x14].copy_from_slice(&len.to_le_bytes());
-+            b[0xc0..0xc4].copy_from_slice(&(at as u32).to_le_bytes());
-+            b[0xc4..0xc8].copy_from_slice(&(masks.len() as u32 * 0x20).to_le_bytes());
-+            for (k, m) in masks.iter().enumerate() {
-+                b[at + k * 0x20 + 0x10..][..8].copy_from_slice(&m.to_le_bytes());
-+            }
-+            b
-+        };
-+        let (ja, en) = (1u64 << 63, 1u64 << 62);
-+        assert_eq!(
-+            source_languages(&table(&[en, ja])),
-+            Some(vec!["ja-JP", "en-US"])
-+        );
-+        assert_eq!(source_languages(&table(&[u64::MAX, en])), None);
-+        assert_eq!(source_languages(&table(&[0])), None);
-+        let mut short = table(&[en]);
-+        short.pop();
-+        assert_eq!(source_languages(&short), None);
-+    }
-+
-     use super::*;
- 
-     #[test]
 diff --git a/ps5upload-fpkg/src/sdk_rules.rs b/ps5upload-fpkg/src/sdk_rules.rs
-index 66b4df9..3c434d9 100644
+index 974c2fa9aee25114ae4350f323ac4bd5070c7b3b..e2608e2a09ebe0cc0e9d20abc88cdb757e817044 100644
 --- a/ps5upload-fpkg/src/sdk_rules.rs
 +++ b/ps5upload-fpkg/src/sdk_rules.rs
-@@ -47,8 +47,18 @@ const GENERATED_SCE_SYS_FILES: &[&str] = &[
-     "origin-relocinfo.dat",
-     "target-relocinfo.dat",
- ];
--/// Top-level trees the publishing tools reserve.
--const GENERATED_ROOT_DIRECTORIES: &[&str] = &["sce_suppl", "sce_sc"];
-+/// Top-level trees the publishing tools reserve, and the leftovers of other tools: host-side
-+/// decryption copies (`decrypted/`), a GP5 generator's generated inputs (`.gp5-assets/`) and the
-+/// placeholder per-language payloads it packages (`playgo-languages/`, 1 MiB of zeros each).
-+const GENERATED_ROOT_DIRECTORIES: &[&str] = &[
-+    "sce_suppl",
-+    "sce_sc",
-+    "decrypted",
-+    ".gp5-assets",
-+    "playgo-languages",
-+];
-+/// Root files a dumper writes beside the content (pfsdump's entitlement records).
-+const DUMPER_ROOT_FILES: &[&str] = &["entitlements.txt", "entitlement_key.dat"];
- /// Build-project files that sometimes sit in a game folder.
- const PROJECT_SUFFIXES: &[&str] = &[".gp4", ".gp5", ".esbak"];
- 
-@@ -63,6 +73,15 @@ pub fn excluded(path: &str) -> Option<&'static str> {
-     if PROJECT_SUFFIXES.iter().any(|s| lower.ends_with(s)) {
-         return Some("build-project file");
+@@ -82,6 +82,13 @@ pub fn excluded(path: &str) -> Option<&'static str> {
+     if parts.len() == 1 && DUMPER_ROOT_FILES.contains(&parts[0]) {
+         return Some("a dumper's entitlement record");
      }
-+    if parts.len() == 1 && DUMPER_ROOT_FILES.contains(&parts[0]) {
-+        return Some("dumper entitlement record");
-+    }
-+    // `*/saved/config/*/*.ini`: an Unreal game's runtime settings, written while it ran.
++    // `*/saved/config/*/*.ini`: an Unreal game's runtime settings, written while it ran (also
++    // where `is_unreal_game` sees no Unreal game).
 +    if let Some(at) = lower.find("/saved/config/") {
 +        if lower[at + "/saved/config/".len()..].contains('/') && lower.ends_with(".ini") {
 +            return Some("runtime settings the game wrote");
@@ -173,7 +44,7 @@ index 66b4df9..3c434d9 100644
      if lower.ends_with(".playgo-scenario.json") {
          return Some("build-project scenario sidecar");
      }
-@@ -78,15 +97,19 @@ pub fn excluded(path: &str) -> Option<&'static str> {
+@@ -143,15 +150,19 @@ pub fn unreal_saved(path: &str) -> Option<&'static str> {
  const MIB: u64 = 1024 * 1024;
  const STANDARD_PACKAGE_LIMIT: u64 = 162_514_599_936;
  const LARGE_PACKAGE_LV1_LIMIT: u64 = 195_878_191_104;
@@ -194,7 +65,17 @@ index 66b4df9..3c434d9 100644
      /// `kernel.addcontMountLevel` after any adjustment the size forces.
      pub mount_level: u8,
      /// The conservative size estimate the choice was made from.
-@@ -113,6 +136,7 @@ pub fn choose_size_class(unpacked: u64, files: u64, mount_level: u8) -> Result<S
+@@ -159,8 +170,7 @@ pub struct SizeClass {
+ }
+ 
+ /// Choose the smallest level that fits `unpacked` bytes in `files` files, keeping the
+-/// highest add-on mount level the estimate allows. Level 2 is the ceiling: past it the
+-/// estimate is only an estimate, so the largest class is declared and the build goes on.
++/// highest add-on mount level the estimate allows. Past level 2 it is level 3.
+ pub fn choose_size_class(unpacked: u64, files: u64, mount_level: u8) -> Result<SizeClass, String> {
+     if mount_level > 2 {
+         return Err(format!(
+@@ -178,6 +188,7 @@ pub fn choose_size_class(unpacked: u64, files: u64, mount_level: u8) -> Result<S
      }
      let class = |attribute| SizeClass {
          attribute,
@@ -202,7 +83,7 @@ index 66b4df9..3c434d9 100644
          mount_level: level,
          estimated,
      };
-@@ -122,17 +146,148 @@ pub fn choose_size_class(unpacked: u64, files: u64, mount_level: u8) -> Result<S
+@@ -187,16 +198,147 @@ pub fn choose_size_class(unpacked: u64, files: u64, mount_level: u8) -> Result<S
      if estimated <= LARGE_PACKAGE_LV1_LIMIT {
          return Ok(class(1));
      }
@@ -246,7 +127,6 @@ index 66b4df9..3c434d9 100644
 +    Some(out)
 +}
 +
- /// The byte span of the number value of the first `key` in `text`.
 +/// A PS5 content id: `XX0000-XXXX00000_00-` and 16 letters or digits.
 +fn content_id_ok(id: &str) -> bool {
 +    let b = id.as_bytes();
@@ -350,10 +230,10 @@ index 66b4df9..3c434d9 100644
 +    out
 +}
 +
+ /// The byte span of the number value of the first `key` in `text`.
  fn number_value_span(text: &str, key: &str) -> Option<(usize, usize)> {
      let at = text.find(key)? + key.len();
-     let colon = at + text[at..].find(':')? + 1;
-@@ -160,6 +315,11 @@ pub fn size_class_rewrite(
+@@ -225,6 +367,11 @@ pub fn size_class_rewrite(
      unpacked: u64,
      files: u64,
  ) -> Result<Option<(Vec<u8>, String)>, String> {
@@ -365,7 +245,7 @@ index 66b4df9..3c434d9 100644
      let Some(json) = source::parse_param_json(param_json) else {
          return Ok(None);
      };
-@@ -184,6 +344,16 @@ pub fn size_class_rewrite(
+@@ -249,6 +396,16 @@ pub fn size_class_rewrite(
          changes.push(format!("attributePub={}", class.attribute));
      }
      // The level only ever comes down, so a field that is absent (level 0) never needs adding.
@@ -382,7 +262,7 @@ index 66b4df9..3c434d9 100644
      if u64::from(class.mount_level) != mount_level {
          out = set_number(&out, "\"addcontMountLevel\"", class.mount_level as u64)
              .ok_or("param.json's addcontMountLevel could not be rewritten")?;
-@@ -195,6 +365,28 @@ pub fn size_class_rewrite(
+@@ -260,6 +417,28 @@ pub fn size_class_rewrite(
      if changes.is_empty() {
          return Ok(None);
      }
@@ -411,29 +291,18 @@ index 66b4df9..3c434d9 100644
      Ok(Some((
          out,
          format!(
-@@ -220,6 +412,12 @@ mod tests {
-             "sce_suppl/x.bin",
-             "sce_sc/keys/a",
-             "game.gp5",
-+            "entitlements.txt",
-+            "entitlement_key.dat",
-+            "decrypted/eboot.bin",
-+            "playgo-languages/01-en-US.bin",
-+            ".gp5-assets/x/sce_sys/param.json",
-+            "Game/Saved/Config/WindowsNoEditor/Engine.ini",
-         ] {
-             assert!(excluded(p).is_some(), "{p}");
+@@ -299,7 +478,9 @@ mod tests {
          }
-@@ -239,11 +437,40 @@ mod tests {
-             "ampr_emu.index",
-             "data/sce_sys/param.sfo",
-             "data/ampr_emu.index",
-+            "data/entitlements.txt",
-+            "Game/Config/DefaultEngine.ini",
-+            "Game/Saved/Config/Engine.ini",
-+            "dlc_emu.ini",
-         ] {
-             assert!(excluded(p).is_none(), "{p}");
+         // Not a general rule: a game that isn't Unreal keeps its `Saved` folders.
+         assert!(excluded("data/Saved/defaults.bin").is_none());
+-        assert!(excluded("nuts/saved/config/ps5/engine.ini").is_none());
++        // Its runtime config is left out anywhere (`excluded`'s own rule).
++        assert!(excluded("nuts/saved/config/ps5/engine.ini").is_some());
++        assert!(excluded("Game/Saved/Config/Engine.ini").is_none());
+     }
+ 
+     #[test]
+@@ -357,6 +538,31 @@ mod tests {
          }
      }
  
@@ -465,7 +334,7 @@ index 66b4df9..3c434d9 100644
      #[test]
      fn rewrite_inserts_or_replaces_only_the_values() {
          let src = b"{\n  \"applicationCategoryType\": 0,\n  \"kernel\": {\n    \"addcontMountLevel\": 2\n  }\n}\n";
-@@ -261,6 +488,32 @@ mod tests {
+@@ -374,6 +580,32 @@ mod tests {
          // Already right: nothing to do.
          let done = b"{\"applicationCategoryType\": 0, \"attributePub\": 0}";
          assert!(size_class_rewrite(done, 1 << 30, 1).unwrap().is_none());

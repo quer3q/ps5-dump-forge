@@ -23,7 +23,7 @@ impl Scratch {
     fn dir(tag: &str) -> Self {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let root = std::env::temp_dir().join(format!(
+        let root = crate::test_tmp::temp_path(format!(
             "fpkg-mounts-{tag}-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
@@ -324,7 +324,7 @@ fn outer_file(pkg: &Path, name: &str) -> Vec<u8> {
 #[test]
 fn a_build_from_an_exfat_mount_verifies_and_round_trips() {
     let fixture = fixture();
-    let out = std::env::temp_dir().join(format!("fpkg-mount-build-{}", std::process::id()));
+    let out = crate::test_tmp::temp_path(format!("fpkg-mount-build-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
 
@@ -355,12 +355,31 @@ fn a_build_from_an_exfat_mount_verifies_and_round_trips() {
     assert!(report.verify.checks.iter().all(|c| c.ok));
 
     // The inner image walks back to the fixture's files, byte for byte, plus the
-    // keystone the writer generates — less the icons, which the container carries instead.
+    // keystone the writer generates — less the icons, which the container carries instead —
+    // plus the PlayGo chunk placeholders a game build adds (`playgo::placeholders`).
+    let held: Vec<source::SourceFile> = {
+        use ps5upload_fpkg::source::SourceTree;
+        ps5upload_fpkg::pkg_source::open(&report.path, DEFAULT_PASSCODE)
+            .unwrap()
+            .files()
+            .iter()
+            .filter(|f| ps5upload_fpkg::playgo::is_placeholder(&f.path))
+            .cloned()
+            .collect()
+    };
+    assert_eq!(
+        held.len(),
+        ps5upload_fpkg::playgo::GAME_MIN_CHUNKS as usize - 1
+    );
+    assert!(held
+        .iter()
+        .all(|f| f.size == ps5upload_fpkg::playgo::PLACEHOLDER_LEN));
     let in_image: Vec<source::SourceFile> = tree
         .files()
         .iter()
         .filter(|f| !cnt_write::CONTAINER_ONLY.contains(&f.path.as_str()))
         .cloned()
+        .chain(held.iter().cloned())
         .collect();
     let built = plan::build(&in_image).unwrap();
     let image = outer_file(&report.path, "pfs_image.dat");
@@ -388,6 +407,7 @@ fn a_build_from_an_exfat_mount_verifies_and_round_trips() {
         .cloned()
         .collect();
     wanted.push(("sce_sys/keystone".to_string(), 96));
+    wanted.extend(held.iter().map(|f| (f.path.clone(), f.size)));
     wanted.sort();
     assert_eq!(recovered, wanted);
 
@@ -482,3 +502,7 @@ fn the_pfsc_reader_reads_the_inner_image_at_any_offset() {
         assert_eq!(r.read(&mut b).unwrap(), 0);
     }
 }
+
+// Test scratch paths removed when the test process exits (engine/test-support/test_tmp.rs).
+#[path = "../../test-support/test_tmp.rs"]
+mod test_tmp;

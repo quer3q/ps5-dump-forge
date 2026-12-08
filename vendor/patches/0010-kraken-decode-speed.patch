@@ -158,7 +158,7 @@ index b39e6943f96d286aa23086f93bccc08318a837a4..331fb832652280401db8513512a4d613
      let [a, b, c] = &streams;
      if a.bytes_used() != split || b.bytes_used() + c.bytes_used() != src.len() - a0 - split {
 diff --git a/ps5upload-fpkg/src/kraken_image.rs b/ps5upload-fpkg/src/kraken_image.rs
-index 9de87b2734c9d775bfb0dfc2dcfe8405f350e7d8..d0443f92e45ef12c08af3550e3f40c50458874a2 100644
+index 70a90ddb895aab2f97e46942117da596afbc4a24..017ba049e05eff6bf52780b1da63b86f93490ad6 100644
 --- a/ps5upload-fpkg/src/kraken_image.rs
 +++ b/ps5upload-fpkg/src/kraken_image.rs
 @@ -17,7 +17,7 @@ use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
@@ -170,7 +170,7 @@ index 9de87b2734c9d775bfb0dfc2dcfe8405f350e7d8..d0443f92e45ef12c08af3550e3f40c50
  use crate::plan::{self, Plan};
  use crate::{format_err, Result};
  
-@@ -943,7 +943,7 @@ pub fn describe(blob: &[u8]) -> Result<Vec<DescribedBlock>> {
+@@ -1303,7 +1303,7 @@ pub fn check_descriptor(blob: &[u8]) -> Result<()> {
  /// Decode block `b` of a stored image. `b` comes from [`describe`]; one built by hand is
  /// checked the same way: a block longer than 256 KiB, or one running past the image, is an
  /// error rather than an allocation or a panic.
@@ -179,7 +179,7 @@ index 9de87b2734c9d775bfb0dfc2dcfe8405f350e7d8..d0443f92e45ef12c08af3550e3f40c50
      if b.len == 0 || b.len > UBLOCK {
          return format_err(format!(
              "a block of {:#x} bytes is not a Kraken block",
-@@ -972,35 +972,29 @@ pub fn decode_described(image: &[u8], b: &DescribedBlock) -> Result<Vec<u8>> {
+@@ -1332,35 +1332,29 @@ pub fn decode_described(image: &[u8], b: &DescribedBlock) -> Result<Vec<u8>> {
          .and_then(|range| image.get(range))
          .ok_or_else(|| crate::Error::Format("a block runs past the image".into()))?;
      let even_logical = b.len.min(kraken::HALF as u64);

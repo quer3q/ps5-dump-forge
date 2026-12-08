@@ -1,8 +1,17 @@
 diff --git a/ps5upload-fpkg/src/si.rs b/ps5upload-fpkg/src/si.rs
-index 3e3205b32ebe58611d88320870c1756147a895e3..6961c50a27259788dee8402f92d6039718997603 100644
+index ff882821263c6aff4246019d7ea61be0306fa522..5b905c4f53c4be5464f0670c4ef77b13f63caf40 100644
 --- a/ps5upload-fpkg/src/si.rs
 +++ b/ps5upload-fpkg/src/si.rs
-@@ -90,13 +90,16 @@ pub fn chunk_crc_table_controlled(
+@@ -102,7 +102,7 @@ pub fn chunk_crc_table(file: &mut PkgFile, zip_start: u64) -> Result<Vec<u8>> {
+ 
+ /// [`chunk_crc_table`], which reads the whole package again: `progress` hears the bytes read so
+ /// far (of `zip_start`) every 256 blocks and at the end, and it stops with
+-/// [`crate::Error::Cancelled`] once `cancel` is set, checked on every block (#951: a copy check
++/// [`crate::Error::Cancelled`] once `cancel` is set, checked on every batch (#951: a copy check
+ /// of a 200 GB package sat at 100% through this pass, with Cancel unheard).
+ pub fn chunk_crc_table_with(
+     file: &mut PkgFile,
+@@ -112,16 +112,19 @@ pub fn chunk_crc_table_with(
  ) -> Result<Vec<u8>> {
      let blocks = zip_start.div_ceil(BLOCK);
      let mut out = Vec::with_capacity(blocks as usize * 4);
@@ -11,6 +20,11 @@ index 3e3205b32ebe58611d88320870c1756147a895e3..6961c50a27259788dee8402f92d60397
 +    while start < zip_start {
          if cancel.is_some_and(crate::workshop::checkpoint) {
              return Err(crate::Error::Cancelled);
+         }
+-        if i.is_multiple_of(256) {
+-            progress(i * BLOCK);
++        if (start / BLOCK).is_multiple_of(256) {
++            progress(start);
          }
 -        let start = i * BLOCK;
 -        let len = (zip_start - start).min(BLOCK) as usize;
@@ -21,9 +35,9 @@ index 3e3205b32ebe58611d88320870c1756147a895e3..6961c50a27259788dee8402f92d60397
 +        }
 +        start += len;
      }
-     Ok(out)
- }
-@@ -124,6 +127,32 @@ pub fn chunk_crc_sampled(
+     if crate::workshop::checkpoint_opt(cancel) {
+         return Err(crate::Error::Cancelled);
+@@ -153,6 +156,32 @@ pub fn chunk_crc_sampled(
      Ok(true)
  }
  
@@ -50,14 +64,14 @@ index 3e3205b32ebe58611d88320870c1756147a895e3..6961c50a27259788dee8402f92d60397
 +    }))
 +}
 +
-+/// Blocks [`chunk_crc_table_controlled`] reads per batch (8 MiB).
++/// Blocks [`chunk_crc_table_with`] reads per batch (8 MiB).
 +pub(crate) const CRC_BATCH: u64 = 128;
 +
  #[cfg(test)]
  mod tests {
      use super::*;
 diff --git a/ps5upload-fpkg/src/stream.rs b/ps5upload-fpkg/src/stream.rs
-index 2c78f0a1843913c50db5ca5602dbf8452f0b873b..2c3a277e46ec3eec5df05b585f1b34346331140f 100644
+index d8240ced398cadfdad3df10f273471c519eeda95..0b13b7113a60e029c66246ebeb3ae18773c90fd2 100644
 --- a/ps5upload-fpkg/src/stream.rs
 +++ b/ps5upload-fpkg/src/stream.rs
 @@ -10,7 +10,7 @@
@@ -69,7 +83,7 @@ index 2c78f0a1843913c50db5ca5602dbf8452f0b873b..2c3a277e46ec3eec5df05b585f1b3434
  use std::sync::atomic::AtomicBool;
  
  use crate::cnt_write::{self, CntParams};
-@@ -182,6 +182,48 @@ pub(crate) fn compression_threads(cap: Option<usize>) -> usize {
+@@ -188,6 +188,48 @@ pub(crate) fn compression_threads(cap: Option<usize>) -> usize {
      }
  }
  
@@ -118,7 +132,7 @@ index 2c78f0a1843913c50db5ca5602dbf8452f0b873b..2c3a277e46ec3eec5df05b585f1b3434
  fn cancelled() -> crate::Error {
      crate::Error::Cancelled
  }
-@@ -296,32 +338,54 @@ pub fn write_package(
+@@ -308,32 +350,54 @@ pub fn write_package(
      let mut file_digests = FileDigester::new(files.len());
      let mut block = vec![0u8; BLOCK as usize];
      let mut spans: Vec<(usize, usize, usize)> = Vec::with_capacity(8);
@@ -191,11 +205,11 @@ index 2c78f0a1843913c50db5ca5602dbf8452f0b873b..2c3a277e46ec3eec5df05b585f1b3434
              // Bytes of the outer image, the same measure the verifier reports.
              (progress.bytes)(((index + 1) * BLOCK).min(outer_size), outer_size);
 diff --git a/ps5upload-fpkg/src/verify.rs b/ps5upload-fpkg/src/verify.rs
-index 478670d9f7923179c086a718eb43c389f45dcbf0..83dba6227b73a5969fd5b38d3afc1d73fb16ef54 100644
+index b70c329e00d8f6b4d5fa5e22e339cba9d6bdb542..7bc099581276f879bfe93fe2cafd5d098752ce47 100644
 --- a/ps5upload-fpkg/src/verify.rs
 +++ b/ps5upload-fpkg/src/verify.rs
-@@ -415,6 +415,54 @@ pub fn verify_streaming_controlled(
-     verify_file_controlled(PkgFile::open(path)?, passcode, seed, cancel, progress)
+@@ -649,6 +649,54 @@ pub fn verify_streaming_controlled(
+     verify_streaming_inner(path, passcode, seed, cancel, progress, &mut |_| {})
  }
  
 +/// Outer blocks the sweep reads per batch (8 MiB).
@@ -249,7 +263,7 @@ index 478670d9f7923179c086a718eb43c389f45dcbf0..83dba6227b73a5969fd5b38d3afc1d73
  /// [`verify_streaming_controlled`] over a package already open, e.g. through the handle it was
  /// just written with, so the bytes checked are that file's whatever its path now names.
  pub fn verify_file_controlled(
-@@ -521,6 +569,7 @@ pub fn verify_file_controlled(
+@@ -813,6 +861,7 @@ fn verify_file_inner(
  
      // The sweep: every data block must reach the digest `imagedigs` carries — by decryption in
      // the native mode, as stored in the plaintext one.
@@ -257,10 +271,10 @@ index 478670d9f7923179c086a718eb43c389f45dcbf0..83dba6227b73a5969fd5b38d3afc1d73
      let mut bad = 0u64;
      let mut done = 0u64;
      // The game's data comes first; everything past it is the format's own (the layout
-@@ -539,35 +588,23 @@ pub fn verify_file_controlled(
-     let sweep = batches.as_ref().map_or(count, |v| {
-         v.iter().map(|b| span(*b).end - span(*b).start).sum::<u64>() + (count - data)
-     });
+@@ -859,35 +908,23 @@ fn verify_file_inner(
+     };
+     let total = sweep * BLOCK + crc_bytes;
+     phase(Phase::Blocks);
 -    let indices: Box<dyn Iterator<Item = u64>> = match batches {
 -        None => Box::new(0..count),
 -        Some(v) => Box::new(v.into_iter().flat_map(span).chain(data..count)),
@@ -306,6 +320,6 @@ index 478670d9f7923179c086a718eb43c389f45dcbf0..83dba6227b73a5969fd5b38d3afc1d73
 +            bad += failing_blocks(&raw, at, sb_index, xts.as_ref(), &digests);
 +            at += n;
 +            done += n;
-             progress(done * BLOCK, sweep * BLOCK);
+             progress(done * BLOCK, total);
          }
      }

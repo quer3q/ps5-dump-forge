@@ -1,8 +1,8 @@
 diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
-index 972d6a615ab675cd2e6db43446f8e0c2b8acf2f4..5da506f322b8cd678b673a334f863a728017f652 100644
+index 97a3853173774d04760130a9d37be0a0c701f4ea..ff76fc79c930bb899509c1a501b205bd4c207a67 100644
 --- a/ps5upload-fpkg/src/build.rs
 +++ b/ps5upload-fpkg/src/build.rs
-@@ -1123,18 +1123,22 @@ fn prepare_with(
+@@ -1301,18 +1301,22 @@ fn prepare_with(
  pub fn write_package(
      prepared: &Prepared,
      tree: &mut dyn source::SourceTree,
@@ -27,17 +27,17 @@ index 972d6a615ab675cd2e6db43446f8e0c2b8acf2f4..5da506f322b8cd678b673a334f863a72
      let written = write_mode(
          prepared,
          tree,
-@@ -1145,7 +1149,7 @@ pub fn write_package(
-         Mode::Streaming,
-     )?;
-     let report = verify_written(prepared, out, progress, control)?;
+@@ -1327,7 +1331,7 @@ pub fn write_package(
+     if !report.ok() {
+         return format_err(format!("the built package failed verification:\n{report}"));
+     }
 -    let size = out.metadata()?.len();
 +    let size = out.out_len()?;
-     if size != written {
+     if size != written.size {
          return format_err(format!(
-             "{} is {size} bytes where the writer wrote {written}",
-@@ -1251,12 +1255,12 @@ fn build_mode(
- /// check to pass.
+             "{} is {size} bytes where the writer wrote {}",
+@@ -1471,12 +1475,12 @@ fn build_mode(
+ /// requires `report.ok()`.
  fn verify_written(
      prepared: &Prepared,
 -    out: &std::fs::File,
@@ -51,7 +51,7 @@ index 972d6a615ab675cd2e6db43446f8e0c2b8acf2f4..5da506f322b8cd678b673a334f863a72
      match control.sample {
          Some(seed) => progress(&format!(
              "verifying (fast: sampled blocks, seed {seed}, policy {})",
-@@ -1292,7 +1296,7 @@ fn verify_written(
+@@ -1530,7 +1534,7 @@ impl Written {
  fn write_mode(
      prepared: &Prepared,
      tree: &mut dyn source::SourceTree,
@@ -60,7 +60,7 @@ index 972d6a615ab675cd2e6db43446f8e0c2b8acf2f4..5da506f322b8cd678b673a334f863a72
      out_path: &Path,
      progress: &mut dyn FnMut(&str),
      control: &mut BuildControl,
-@@ -1514,13 +1518,12 @@ fn write_mode(
+@@ -1768,13 +1772,12 @@ fn write_mode(
  
              progress("writing the package");
              {
@@ -73,8 +73,8 @@ index 972d6a615ab675cd2e6db43446f8e0c2b8acf2f4..5da506f322b8cd678b673a334f863a72
 -                out.sync_all()?;
 +                out.sync_out()?;
              }
-             cnt_offset + cnt.bytes.len() as u64 + si.len() as u64
-         }
+             let total = cnt_offset + cnt.bytes.len() as u64 + si.len() as u64;
+             notes.extend(prepared.fit(total, false).note);
 diff --git a/ps5upload-fpkg/src/fih.rs b/ps5upload-fpkg/src/fih.rs
 index c57937003e67a539761b875da139efb2bb6e9ae3..fce27732d4eef46e4f04b443838aa06d2e8ac67a 100644
 --- a/ps5upload-fpkg/src/fih.rs
@@ -89,7 +89,7 @@ index c57937003e67a539761b875da139efb2bb6e9ae3..fce27732d4eef46e4f04b443838aa06d
  pub struct Fih {
      pub signed_byte: u8,
 diff --git a/ps5upload-fpkg/src/kraken_image.rs b/ps5upload-fpkg/src/kraken_image.rs
-index 51c0f59fa01817c6331a3042b624a3b23205689d..ec84f4f44e69691316ddd595067412ece784ab12 100644
+index d8bc2abe4430b3f869df37390afe042f6b3b8914..569892ca553679b02cec0b7980fede8d5a50c9c3 100644
 --- a/ps5upload-fpkg/src/kraken_image.rs
 +++ b/ps5upload-fpkg/src/kraken_image.rs
 @@ -12,7 +12,6 @@
@@ -100,7 +100,7 @@ index 51c0f59fa01817c6331a3042b624a3b23205689d..ec84f4f44e69691316ddd595067412ec
  use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
  use std::sync::atomic::AtomicBool;
  
-@@ -258,7 +257,7 @@ pub fn compress(
+@@ -306,7 +305,7 @@ pub fn compress(
      metadata: &[u8],
      keystone: &[u8],
      read: SourceRead<'_>,
@@ -109,7 +109,7 @@ index 51c0f59fa01817c6331a3042b624a3b23205689d..ec84f4f44e69691316ddd595067412ec
      base: u64,
      threads: usize,
      level: kraken::Level,
-@@ -417,7 +416,12 @@ pub fn compress(
+@@ -481,7 +480,12 @@ pub fn compress(
  }
  
  /// Read the spooled image back one 64 KiB block at a time; it starts at byte `base`.
@@ -123,7 +123,7 @@ index 51c0f59fa01817c6331a3042b624a3b23205689d..ec84f4f44e69691316ddd595067412ec
      spool.seek(SeekFrom::Start(base + index * crate::BLOCK))?;
      spool.read_exact(buf)?;
      Ok(())
-@@ -2014,7 +2018,7 @@ mod tests {
+@@ -2752,7 +2756,7 @@ mod tests {
          let keystone: Vec<u8> = (0..plan::KEYSTONE_LEN).map(|i| i as u8).collect();
          let metadata = vec![0u8; (plan.ndblock * crate::BLOCK - plan.meta_base) as usize];
          let path = std::env::temp_dir().join(format!("kraken-digests-{}", std::process::id()));
@@ -133,10 +133,10 @@ index 51c0f59fa01817c6331a3042b624a3b23205689d..ec84f4f44e69691316ddd595067412ec
              .write(true)
              .create(true)
 diff --git a/ps5upload-fpkg/src/lib.rs b/ps5upload-fpkg/src/lib.rs
-index 11ca9360c7c6b368e6dbcada09fec46b47ef5115..a06ac767f339fc7d987c58cefff4a796e5ac3241 100644
+index d580ac1953be79a5ad160803f81bb41dd303ff2a..0cca0e964b19b3c56eff9dfced8abe9c50955f73 100644
 --- a/ps5upload-fpkg/src/lib.rs
 +++ b/ps5upload-fpkg/src/lib.rs
-@@ -146,6 +146,30 @@ pub(crate) fn format_err<T>(msg: impl Into<String>) -> Result<T> {
+@@ -150,6 +150,30 @@ pub(crate) fn format_err<T>(msg: impl Into<String>) -> Result<T> {
  pub trait ReadSeek: Read + Seek + Send {}
  impl<T: Read + Seek + Send> ReadSeek for T {}
  
@@ -168,7 +168,7 @@ index 11ca9360c7c6b368e6dbcada09fec46b47ef5115..a06ac767f339fc7d987c58cefff4a796
  pub struct PkgFile {
      file: Box<dyn ReadSeek>,
 diff --git a/ps5upload-fpkg/src/stream.rs b/ps5upload-fpkg/src/stream.rs
-index 758e529a4e657f9ad2ae9454e4aed20b4124c37b..1291ca2d32365ad1e728d183d3fe1565cdd239cf 100644
+index 79ede200ea771261dc3d914881628db752b4585c..85a1c8a3c410220461a2207f66dbb53394e1568c 100644
 --- a/ps5upload-fpkg/src/stream.rs
 +++ b/ps5upload-fpkg/src/stream.rs
 @@ -10,7 +10,7 @@
@@ -180,7 +180,7 @@ index 758e529a4e657f9ad2ae9454e4aed20b4124c37b..1291ca2d32365ad1e728d183d3fe1565
  use std::sync::atomic::AtomicBool;
  
  use crate::cnt_write::{self, CntParams};
-@@ -151,16 +151,18 @@ pub enum KrakenSpool {
+@@ -157,16 +157,18 @@ pub enum KrakenSpool {
      File(std::path::PathBuf),
  }
  
@@ -207,7 +207,7 @@ index 758e529a4e657f9ad2ae9454e4aed20b4124c37b..1291ca2d32365ad1e728d183d3fe1565
      })
  }
  
-@@ -230,7 +232,7 @@ fn cancelled() -> crate::Error {
+@@ -236,7 +238,7 @@ fn cancelled() -> crate::Error {
  
  /// Write the whole package to `out`, which must be empty and seekable.
  pub fn write_package(
@@ -216,7 +216,7 @@ index 758e529a4e657f9ad2ae9454e4aed20b4124c37b..1291ca2d32365ad1e728d183d3fe1565
      request: &StreamRequest,
      read: RangeRead,
      progress: &mut Progress,
-@@ -305,8 +307,10 @@ pub fn write_package(
+@@ -311,8 +313,10 @@ pub fn write_package(
      // place, where it already sits, or its separate spool file.
      let in_place = matches!(request.kraken_spool, Some(KrakenSpool::InPlace));
      let mut spool = match &request.kraken_spool {
@@ -229,7 +229,7 @@ index 758e529a4e657f9ad2ae9454e4aed20b4124c37b..1291ca2d32365ad1e728d183d3fe1565
          _ => None,
      };
      let spool_at = request.kraken_spool.as_ref().map_or(0, spool_base);
-@@ -598,7 +602,7 @@ pub fn write_package(
+@@ -610,7 +614,7 @@ pub fn write_package(
      if crate::workshop::checkpoint(cancel) {
          return Err(cancelled());
      }
@@ -239,10 +239,10 @@ index 758e529a4e657f9ad2ae9454e4aed20b4124c37b..1291ca2d32365ad1e728d183d3fe1565
      let size = cnt_offset + cnt.bytes.len() as u64 + si.len() as u64;
      (progress.bytes)(outer_size, outer_size);
 diff --git a/ps5upload-fpkg/tests/prepared.rs b/ps5upload-fpkg/tests/prepared.rs
-index f4dc76e20a059f46124ee71263c0186a43aed2e7..e20d0ee561a4173f240fc613bd9eafcd7f264c66 100644
+index 3cbf95e219aca16c0ce5f1290fe7910c2a6b6847..456c4a01ac00cf27569357fadb2f577a217e086c 100644
 --- a/ps5upload-fpkg/tests/prepared.rs
 +++ b/ps5upload-fpkg/tests/prepared.rs
-@@ -925,3 +925,110 @@ fn the_written_handle_is_what_gets_verified() {
+@@ -935,3 +935,110 @@ fn the_written_handle_is_what_gets_verified() {
      assert_eq!(report.path, path);
      assert_eq!(report.size, std::fs::metadata(&moved).unwrap().len());
  }

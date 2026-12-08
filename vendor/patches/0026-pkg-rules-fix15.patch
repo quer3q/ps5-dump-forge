@@ -1,8 +1,8 @@
 diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
-index 1a3aca1..0570195 100644
+index 525d45d463119ea68cac6997eadd64a47cf631c5..adb785cb9bea9ecec8a47fc066c02496cb50b078 100644
 --- a/ps5upload-fpkg/src/build.rs
 +++ b/ps5upload-fpkg/src/build.rs
-@@ -70,8 +70,7 @@ pub struct BuildRequest {
+@@ -74,8 +74,7 @@ pub struct BuildRequest {
      pub language: Option<String>,
      /// Read the game through this instead of as it is on disk: the engine's "unpack the asset
      /// packs" hands back a packed game's files as plain files, decoded as the package is
@@ -10,19 +10,19 @@ index 1a3aca1..0570195 100644
 -    /// packaged, the plan) sees only what it gives.
 +    /// written. Everything after it (the checks, the plan) sees only what it gives.
      pub reader: Option<SourceReader>,
-     /// How many threads compress the image: `None` (or `Some(0)`) uses every core, and a cap
-     /// above the core count is the core count. A cap leaves the rest of the machine usable while
-@@ -439,8 +438,7 @@ pub enum Origin {
+     /// The firmware the package's size is checked against before any work (see
+     /// [`crate::package_limit::check`]): a package the console can't open is refused.
+@@ -459,8 +458,7 @@ pub enum Origin {
      Rewritten,
      /// A malformed executable served repaired (see [`self_repair`]); its size may differ.
      Repaired,
 -    /// Made by the build: `ampr_emu.index` for a libSceAmpr title (in place of the source's
--    /// own, if it has one), `sce_sys/keystone` when the source has none.
-+    /// Made by the build: `sce_sys/keystone` when the source has none.
+-    /// own, if it has one), `sce_sys/keystone` when the source has none, and the PlayGo
++    /// Made by the build: `sce_sys/keystone` when the source has none, and the PlayGo
+     /// placeholders (see [`crate::playgo::placeholders`]).
      Generated,
  }
- 
-@@ -789,6 +787,31 @@ fn prepare_with(
+@@ -929,6 +927,31 @@ fn prepare_with(
              f.size = repair.new_size(f.size);
          }
      }
@@ -54,7 +54,7 @@ index 1a3aca1..0570195 100644
      check_cancel(control)?;
      files_done(control, Stage::Check, total, total);
      // The declared size class, from everything but `param.json` itself.
-@@ -944,17 +967,10 @@ fn prepare_with(
+@@ -1099,17 +1122,10 @@ fn prepare_with(
      files.retain(|f| !container_only_file(f));
      let time = request.time.unwrap_or_else(now);
      check_cancel(control)?;
@@ -74,7 +74,7 @@ index 1a3aca1..0570195 100644
      if let Some(packs) = source::packed_kind(tree)? {
          let at = files
              .iter()
-@@ -977,29 +993,14 @@ fn prepare_with(
+@@ -1132,29 +1148,14 @@ fn prepare_with(
          progress(&format!(
              "keeping the {packs}-packed game's {AMPR_INDEX}: it has to match the packs"
          ));
@@ -111,23 +111,10 @@ index 1a3aca1..0570195 100644
      // A plaintext package carries the marker where a native one carries its random seed, so the
      // slot and the mode can never disagree and `request.seed` only has meaning in the native mode.
 diff --git a/ps5upload-fpkg/src/sdk_rules.rs b/ps5upload-fpkg/src/sdk_rules.rs
-index 3c434d9..9ad1b42 100644
+index e2608e2a09ebe0cc0e9d20abc88cdb757e817044..db3f7d142db16a5154bd5f0e8034fddf288624de 100644
 --- a/ps5upload-fpkg/src/sdk_rules.rs
 +++ b/ps5upload-fpkg/src/sdk_rules.rs
-@@ -11,9 +11,9 @@
- //!   renders, `about/right.sprx`, `keystone`, `pfs-version.dat`, `ext_info.dat`); this
- //!   builder regenerates none of those, so it keeps the source's copies — except
- //!   `ext_info.dat`, a stale sidecar of the original package that working builds leave out. The same goes for
--//!   `ampr_emu.index` and `fakelib/libSceAmpr.sprx` / `libScePlayGo.sprx`, which the kit
--//!   strips: in a backported game they are APR Emu's file index and emulation library, and
--//!   the title needs them to run on older firmware.
-+//!   `fakelib/libSceAmpr.sprx`, which the kit strips: in a backported game it is APR Emu's
-+//!   emulation library, and the title needs it to run on older firmware. A root
-+//!   `fakelib/libScePlayGo.sprx` (a PlayGo emulator) is left out, as the kit does.
- //! - **Size class.** `attributePub` declares which large-package level a title needs, and
- //!   `kernel.addcontMountLevel` has to be compatible with it. The level is chosen from the
- //!   unpacked size with a safety allowance, exactly as the kit chooses it.
-@@ -23,6 +23,7 @@ use crate::source;
+@@ -27,6 +27,7 @@ use crate::source;
  /// `sce_sys/<name>` files the packaging step generates.
  const GENERATED_SCE_SYS_FILES: &[&str] = &[
      "disc_info.dat",
@@ -135,39 +122,16 @@ index 3c434d9..9ad1b42 100644
      // The original package's install sidecar, which Sony's tool regenerates; PSVIETHOA's
      // working package leaves it out and so do we now.
      "ext_info.dat",
-@@ -82,6 +83,9 @@ pub fn excluded(path: &str) -> Option<&'static str> {
-             return Some("runtime settings the game wrote");
-         }
-     }
-+    if lower == "fakelib/libsceplaygo.sprx" {
-+        return Some("PlayGo emulator: a package has the console's own PlayGo");
-+    }
-     if lower.ends_with(".playgo-scenario.json") {
-         return Some("build-project scenario sidecar");
-     }
-@@ -406,6 +410,8 @@ mod tests {
+@@ -499,6 +500,7 @@ mod tests {
          for p in [
              "sce_sys/param.sfo",
              "sce_sys/playgo-chunk.dat",
 +            "sce_sys/lem_notification.dat",
-+            "fakelib/libSCEPlayGo.sprx",
              "sce_sys/license.dat",
              "sce_sys/target-deltainfo.dat",
              "sce_sys/eboot.bin.auth_info",
-@@ -431,9 +437,9 @@ mod tests {
-             "sce_sys/nptitle.dat",
-             "sce_sys/trophy2/trophy00.ucp",
-             "fakelib/libSceAgc.sprx",
--            // APR Emu's library and index: a backported title needs both.
-+            // APR Emu's library: a backported title needs it.
-             "fakelib/libSceAmpr.sprx",
--            "fakelib/libScePlayGo.sprx",
-+            "fakelib2/libScePlayGo.sprx",
-             "ampr_emu.index",
-             "data/sce_sys/param.sfo",
-             "data/ampr_emu.index",
 diff --git a/ps5upload-fpkg/src/self_repair.rs b/ps5upload-fpkg/src/self_repair.rs
-index 84a13d3..ffa2c8c 100644
+index 84a13d32b6abd0ee5fba60850d4c9edcb449e670..ffa2c8c8a02684a2693d0496916dd95cdd4e2833 100644
 --- a/ps5upload-fpkg/src/self_repair.rs
 +++ b/ps5upload-fpkg/src/self_repair.rs
 @@ -166,32 +166,66 @@ pub fn plan(
@@ -292,10 +256,10 @@ index 84a13d3..ffa2c8c 100644
 +    }
  }
 diff --git a/ps5upload-fpkg/src/source.rs b/ps5upload-fpkg/src/source.rs
-index daaa586..6c9249a 100644
+index 713758861c4a4bbf1623781bf15c988440ab00c9..4dea3ae2d5ea3bba6782fb2e8ba3753ace7cf4af 100644
 --- a/ps5upload-fpkg/src/source.rs
 +++ b/ps5upload-fpkg/src/source.rs
-@@ -638,6 +638,55 @@ pub fn firmware_word(version: &str) -> Option<String> {
+@@ -668,6 +668,54 @@ pub fn firmware_word(version: &str) -> Option<String> {
      Some(format!("0x{word:016X}"))
  }
  
@@ -321,7 +285,6 @@ index daaa586..6c9249a 100644
 +/// not UTF-8 (the edits cut at text offsets).
 +pub fn sdk_version_rewrite(param_json: &[u8], version: u64, raise: bool) -> Option<Vec<u8>> {
 +    std::str::from_utf8(param_json).ok()?;
-+    let word = param_word;
 +    let set = |bytes: &[u8], json: &serde_json::Value, key: &str| {
 +        let value = format!("0x{version:016X}");
 +        match json.get(key) {
@@ -330,11 +293,11 @@ index daaa586..6c9249a 100644
 +        }
 +    };
 +    let json = parse_param_json(param_json)?;
-+    if word(&json, "sdkVersion")? != 0 {
++    if param_word(&json, "sdkVersion")? != 0 {
 +        return None;
 +    }
 +    let mut out = set(param_json, &json, "sdkVersion")?;
-+    if raise && word(&json, "requiredSystemSoftwareVersion").is_some_and(|w| w < version) {
++    if raise && param_word(&json, "requiredSystemSoftwareVersion").is_some_and(|w| w < version) {
 +        out = set(
 +            &out,
 +            &parse_param_json(&out)?,
@@ -344,15 +307,15 @@ index daaa586..6c9249a 100644
 +    // A nested key of the same name could take the edit: read both back.
 +    let back = parse_param_json(&out)?;
 +    let raised =
-+        !raise || word(&back, "requiredSystemSoftwareVersion").is_some_and(|w| w >= version);
-+    (word(&back, "sdkVersion")? == version && raised).then_some(out)
++        !raise || param_word(&back, "requiredSystemSoftwareVersion").is_some_and(|w| w >= version);
++    (param_word(&back, "sdkVersion")? == version && raised).then_some(out)
 +}
 +
  pub fn firmware_rewrite(param_json: &[u8], version: &str) -> Option<Vec<u8>> {
      set_string_value(param_json, "\"requiredSystemSoftwareVersion\"", version)
  }
 diff --git a/ps5upload-fpkg/tests/prepared.rs b/ps5upload-fpkg/tests/prepared.rs
-index febe7c4..61c2b83 100644
+index b73ffeea734157f1de39893b29f19b1699b27321..1ccefb5fdc6856901bb714c1cc0d3b0de96da396 100644
 --- a/ps5upload-fpkg/tests/prepared.rs
 +++ b/ps5upload-fpkg/tests/prepared.rs
 @@ -123,7 +123,7 @@ fn a_prepared_build_writes_into_the_callers_file_and_its_manifest_is_the_image()
@@ -364,7 +327,7 @@ index febe7c4..61c2b83 100644
      assert_eq!(origin("sce_sys/keystone"), Some(Origin::Generated));
      assert_eq!(
          prepared.generated_bytes("sce_sys/keystone").unwrap().len(),
-@@ -333,10 +333,9 @@ fn the_estimate_covers_container_payloads() {
+@@ -337,10 +337,9 @@ fn the_estimate_covers_container_payloads() {
      assert!(report.size > 8 << 20);
  }
  
@@ -377,7 +340,7 @@ index febe7c4..61c2b83 100644
      let src = TempDir::new("index-src");
      write_tree(src.path());
      std::fs::write(src.path().join("ampr_emu.index"), b"stale").unwrap();
-@@ -347,40 +346,11 @@ fn a_dumps_own_ampr_index_is_generated_anew() {
+@@ -351,40 +350,11 @@ fn a_dumps_own_ampr_index_is_generated_anew() {
          &mut BuildControl::default(),
      )
      .unwrap();
@@ -421,7 +384,7 @@ index febe7c4..61c2b83 100644
  }
  
  /// The per-file passes of the check and plan stages are counted per file visited, those they
-@@ -522,13 +492,13 @@ fn a_packed_sources_own_index_is_packaged_as_is() {
+@@ -526,13 +496,13 @@ fn a_packed_sources_own_index_is_packaged_as_is() {
          &own[..]
      );
  
@@ -440,7 +403,7 @@ index febe7c4..61c2b83 100644
  
      // Packed, with no index or an unreadable one: refused.
      std::fs::write(src.path().join("ampr_assets.index"), &manifest).unwrap();
-@@ -587,7 +557,7 @@ fn a_zstd_packed_sources_own_index_is_packaged_as_is() {
+@@ -591,7 +561,7 @@ fn a_zstd_packed_sources_own_index_is_packaged_as_is() {
      );
      assert!(prepared.generated_bytes("ampr_emu.index").is_none());
  
@@ -449,7 +412,7 @@ index febe7c4..61c2b83 100644
      std::fs::write(src.path().join("ampr_zstd.index"), [0u8; 128]).unwrap();
      let mut tree = FolderSource::open(src.path()).unwrap();
      assert_eq!(
-@@ -879,3 +849,47 @@ fn a_package_is_written_into_any_pkg_out() {
+@@ -884,3 +854,47 @@ fn a_package_is_written_into_any_pkg_out() {
          }
      }
  }
@@ -498,10 +461,50 @@ index febe7c4..61c2b83 100644
 +    assert!(!kept.contains("0x0900000000000000"), "{kept}");
 +}
 diff --git a/ps5upload-fpkg/tests/writer.rs b/ps5upload-fpkg/tests/writer.rs
-index ef6c2e8..1ddc59e 100644
+index 2a3d5b5633777633ca06e12bd28c900ef4c07c3c..f19e6cdbe141ab5ea7c1fa2e396f602fd1b362ce 100644
 --- a/ps5upload-fpkg/tests/writer.rs
 +++ b/ps5upload-fpkg/tests/writer.rs
-@@ -345,71 +345,11 @@ fn a_kraken_package_decodes_back_to_its_source() {
+@@ -313,8 +313,8 @@ fn a_package_declares_the_chunks_its_game_asks_about() {
+ }
+ 
+ /// A libSceAmpr game whose own `ampr_emu.index` is stale: the check of the folder says so (it
+-/// matters for the folder used as it is), but the package gets an index made from the files it
+-/// carries, so the build reports no warning about it.
++/// matters for the folder used as it is), but the package leaves it out, so the build reports no
++/// warning about it.
+ #[test]
+ fn a_stale_index_the_build_replaces_is_no_warning() {
+     let source_dir = TempDir::new("stale-warning-source");
+@@ -356,25 +356,9 @@ fn a_stale_index_the_build_replaces_is_no_warning() {
+         "{:?}",
+         report.warnings
+     );
+-    // What went in is the fresh one: every file of the image at its size (the icons are the
+-    // container's, so the image and its index leave them out).
+-    let mut pkg = source::open(&report.path).unwrap();
+-    let index = pkg.read("ampr_emu.index").unwrap();
+-    assert_ne!(index, stale);
+-    let mut listed: Vec<(String, u64)> = ps5upload_fpkg::ampr_index::parse(&index)
+-        .unwrap()
+-        .into_iter()
+-        .map(|e| (e.path, e.size))
+-        .collect();
+-    let mut carried: Vec<(String, u64)> = pkg
+-        .files()
+-        .iter()
+-        .filter(|f| f.path != "ampr_emu.index" && !f.path.starts_with("sce_sys/icon0."))
+-        .map(|f| (f.path.clone(), f.size))
+-        .collect();
+-    listed.sort();
+-    carried.sort();
+-    assert_eq!(listed, carried);
++    // Left out: ampr-emu-ng builds its own.
++    let pkg = source::open(&report.path).unwrap();
++    assert!(!pkg.files().iter().any(|f| f.path == "ampr_emu.index"));
+ }
+ 
+ /// A game whose param.json names a content id with a path in it (36 characters, like a real
+@@ -484,71 +468,11 @@ fn a_kraken_package_decodes_back_to_its_source() {
      }
  }
  
@@ -576,7 +579,7 @@ index ef6c2e8..1ddc59e 100644
      let src = TempDir::new("stale-index-src");
      write_tree(src.path());
      // "free" DRM is rewritten to "standard", which changes param.json's size.
-@@ -443,17 +383,7 @@ fn a_dumps_stale_ampr_index_is_regenerated_from_the_packaged_files() {
+@@ -582,17 +506,7 @@ fn a_dumps_stale_ampr_index_is_regenerated_from_the_packaged_files() {
      std::fs::write(src.path().join("data/mod.sprx"), &module).unwrap();
      // Left out of every package as a stale packaging sidecar.
      std::fs::write(src.path().join("sce_sys/ext_info.dat"), [1u8; 40]).unwrap();
@@ -595,7 +598,7 @@ index ef6c2e8..1ddc59e 100644
  
      let out = TempDir::new("stale-index-out");
      let mut request = BuildRequest::new(src.path(), out.path());
-@@ -464,7 +394,7 @@ fn a_dumps_stale_ampr_index_is_regenerated_from_the_packaged_files() {
+@@ -603,7 +517,7 @@ fn a_dumps_stale_ampr_index_is_regenerated_from_the_packaged_files() {
      assert!(
          phases
              .iter()
@@ -604,7 +607,7 @@ index ef6c2e8..1ddc59e 100644
          "{phases:?}"
      );
  
-@@ -488,23 +418,12 @@ fn a_dumps_stale_ampr_index_is_regenerated_from_the_packaged_files() {
+@@ -627,23 +541,12 @@ fn a_dumps_stale_ampr_index_is_regenerated_from_the_packaged_files() {
          .unwrap() as u64;
      let walked = inner::read(&mount, meta_base).unwrap();
      let file = |path: &str| walked.files.iter().find(|f| f.path == path).unwrap();
@@ -632,11 +635,10 @@ index ef6c2e8..1ddc59e 100644
      assert_ne!(
          file("sce_sys/param.json").size,
          std::fs::metadata(src.path().join("sce_sys/param.json"))
-@@ -512,28 +431,3 @@ fn a_dumps_stale_ampr_index_is_regenerated_from_the_packaged_files() {
-             .len()
+@@ -652,31 +555,6 @@ fn a_dumps_stale_ampr_index_is_regenerated_from_the_packaged_files() {
      );
  }
--
+ 
 -/// Two paths an `ampr_emu.index` cannot tell apart stop the build with a message naming them.
 -#[test]
 -fn a_case_collision_in_an_ampr_title_is_refused() {
@@ -661,3 +663,7 @@ index ef6c2e8..1ddc59e 100644
 -        "{err}"
 -    );
 -}
+-
+ /// A package too big for the console it is for is refused before a byte of the game is read or
+ /// written: 300 GiB (a sparse file, so no disk is used) is past what 9.60 opens.
+ #[cfg(unix)]

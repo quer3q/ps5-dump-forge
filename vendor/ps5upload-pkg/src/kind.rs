@@ -218,9 +218,14 @@ pub fn normalize_version(ver: &str) -> String {
         .join(".")
 }
 
-/// Orders versions numerically segment by segment; non-numeric segments sort last.
+/// Orders versions numerically segment by segment; non-numeric segments sort last. A blank
+/// version is no version: it sorts below every real one (it used to sort above them all, so a
+/// package that named no version won every "which is newest").
 pub fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     let key = |v: &str| -> Vec<(u8, u64)> {
+        if v.trim().is_empty() {
+            return Vec::new();
+        }
         v.split('.')
             .map(|s| match s.trim().parse::<u64>() {
                 Ok(n) => (0, n),

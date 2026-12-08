@@ -68,10 +68,10 @@ index be720967a9bf4012d9c7f62fb4dc63a2c5fa6b25..b39e6943f96d286aa23086f93bccc083
          let body = encode(data)?;
          assert_eq!(decode(&body, data.len()).unwrap(), data);
 diff --git a/ps5upload-fpkg/src/kraken_image.rs b/ps5upload-fpkg/src/kraken_image.rs
-index f1a4225a7ffb938a24df91d4808ad2b036b50161..9de87b2734c9d775bfb0dfc2dcfe8405f350e7d8 100644
+index 6d7a5ac267ae22fb8e640aed4a042a016428d7d0..70a90ddb895aab2f97e46942117da596afbc4a24 100644
 --- a/ps5upload-fpkg/src/kraken_image.rs
 +++ b/ps5upload-fpkg/src/kraken_image.rs
-@@ -601,8 +601,8 @@ pub struct DescribedBlock {
+@@ -769,8 +769,8 @@ pub struct DescribedBlock {
      pub odd_lz: bool,
      /// The record's mode bits 32..=36, as stored: 32 and 35 mark delta literals (literal mode 0)
      /// in the even and odd halves, 33 and 36 mark LZ halves, 34 is `odd_reset` (the odd half restarts the decoder;
@@ -82,7 +82,7 @@ index f1a4225a7ffb938a24df91d4808ad2b036b50161..9de87b2734c9d775bfb0dfc2dcfe8405
      pub mode_bits: u8,
      /// The block's byte shuffle, an index into [`SHUFFLES`] (0: none).
      pub shuffle: u8,
-@@ -997,6 +997,8 @@ pub fn decode_described(image: &[u8], b: &DescribedBlock) -> Result<Vec<u8>> {
+@@ -1357,6 +1357,8 @@ pub fn decode_described(image: &[u8], b: &DescribedBlock) -> Result<Vec<u8>> {
      if b.len > kraken::HALF as u64 {
          let odd_logical = b.len - kraken::HALF as u64;
          halves.push(half(o, b.odd_lz, b.mode_bits & 0b1000 != 0, odd_logical));
@@ -91,7 +91,7 @@ index f1a4225a7ffb938a24df91d4808ad2b036b50161..9de87b2734c9d775bfb0dfc2dcfe8405
      }
      let mut data = kraken::decode_block(&halves, b.len as usize)?;
      deshuffle(&mut data, b.shuffle)?;
-@@ -1892,4 +1894,69 @@ mod tests {
+@@ -2630,4 +2632,69 @@ mod tests {
              "{e:?}"
          );
      }

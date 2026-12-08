@@ -832,6 +832,78 @@ pub(crate) mod tests {
         assert!(parse(&bad).is_none());
     }
 
+    /// An AMPRIDX3 of `paths` as they are (sizes 10, 20, ...), with none of [`build`]'s checks:
+    /// ampr-format's own test image (`index.rs` `tests::image`), to feed [`check`] what a
+    /// careless packer could write.
+    fn raw(paths: &[&[u8]]) -> Vec<u8> {
+        let (mut records, mut blob) = (Vec::new(), Vec::new());
+        for (i, p) in paths.iter().enumerate() {
+            records.extend_from_slice(&(blob.len() as u32).to_le_bytes());
+            records.extend_from_slice(&(p.len() as u32).to_le_bytes());
+            records.extend_from_slice(&(10 * (i as u64 + 1)).to_le_bytes());
+            records.extend_from_slice(&0i64.to_le_bytes());
+            blob.extend_from_slice(p);
+            blob.push(0);
+        }
+        let count = (paths.len() * 2).next_power_of_two().max(2);
+        let mut slots = vec![(0u64, 0u32, 0u32); count];
+        for (i, p) in paths.iter().enumerate() {
+            let h = hash_bytes(p);
+            let mut at = h as usize & (count - 1);
+            let mut shared = false;
+            while slots[at].1 != 0 {
+                if slots[at].0 == h {
+                    slots[at].2 |= DUPLICATE;
+                    shared = true;
+                }
+                at = (at + 1) & (count - 1);
+            }
+            slots[at] = (h, i as u32 + 1, u32::from(shared));
+        }
+        let slots_at = (HEADER + records.len() + blob.len()).next_multiple_of(8);
+        let mut out = MAGIC.to_vec();
+        out.extend_from_slice(&3u32.to_le_bytes());
+        out.extend_from_slice(&(RECORD as u32).to_le_bytes());
+        out.extend_from_slice(&(paths.len() as u64).to_le_bytes());
+        out.extend_from_slice(&(blob.len() as u64).to_le_bytes());
+        out.extend_from_slice(&(slots_at as u64).to_le_bytes());
+        out.extend_from_slice(&(SLOT as u32).to_le_bytes());
+        out.extend_from_slice(&(count as u32).to_le_bytes());
+        out.extend_from_slice(&records);
+        out.extend_from_slice(&blob);
+        out.resize(slots_at, 0);
+        for (h, id, flags) in slots {
+            out.extend_from_slice(&h.to_le_bytes());
+            out.extend_from_slice(&id.to_le_bytes());
+            out.extend_from_slice(&flags.to_le_bytes());
+        }
+        out
+    }
+
+    /// A hash table 8-byte aligned, not 16, as another packer pads its paths: the runtime opens
+    /// it, so it is taken (PS5 Dump Forge's #64 found its reader refusing a game's own index
+    /// laid out so). At 4 bytes it is refused.
+    #[test]
+    fn a_hash_table_at_eight_bytes_is_taken_but_not_at_four() {
+        let eight = (1..40)
+            .map(|n| {
+                let p = format!("/app0/{}", "x".repeat(n));
+                raw(&[p.as_bytes()])
+            })
+            .find(|d| {
+                let at = u64_at(d, 0x20) as usize;
+                at % 16 == 8 && at - (HEADER + RECORD + u64_at(d, 0x18) as usize) >= 4
+            })
+            .unwrap();
+        assert!(check(&eight).is_ok());
+        assert!(parse(&eight).is_some());
+        let at = u64_at(&eight, 0x20) as usize;
+        let mut four = eight.clone();
+        four.drain(at - 4..at);
+        four[0x20..0x28].copy_from_slice(&((at - 4) as u64).to_le_bytes());
+        assert!(check(&four).unwrap_err().contains("8-byte aligned"));
+    }
+
     /// What [`build`] refuses rather than write an index the runtime would throw away whole.
     #[test]
     fn build_refuses_what_the_runtime_refuses() {

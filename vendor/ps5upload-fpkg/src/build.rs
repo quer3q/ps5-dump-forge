@@ -17,6 +17,7 @@ use crate::fih_write::{self, FihParams};
 use crate::inner;
 use crate::naps;
 use crate::outer_write;
+use crate::package_limit;
 use crate::pfsimage;
 use crate::plan::{self, Plan};
 use crate::sdk_rules;
@@ -52,7 +53,11 @@ pub struct BuildRequest {
     /// console compares against its own firmware at install time. `PS5UPLOAD_FPKG_FW` (a BCD hex
     /// word) overrides the source's value; absent, the source's own value is carried through.
     pub firmware: Option<String>,
-    /// PlayGo chunks (1 through 255). `PS5UPLOAD_FPKG_CHUNKS` overrides the default.
+    /// The fewest PlayGo chunks (1 through 255), or [`crate::playgo::AUTO_CHUNKS`] (the default)
+    /// for a game's [`crate::playgo::GAME_MIN_CHUNKS`]; the game's own chunk table, Unreal pak
+    /// chunks and the chunk ids its chunkdefs/titlechunks name raise it (see
+    /// [`crate::playgo::chunks_for_request`]); placeholder files only with `playgo_placeholders`.
+    /// `PS5UPLOAD_FPKG_CHUNKS` names the default (`1` keeps the single-chunk shape).
     pub playgo_chunks: u16,
     /// Lay the inner image out as Sony's packages are, block by block, Kraken-compressed (see
     /// [`crate::kraken_image`]). On by default: retail games have played from it on a FW 5.10
@@ -63,15 +68,18 @@ pub struct BuildRequest {
     /// How hard the Kraken encoder works: `PS5UPLOAD_FPKG_LEVEL` (`fast`, `balanced`,
     /// `smallest`, or `stored` for no compression) overrides the default, Balanced.
     pub level: crate::kraken::Level,
-    /// Narrows the package's PlayGo languages to this one (`fr-FR`, …; see
-    /// [`cnt_write::playgo_scenario_json`]). Absent, it declares the game's own languages
-    /// ([`cnt_write::game_languages`]), or all of them with `en-US` as the default when the
-    /// game names none.
+    /// Narrows the package's PlayGo languages to this one (`fr-FR`, …), or widens them to all
+    /// 31 (`all`, [`cnt_write::ALL_LANGUAGES`]). Absent, the package declares the game's own
+    /// languages and no others ([`cnt_write::game_languages`]): only its default language when
+    /// the game names none.
     pub language: Option<String>,
     /// Read the game through this instead of as it is on disk: the engine's "unpack the asset
     /// packs" hands back a packed game's files as plain files, decoded as the package is
     /// written. Everything after it (the checks, the plan) sees only what it gives.
     pub reader: Option<SourceReader>,
+    /// The firmware the package's size is checked against before any work (see
+    /// [`crate::package_limit::check`]): a package the console can't open is refused.
+    pub size_target: crate::package_limit::SizeTarget,
     /// How many threads compress the image: `None` (or `Some(0)`) uses every core, and a cap
     /// above the core count is the core count. A cap leaves the rest of the machine usable while
     /// a build runs; the package is the same either way.
@@ -82,6 +90,11 @@ pub struct BuildRequest {
     /// clears it, so nothing in the environment reaches that build. [`Self::level`]
     /// `Stored` stores the blocks raw either way.
     pub env_overrides: bool,
+    /// Whether a package of more than one PlayGo chunk carries a 1 MiB placeholder per chunk
+    /// past 0 (see [`crate::playgo::placeholders`]). [`BuildRequest::new`] sets it;
+    /// [`BuildRequest::production`] clears it: the chunks are then equal slices of the data,
+    /// and a source's own files of the placeholders' names are left out all the same.
+    pub playgo_placeholders: bool,
     /// The caller's answer to [`source::imports_ampr`]`(tree, "eboot.bin")` for this source,
     /// e.g. [`source::Readiness::imports_ampr`] from a [`source::readiness`] it already ran.
     /// The scan reads up to 16 MiB of the module plus its dynamic segment, which is slow from a
@@ -129,8 +142,10 @@ impl BuildRequest {
                 .unwrap_or_default(),
             language: None,
             reader: None,
+            size_target: Default::default(),
             threads: None,
             env_overrides: true,
+            playgo_placeholders: true,
             imports_ampr: None,
         }
     }
@@ -138,8 +153,9 @@ impl BuildRequest {
     /// The settings a console installs and plays, spelled out, with no environment variable
     /// read here or during the build: a plaintext image ([`crate::ImageMode::PlaintextNoAuth`]),
     /// Kraken-compressed at [`crate::kraken::Level::Balanced`], its metadata region
-    /// [`inner::MetaCodec::Stored`], the default PlayGo chunks and the source's own firmware
-    /// requirement.
+    /// [`inner::MetaCodec::Stored`], the source's own firmware requirement, no size target, and
+    /// [`crate::playgo::DEFAULT_CHUNKS`] raised only by what the game itself names (see
+    /// [`crate::playgo::chunks_for_game`], [`crate::playgo::referenced_chunks`]), with no placeholders.
     ///
     /// [`BuildRequest::new`] lets `PS5UPLOAD_FPKG_*` select a native image or a zlib metadata
     /// region, which exist to build control packages the console rejects; an environment
@@ -161,8 +177,10 @@ impl BuildRequest {
             level: crate::kraken::Level::Balanced,
             language: None,
             reader: None,
+            size_target: Default::default(),
             threads: None,
             env_overrides: false,
+            playgo_placeholders: false,
             imports_ampr: None,
         }
     }
@@ -250,7 +268,7 @@ fn chunks_from_env() -> u16 {
     std::env::var("PS5UPLOAD_FPKG_CHUNKS")
         .ok()
         .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(crate::playgo::DEFAULT_CHUNKS)
+        .unwrap_or(crate::playgo::AUTO_CHUNKS)
 }
 
 fn firmware_from_env() -> Option<String> {
@@ -287,6 +305,9 @@ pub struct BuildReport {
     pub verify: crate::verify::Report,
     /// Readiness findings that did not stop the build.
     pub warnings: Vec<String>,
+    /// `naps_pkg_layout.dat`'s length, which the header records as `napsMetadataSize` and the
+    /// console allocates whole to mount the package (see [`crate::package_limit`]).
+    pub layout_index: u64,
 }
 
 /// The stages a build goes through, in order: what a caller shows as a stage list.
@@ -438,7 +459,8 @@ pub enum Origin {
     Rewritten,
     /// A malformed executable served repaired (see [`self_repair`]); its size may differ.
     Repaired,
-    /// Made by the build: `sce_sys/keystone` when the source has none.
+    /// Made by the build: `sce_sys/keystone` when the source has none, and the PlayGo
+    /// placeholders (see [`crate::playgo::placeholders`]).
     Generated,
 }
 
@@ -470,6 +492,11 @@ pub struct Prepared {
     repairs: std::collections::HashMap<String, (self_repair::SelfRepair, u64)>,
     /// Files the build made, by path, with their bytes.
     generated: std::collections::HashMap<String, Vec<u8>>,
+    /// The PlayGo placeholders, served as zeros.
+    placeholders: std::collections::HashSet<String>,
+    playgo_chunks: u16,
+    param_sizes: package_limit::ParamSizes,
+    required_fw: Option<package_limit::Firmware>,
     icon_png: Vec<u8>,
     icon_dds: Vec<u8>,
     extras: Vec<cnt_write::ExtraEntry>,
@@ -542,6 +569,24 @@ impl Prepared {
         &self.plan
     }
 
+    /// The PlayGo chunks the package declares (see [`crate::playgo::chunks_for_request`]).
+    pub fn playgo_chunks(&self) -> u16 {
+        self.playgo_chunks
+    }
+
+    /// Whether a package of `package` bytes fits the request's size target (see
+    /// [`package_limit::check`]).
+    fn fit(&self, package: u64, estimated: bool) -> package_limit::Fit {
+        package_limit::check(
+            package,
+            estimated,
+            self.request.size_target.target,
+            self.request.size_target.console,
+            self.required_fw,
+            &self.param_sizes,
+        )
+    }
+
     /// The bytes of a packaged file the preparation already holds: `sce_sys/param.json` as
     /// packaged (whether or not it was rewritten), and every [`Origin::Generated`] file. `None`
     /// for anything else, whose bytes [`Prepared::read_range`] serves from the tree.
@@ -551,6 +596,9 @@ impl Prepared {
         }
         if path == PARAM_JSON {
             return Some(&self.param_json);
+        }
+        if self.placeholders.contains(path) {
+            return Some(&PLACEHOLDER_ZEROS[..crate::playgo::PLACEHOLDER_LEN as usize]);
         }
         self.generated.get(path).map(Vec::as_slice)
     }
@@ -591,6 +639,10 @@ impl Prepared {
 /// The packaged `param.json`'s path.
 const PARAM_JSON: &str = "sce_sys/param.json";
 
+/// A PlayGo placeholder's bytes.
+static PLACEHOLDER_ZEROS: [u8; crate::playgo::PLACEHOLDER_LEN as usize] =
+    [0; crate::playgo::PLACEHOLDER_LEN as usize];
+
 /// The most bytes [`prepare`] reads whole: `param.json` and the container's payloads together
 /// (see [`read_whole`]). Real ones are a few megabytes, trophies included.
 // ponytail: 256 MiB held in memory (twice while the container is written), stream the payloads into the container if a title ever needs more
@@ -615,21 +667,6 @@ pub fn prepare(
     control: &mut BuildControl,
 ) -> Result<Prepared> {
     prepare_with(tree, request, &mut |_| {}, control)
-}
-
-/// A small file the tree may lack: empty when it is not listed, and when it can't be read (a warning line).
-fn optional_small(
-    tree: &mut dyn source::SourceTree,
-    path: &str,
-    progress: &mut dyn FnMut(&str),
-) -> Vec<u8> {
-    if !tree.files().iter().any(|f| f.path == path) {
-        return Vec::new();
-    }
-    source::read_small(tree, path, 4 << 20).unwrap_or_else(|e| {
-        progress(&format!("warning: {path}: {e}"));
-        Vec::new()
-    })
 }
 
 /// [`prepare`], with its phase lines passed on to `progress` as they happen.
@@ -665,14 +702,40 @@ fn prepare_with(
             tree.describe()
         ));
     }
-    // Leftovers of an earlier build stay out of this one (see `sdk_rules`).
+    // Leftovers of an earlier build stay out of this one (see `sdk_rules`). In an Unreal game,
+    // what a run left in its `Saved` folders stays out too, empty folders included.
+    let unreal = sdk_rules::is_unreal_game(files.iter().map(|f| f.path.as_str()));
+    let empty_dirs: Vec<String> = tree
+        .empty_dirs()
+        .iter()
+        .filter(|d| {
+            let why = if unreal {
+                sdk_rules::unreal_saved(d)
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                progress(&format!("leaving out {d}/ ({why})"));
+            }
+            why.is_none()
+        })
+        .cloned()
+        .collect();
     let before = files.len();
-    files.retain(|f| match sdk_rules::excluded(&f.path) {
-        Some(why) => {
-            progress(&format!("leaving out {} ({why})", f.path));
-            false
+    files.retain(|f| {
+        match sdk_rules::excluded(&f.path).or_else(|| {
+            if unreal {
+                sdk_rules::unreal_saved(&f.path)
+            } else {
+                None
+            }
+        }) {
+            Some(why) => {
+                progress(&format!("leaving out {} ({why})", f.path));
+                false
+            }
+            None => true,
         }
-        None => true,
     });
     if files.len() != before {
         progress(&format!(
@@ -680,10 +743,73 @@ fn prepare_with(
             before - files.len()
         ));
     }
-    let readiness = source::readiness_with(tree, request.imports_ampr);
+    // A package the console can't open for its size is refused here, before the walk below
+    // reads a byte of the game (on a large game that walk alone takes minutes).
+    let early_param = source::read_small(&mut *tree, "sce_sys/param.json", source::MAX_PARAM_BYTES)
+        .unwrap_or_default();
+    let param_sizes = package_limit::param_sizes(&early_param);
+    let required_fw = source::parse_param_json(&early_param)
+        .as_ref()
+        .and_then(firmware_version)
+        .and_then(|v| package_limit::Firmware::parse(&v));
+    let fit_of = |package: u64, estimated: bool| {
+        package_limit::check(
+            package,
+            estimated,
+            request.size_target.target,
+            request.size_target.console,
+            required_fw,
+            &param_sizes,
+        )
+    };
+    let compressing = request.kraken && kraken_level(request) != crate::kraken::Level::Stored;
+    {
+        let early = plan::build_tree(&files, &empty_dirs, request.kraken)?;
+        let stored = estimate_size(&early)?;
+        let stored = stored + package_limit::container_allowance(stored / BLOCK);
+        let fit = fit_of(stored, false);
+        if let Some(refusal) = fit.refusal {
+            if !compressing {
+                return format_err(refusal);
+            }
+            // Compressed, it may yet fit: a sample of its blocks says how far it shrinks. Only
+            // a clear miss is refused now; the size once compressed is checked again exactly.
+            progress("sampling how far the game compresses, for the size check");
+            check_cancel(control)?;
+            let ratio = sampled_ratio(
+                &mut *tree,
+                &files,
+                kraken_level(request),
+                stream::compression_threads(request.threads),
+            )?;
+            check_cancel(control)?;
+            let estimate = (stored as f64 * ratio) as u64;
+            let fit = fit_of(estimate, true);
+            if let (Some(refusal), Some(limit)) = (fit.refusal, fit.limit) {
+                if estimate as f64 > limit.max_package as f64 * 1.03 {
+                    return format_err(refusal);
+                }
+            }
+        }
+        // A package that fits gets its notes (older firmware) once its size is exact, below.
+        if let Some(limit) = fit.limit {
+            progress(&format!(
+                "size check: {} GiB uncompressed, {} GiB the most PS5 firmware {} opens",
+                package_limit::gib(stored),
+                package_limit::gib(limit.max_package),
+                limit.band.describe(),
+            ));
+        }
+    }
+    let readiness = source::readiness_with(&mut *tree, request.imports_ampr);
     check_cancel(control)?;
+    // Only what this package will carry: `tree` is the game as it is packaged, so a game still
+    // in packs here keeps its own `ampr_emu.index`, and any other's own index is left out. A
+    // stale index that is about to be replaced is no warning.
+    let packs_kept = source::packed_kind(&mut *tree).ok().flatten().is_some();
     let warnings: Vec<String> = readiness
         .warnings()
+        .filter(|c| source::applies::to_output(c.applies_to, packs_kept))
         .map(|c| format!("{}: {}", c.name, c.detail))
         .collect();
     let source_param =
@@ -915,81 +1041,104 @@ fn prepare_with(
     // The debug license the console's launch checks need (see `license`), generated for this
     // content id. A dump's own license files are never used: they belong to another console.
     extras.extend(cnt_write::license_extras(&content_id));
-    // The game's own languages (its dump's scenario is left out above as a stale copy, but its
-    // language list and default are the game's). Packages used to declare all 31 languages,
-    // Japanese first, with en-US as the default, whatever the game shipped with.
-    let own_scenario = source::read_small(
-        tree,
-        "sce_sys/playgo-scenario.json",
-        source::MAX_PARAM_BYTES,
-    )
-    .unwrap_or_default();
-    let game_languages = cnt_write::game_languages(&own_scenario, &param_json);
-    let chunk_dat = source::read_small(tree, "sce_sys/playgo-chunk.dat", 1 << 20).ok();
-    // The game's own count (chunk.dat's, or past the highest chunk id its files name): games ask
-    // PlayGo about chunk ids past 0 (issue #87).
-    let mut prepared_request = request.clone();
-    if request.playgo_chunks == crate::playgo::DEFAULT_CHUNKS
-        && !(request.env_overrides && std::env::var_os("PS5UPLOAD_FPKG_CHUNKS").is_some())
-    {
-        let from_dat = chunk_dat
-            .as_deref()
-            .and_then(crate::playgo::source_chunk_count)
-            .map(u32::from);
-        let named = crate::playgo::referenced_chunks(
-            &optional_small(tree, "playgo-chunkdefs.xml", &mut progress),
-            &optional_small(tree, "titlechunks.json", &mut progress),
-        );
-        if let Some(n) = from_dat.max(named) {
-            let used = n.min(u32::from(crate::playgo::MAX_CHUNKS)) as u16;
-            let from = if from_dat >= named {
-                "playgo-chunk.dat"
-            } else {
-                "the chunk ids its files name"
-            };
-            progress(&format!(
-                "PlayGo: {used} chunks, from the game's {from} (equal slices)"
-            ));
-            let units = tree.files().iter().map(|f| f.size).sum::<u64>() / BLOCK;
-            if u32::from(used) < n || u64::from(used) > units.max(1) {
-                progress(&format!(
-                    "warning: the game uses {n} PlayGo chunks; the package gets {}",
-                    u64::from(used).min(units.max(1))
-                ));
-            }
-            prepared_request.playgo_chunks = used;
-        }
-    }
-    // No scenario of the game's own naming fewer than all 31, but a chunk table of its own that
-    // does (`playgo::source_languages`): those languages, the default kept where it is one.
-    let game_languages = match game_languages {
-        Some(g) if g.supported.len() < cnt_write::SCENARIO_LANGUAGES.len() => Some(g),
-        other => match chunk_dat
-            .as_deref()
-            .and_then(crate::playgo::source_languages)
-        {
-            Some(supported) => {
-                let default = [other.as_ref().map(|g| g.default), Some("en-US")]
-                    .into_iter()
-                    .flatten()
-                    .find(|d| supported.contains(d))
-                    .unwrap_or(supported[0]);
-                Some(cnt_write::GameLanguages { supported, default })
-            }
-            None => other,
-        },
+    // The game's own languages. Its dump's PlayGo scenario and chunk table are left out above as
+    // stale copies, but what they say about languages is the game's. Packages used to declare
+    // all 31 languages for a game that has neither file, and the console then listed a language
+    // pack for each one (#939).
+    let mut own = |name: &str| {
+        source::read_small(&mut *tree, name, source::MAX_PARAM_BYTES).unwrap_or_default()
     };
-    if let (None, Some(g)) = (request.language.as_deref(), &game_languages) {
-        progress(&format!(
-            "languages as the game declares them: {} ({} by default)",
-            g.supported.join(", "),
-            g.default
-        ));
-    }
+    let own_scenario = own("sce_sys/playgo-scenario.json");
+    let own_chunks = own("sce_sys/playgo-chunk.dat");
+    let game_languages = cnt_write::game_languages(&own_scenario, &own_chunks, &param_json);
+    progress(&languages_line(
+        request.language.as_deref(),
+        &game_languages,
+    ));
     extras.push(cnt_write::playgo_scenario_extra(
         request.language.as_deref(),
-        game_languages.as_ref(),
+        &game_languages,
     ));
+    // Every PlayGo chunk the game may ask about has to exist (see `playgo::chunks_for_game`), and
+    // a game declares at least `playgo::GAME_MIN_CHUNKS` (#1122).
+    let mut playgo_chunks = crate::playgo::chunks_for_request(
+        request.playgo_chunks,
+        &own_chunks,
+        files.iter().map(|f| f.path.as_str()),
+    );
+    // Games ask PlayGo about the chunk ids their chunkdefs/titlechunks name (#87); one past the
+    // highest is a floor too, in sce_sys/ or at the root, by dump.
+    let mut named_file = |name: &str| {
+        for path in [format!("sce_sys/{name}"), name.to_owned()] {
+            if sizes_of(&files, &path).is_none() {
+                continue;
+            }
+            match source::read_small(&mut *tree, &path, source::MAX_PARAM_BYTES) {
+                Ok(bytes) => return bytes,
+                Err(e) => progress(&format!(
+                    "warning: {path} is not read for the PlayGo chunk count: {e}"
+                )),
+            }
+        }
+        Vec::new()
+    };
+    let named = crate::playgo::referenced_chunks(
+        &named_file("playgo-chunkdefs.xml"),
+        &named_file("titlechunks.json"),
+    );
+    if let Some(named) = named {
+        let used = named.min(u32::from(crate::playgo::MAX_CHUNKS)) as u16;
+        if used > playgo_chunks {
+            playgo_chunks = used;
+            progress(&format!(
+                "PlayGo: {used} chunks, from the chunk ids the game's files name"
+            ));
+        }
+        if named > u32::from(playgo_chunks) {
+            progress(&format!(
+                "warning: the game uses {named} PlayGo chunks; the package gets {playgo_chunks}"
+            ));
+        }
+    }
+    if !request.playgo_placeholders {
+        // `playgo::build` holds no more chunks than the data's 64 KiB units.
+        let units = (files.iter().map(|f| f.size).sum::<u64>() / BLOCK).max(1);
+        if u64::from(playgo_chunks) > units {
+            progress(&format!(
+                "warning: the game uses {playgo_chunks} PlayGo chunks; the package gets {units}"
+            ));
+        }
+    }
+    // A 1 MiB placeholder of zeros per chunk past 0 (see `playgo::placeholders`): the console
+    // treats a chunk with no data as not installed. Their bytes are generated, never read from
+    // the source; a source's own files of those names (an earlier build's) give way to them,
+    // and are left out of a build without placeholders, which never lays them out as such.
+    let mut placeholder_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let placeholders = playgo_chunks > 1 && request.playgo_placeholders;
+    if !request.playgo_placeholders || playgo_chunks > 1 {
+        let before = files.len();
+        files.retain(|f| !crate::playgo::is_placeholder(&f.path));
+        if files.len() != before {
+            progress(&format!(
+                "replacing {} PlayGo placeholder file(s) of an earlier build",
+                before - files.len()
+            ));
+        }
+    }
+    if placeholders {
+        let (declared, _) =
+            cnt_write::declared_languages(request.language.as_deref(), &game_languages);
+        for path in crate::playgo::placeholders(playgo_chunks, &declared) {
+            files.push(SourceFile {
+                path: path.clone(),
+                size: crate::playgo::PLACEHOLDER_LEN,
+            });
+            placeholder_paths.insert(path);
+        }
+        progress(&format!(
+            "PlayGo: {playgo_chunks} chunks, each past the first holding a 1 MiB placeholder"
+        ));
+    }
     // What the container now carries, the image leaves out (see `CONTAINER_ONLY`).
     let mut carried: std::collections::HashSet<&str> = cnt_write::PRESENTATION
         .iter()
@@ -1063,7 +1212,7 @@ fn prepare_with(
     enter(control, Stage::Plan);
     check_cancel(control)?;
     progress(&format!("planning {}", tree.describe()));
-    let mut plan = plan::build_tree(&files, tree.empty_dirs(), request.kraken)?;
+    let mut plan = plan::build_tree(&files, &empty_dirs, request.kraken)?;
     // Another read per file, the files `Plan::mark_modules` would ask about (see
     // `PlannedFile::may_be_module`); every file counts as visited.
     let total = plan.files.len() as u64;
@@ -1134,7 +1283,7 @@ fn prepare_with(
         .map(|f| ManifestEntry {
             path: f.path.clone(),
             size: f.size,
-            origin: if generated.contains_key(&f.path) {
+            origin: if generated.contains_key(&f.path) || placeholder_paths.contains(&f.path) {
                 Origin::Generated
             } else if repairs.contains_key(&f.path) {
                 Origin::Repaired
@@ -1159,12 +1308,16 @@ fn prepare_with(
         .collect();
     empty_dirs.sort();
     Ok(Prepared {
-        request: prepared_request,
+        request: request.clone(),
         plan,
         sizes,
         param_json,
         repairs,
         generated,
+        placeholders: placeholder_paths,
+        playgo_chunks,
+        param_sizes,
+        required_fw,
         icon_png,
         icon_dds,
         extras,
@@ -1223,12 +1376,17 @@ pub fn write_package(
         control,
         Mode::Streaming,
     )?;
+    let warnings = written.warnings(prepared, progress);
     let report = verify_written(prepared, out, progress, control)?;
+    if !report.ok() {
+        return format_err(format!("the built package failed verification:\n{report}"));
+    }
     let size = out.out_len()?;
-    if size != written {
+    if size != written.size {
         return format_err(format!(
-            "{} is {size} bytes where the writer wrote {written}",
-            out_path.display()
+            "{} is {size} bytes where the writer wrote {}",
+            out_path.display(),
+            written.size
         ));
     }
     progress("done");
@@ -1237,7 +1395,8 @@ pub fn write_package(
         size,
         content_id: prepared.content_id.clone(),
         verify: report,
-        warnings: prepared.warnings.clone(),
+        warnings,
+        layout_index: written.layout_index,
     })
 }
 
@@ -1252,8 +1411,16 @@ fn build_mode(
         Some(reader) => (reader.0)(opened).map_err(crate::Error::Format)?,
         None => opened,
     };
-    // An unsigned executable would install and then never start: it goes in fake-signed.
-    let (mut tree, signing) = crate::fself::wrap(opened);
+    let mut opened = opened;
+    // An unsigned executable would install and then never start: it goes in fake-signed, its
+    // NPDRM block naming the content id the package is built under (checked again in prepare).
+    let signing_id = request.content_id.clone().or_else(|| {
+        source::read_small(opened.as_mut(), PARAM_JSON, source::MAX_PARAM_BYTES)
+            .ok()
+            .and_then(|p| source::content_id(&p))
+    });
+    let signing_id = signing_id.filter(|id| id.len() == 36 && content_id_is_plain(id));
+    let (mut tree, signing) = crate::fself::wrap_with(opened, signing_id.as_deref());
     if let Some(line) = signing.describe() {
         progress(&line);
     }
@@ -1271,7 +1438,8 @@ fn build_mode(
         .file_name
         .clone()
         .unwrap_or_else(|| prepared.content_id.clone());
-    std::fs::create_dir_all(&request.output_dir)?;
+    std::fs::create_dir_all(&request.output_dir)
+        .map_err(|e| crate::Error::Format(crate::finish::write_error(&request.output_dir, &e)))?;
     let final_path = request.output_dir.join(format!("{stem}.pkg"));
     let partial = request.output_dir.join(format!("{stem}.pkg.partial"));
     if final_path.exists() || partial.exists() {
@@ -1288,7 +1456,8 @@ fn build_mode(
         .read(true)
         .write(true)
         .create_new(true)
-        .open(&partial)?;
+        .open(&partial)
+        .map_err(|e| crate::Error::Format(crate::finish::write_error(&partial, &e)))?;
     // The `.partial` goes on every way out but success: a write or verify error, a failed
     // rename, a cancel, a panic. It is armed only once this build has created it.
     let mut leftover = Leftover(Some(partial.clone()));
@@ -1301,34 +1470,60 @@ fn build_mode(
         control,
         mode,
     )?;
-    let report = verify_written(&prepared, &file, progress, control)?;
+    let warnings = written.warnings(&prepared, progress);
+    let report = match verify_written(&prepared, &file, progress, control) {
+        Ok(report) => report,
+        Err(e) => {
+            // Stopped by the user: the package goes, as it does when the write is stopped. A
+            // read-back that could not run (a read error, say) proves nothing against a package
+            // that took hours to write: it is kept, to be checked again (#1002).
+            let stopped = control
+                .cancel
+                .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+            if !stopped && verify::written_in_full(&partial) {
+                leftover.keep();
+                return format_err(format!(
+                    "the package was written but could not be checked ({e}). It is kept as {}: \
+                     check it again on the Convert screen",
+                    partial.display()
+                ));
+            }
+            return Err(e);
+        }
+    };
     drop(file);
-    if final_path.exists() {
-        return format_err(format!(
-            "output appeared during conversion: {}",
-            final_path.display()
-        ));
+    if !report.ok() {
+        return format_err(format!("the built package failed verification:\n{report}"));
     }
     // Written and verified: from here the `.partial` is never removed. A rename that still
-    // fails after its retries leaves it for the user to rename.
+    // fails after its retries leaves it for the user to rename, and so does a file that took
+    // the name while the package was being made (hours of work are not thrown away for it).
     leftover.keep();
+    if final_path.exists() {
+        return format_err(crate::finish::kept_message(
+            &partial,
+            &final_path,
+            &"a file with that name appeared during the conversion",
+        ));
+    }
     if let Err(e) = crate::finish::rename(&partial, &final_path) {
         return format_err(crate::finish::kept_message(&partial, &final_path, &e));
     }
     let size = std::fs::metadata(&final_path)?.len();
-    debug_assert_eq!(size, written);
+    debug_assert_eq!(size, written.size);
     progress("done");
     Ok(BuildReport {
         path: final_path,
         size,
         content_id: prepared.content_id,
         verify: report,
-        warnings: prepared.warnings,
+        warnings,
+        layout_index: written.layout_index,
     })
 }
 
-/// Read the package back through `out`, the handle it was written through, and require every
-/// check to pass.
+/// Read the package back through `out`, the handle it was written through; the caller
+/// requires `report.ok()`.
 fn verify_written(
     prepared: &Prepared,
     out: &dyn crate::PkgOut,
@@ -1362,13 +1557,31 @@ fn verify_written(
     )?;
     // A stop asked for during the last read is still a stop: the package is not accepted.
     check_cancel(control)?;
-    if !report.ok() {
-        return format_err(format!("the built package failed verification:\n{report}"));
-    }
     Ok(report)
 }
 
-/// Write the package into `out` (empty, readable and writable) and return its length.
+/// What [`write_mode`] wrote.
+struct Written {
+    size: u64,
+    /// `naps_pkg_layout.dat`'s length (see [`BuildReport::layout_index`]).
+    layout_index: u64,
+    /// Size notes (older firmware, layout index) that don't stop the build.
+    notes: Vec<String>,
+}
+
+impl Written {
+    /// The prepared warnings and the size notes, each note logged as a warning.
+    fn warnings(&self, prepared: &Prepared, progress: &mut dyn FnMut(&str)) -> Vec<String> {
+        let mut warnings = prepared.warnings.clone();
+        for note in &self.notes {
+            progress(&format!("warning: {note}"));
+            warnings.push(note.clone());
+        }
+        warnings
+    }
+}
+
+/// Write the package into `out` (empty, readable and writable).
 fn write_mode(
     prepared: &Prepared,
     tree: &mut dyn source::SourceTree,
@@ -1377,13 +1590,14 @@ fn write_mode(
     progress: &mut dyn FnMut(&str),
     control: &mut BuildControl,
     mode: Mode,
-) -> Result<u64> {
+) -> Result<Written> {
     let request = &prepared.request;
     let plan = &prepared.plan;
     let content_id = prepared.content_id.as_str();
     let param_json = &prepared.param_json;
     let content_version = prepared.content_version;
     let (time, seed) = (prepared.time, prepared.seed);
+    let mut notes: Vec<String> = Vec::new();
 
     let written = match mode {
         Mode::Streaming => {
@@ -1407,6 +1621,17 @@ fn write_mode(
             };
             let idle = std::sync::atomic::AtomicBool::new(false);
             let cancel = control.cancel.unwrap_or(&idle);
+            // The package's size once compressed, exactly: the last word on whether it fits.
+            let found = std::cell::RefCell::new(Vec::<String>::new());
+            let size_check = |package: u64, index: u64| -> Result<()> {
+                let fit = prepared.fit(package, false);
+                if let Some(refusal) = fit.refusal {
+                    return format_err(refusal);
+                }
+                found.borrow_mut().extend(fit.note);
+                found.borrow_mut().extend(package_limit::index_note(index));
+                Ok(())
+            };
             let stream_request = stream::StreamRequest {
                 plan,
                 passcode: &request.passcode,
@@ -1420,7 +1645,7 @@ fn write_mode(
                 icon_png: prepared.icon_png.clone(),
                 icon_dds: prepared.icon_dds.clone(),
                 extras: &prepared.extras,
-                playgo_chunks: request.playgo_chunks,
+                playgo_chunks: prepared.playgo_chunks,
                 kraken_spool: request
                     .kraken
                     .then(|| spool_for(out_path, request.env_overrides)),
@@ -1428,13 +1653,17 @@ fn write_mode(
                 threads: request.threads,
                 drm_type: drm_type(request),
                 metadata_codec: request.metadata_codec,
+                size_check: Some(&size_check),
             };
             // A separate spool is only ever scratch, whatever happens to the build.
             let _spool = Leftover(match &stream_request.kraken_spool {
                 Some(stream::KrakenSpool::File(spool)) => Some(spool.clone()),
                 _ => None,
             });
-            stream::write_package(out, &stream_request, &mut read_range, &mut p, cancel)?.size
+            let streamed =
+                stream::write_package(out, &stream_request, &mut read_range, &mut p, cancel)?;
+            notes.extend(found.into_inner());
+            (streamed.size, streamed.layout_index)
         }
         Mode::InMemory => {
             check_cancel(control)?;
@@ -1513,7 +1742,7 @@ fn write_mode(
                 content_id,
                 &plan.mount_files(),
                 cnt_offset,
-                request.playgo_chunks,
+                prepared.playgo_chunks,
             )?;
             let cnt = cnt_write::write(&CntParams {
                 content_id,
@@ -1601,10 +1830,77 @@ fn write_mode(
                 out.write_all(&si)?;
                 out.sync_out()?;
             }
-            cnt_offset + cnt.bytes.len() as u64 + si.len() as u64
+            let total = cnt_offset + cnt.bytes.len() as u64 + si.len() as u64;
+            notes.extend(prepared.fit(total, false).note);
+            notes.extend(package_limit::index_note(naps.len() as u64));
+            (total, naps.len() as u64)
         }
     };
-    Ok(written)
+    Ok(Written {
+        size: written.0,
+        layout_index: written.1,
+        notes,
+    })
+}
+
+/// The name a build's `<name>.pkg.partial` gets once it is checked, or `None` for any other
+/// file name.
+pub fn final_name_of(partial: &Path) -> Option<PathBuf> {
+    let name = partial.file_name()?.to_str()?;
+    let cut = name.len().checked_sub(".partial".len())?;
+    let (stem, tail) = (name.get(..cut)?, name.get(cut..)?);
+    (tail.eq_ignore_ascii_case(".partial") && stem.to_ascii_lowercase().ends_with(".pkg"))
+        .then(|| partial.with_file_name(stem))
+}
+
+/// The last step of a build on its own: reads back a package that was written to its end but
+/// never checked (the build stopped during its read-back, #1002), and gives it its name. The
+/// file is never removed here, whatever the check finds: writing it again takes hours, and
+/// deleting it is the user's choice.
+pub fn finish_written(
+    partial: &Path,
+    passcode: &str,
+    sample: Option<u64>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    bytes: &mut dyn FnMut(u64, u64),
+) -> Result<BuildReport> {
+    let Some(final_path) = final_name_of(partial) else {
+        return format_err(format!(
+            "{} is not an unfinished package of a build",
+            partial.display()
+        ));
+    };
+    if !verify::written_in_full(partial) {
+        return format_err(format!(
+            "{} was not written to its end, so it cannot be checked and finished",
+            partial.display()
+        ));
+    }
+    if final_path.exists() {
+        return format_err(format!("{} already exists", final_path.display()));
+    }
+    let report = verify::verify_streaming_controlled(partial, passcode, sample, cancel, bytes)?;
+    if !report.ok() {
+        return format_err(format!(
+            "the package failed verification, and is kept as {}:\n{report}",
+            partial.display()
+        ));
+    }
+    if final_path.exists() {
+        return format_err(format!("{} already exists", final_path.display()));
+    }
+    if let Err(e) = crate::finish::rename(partial, &final_path) {
+        return format_err(crate::finish::kept_message(partial, &final_path, &e));
+    }
+    let size = std::fs::metadata(&final_path)?.len();
+    Ok(BuildReport {
+        path: final_path,
+        size,
+        content_id: report.content_id.clone(),
+        verify: report,
+        warnings: Vec::new(),
+        layout_index: 0,
+    })
 }
 
 /// The package's size before it is written: the header block, the outer image the layout
@@ -1768,6 +2064,31 @@ mod tests {
     }
 }
 
+/// What the package says about languages, for the build's log: the languages declared, the one
+/// it starts in, and where they came from.
+fn languages_line(language: Option<&str>, game: &cnt_write::GameLanguages) -> String {
+    use cnt_write::DeclaredBy;
+    let (supported, default) = cnt_write::declared_languages(language, game);
+    let chosen = (supported.as_slice(), default) != (game.supported.as_slice(), game.default);
+    let listed = if supported.len() == cnt_write::SCENARIO_LANGUAGES.len() {
+        "all 31".to_string()
+    } else {
+        supported.join(", ")
+    };
+    let why = if chosen {
+        "as chosen for this package"
+    } else {
+        match game.declared_by {
+            DeclaredBy::Scenario => "as the game's own playgo-scenario.json declares them",
+            DeclaredBy::ChunkTable => "as the game's own playgo-chunk.dat declares them",
+            DeclaredBy::ParamDefault | DeclaredBy::Nothing => {
+                "the game declares no PlayGo languages, so all of them; choose one under Game language to declare only that one"
+            }
+        }
+    };
+    format!("languages: {listed} ({default} by default; {why})")
+}
+
 /// The title a `param.json` declares. Real PS5 titles keep it in
 /// `localizedParameters` (`{defaultLanguage, "en-US": {titleName}}`), while a bare
 /// `titleName` shows up in hand-made ones; the title id is the last resort.
@@ -1855,6 +2176,14 @@ pub struct Inspection {
     pub ps4_addon_data: Option<bool>,
     /// Inspected with an update merged in: what the merge is.
     pub ps4_merge: Option<crate::ps4_merge::MergeInfo>,
+    /// The add-on space (`acSizeInGib`) and size profile (`appSizeInGib`) the game's
+    /// `param.json` declares, which the console's size check counts
+    /// ([`crate::package_limit`]).
+    pub param_sizes: crate::package_limit::ParamSizes,
+    /// The package's layout index (`napsMetadataSize`) less its 8 bytes per 64 KiB of stored
+    /// image: add those for the package's size to get the whole, an estimate until it is built.
+    /// 0 for a source that isn't a PS5 game.
+    pub layout_index_fixed: u64,
 }
 
 impl Inspection {
@@ -1964,6 +2293,73 @@ fn probe_write_rate(dir: &Path, fill: &[u8]) -> Option<f64> {
     result.ok()
 }
 
+/// `wanted` blocks of the game (fewer for a small one), spread evenly through its files.
+fn sample_blocks(
+    tree: &mut dyn source::SourceTree,
+    files: &[SourceFile],
+    wanted: usize,
+) -> Result<Vec<Vec<u8>>> {
+    let total: u64 = files.iter().map(|f| f.size).sum();
+    let step = (total / wanted.max(1) as u64).max(1);
+    let mut blocks = Vec::new();
+    let (mut at, mut base) = (0u64, 0u64);
+    for f in files.iter().filter(|f| f.size > 0) {
+        while at < base + f.size && blocks.len() < wanted {
+            let offset = at - base;
+            let len = (f.size - offset).min(crate::kraken::BLOCK as u64) as usize;
+            blocks.push(tree.read_range(&f.path, offset, len)?);
+            at += step;
+        }
+        base += f.size;
+    }
+    Ok(blocks)
+}
+
+/// How far `level` shrinks the game, stored bytes over raw, from a sample of its blocks
+/// compressed on every thread the build gets. 1 when there is nothing to sample.
+fn sampled_ratio(
+    tree: &mut dyn source::SourceTree,
+    files: &[SourceFile],
+    level: crate::kraken::Level,
+    threads: usize,
+) -> Result<f64> {
+    let threads = threads.max(1);
+    let blocks = sample_blocks(tree, files, ESTIMATE_BLOCKS.max(threads * 4))?;
+    let raw: usize = blocks.iter().map(Vec::len).sum();
+    if raw == 0 {
+        return Ok(1.0);
+    }
+    let per = blocks.len().div_ceil(threads).max(1);
+    let stored: usize = std::thread::scope(|scope| {
+        let workers: Vec<_> = blocks
+            .chunks(per)
+            .map(|chunk| {
+                scope.spawn(move || {
+                    chunk
+                        .iter()
+                        .map(|b| {
+                            crate::kraken::encode_block_at(b, level)
+                                .iter()
+                                .map(|h| h.bytes().len())
+                                .sum::<usize>()
+                        })
+                        .sum::<usize>()
+                })
+            })
+            .collect();
+        // A worker that died counts as storing its blocks raw: the safe side for a size check.
+        workers
+            .into_iter()
+            .zip(blocks.chunks(per))
+            .map(|(w, chunk)| {
+                w.join()
+                    .unwrap_or_else(|_| chunk.iter().map(Vec::len).sum())
+            })
+            .sum()
+    });
+    Ok((stored as f64 / raw as f64).min(1.0))
+}
+
 /// Estimated package size and whole build time at each level. The size comes from a sample of
 /// the game's blocks, spread evenly through its files, compressed at every level. The time adds
 /// every stage: compression, bounded by the slower of the encoder (timed on all threads at
@@ -1971,7 +2367,7 @@ fn probe_write_rate(dir: &Path, fill: &[u8]) -> Option<f64> {
 /// the package's write and read-back at the output drive's measured speed (see
 /// [`build_seconds`]). Sizes are kept in level order (a slower level never shows larger).
 pub fn estimate(source_path: &Path, output_dir: Option<&Path>) -> Result<Estimates> {
-    use crate::kraken::{encode_block_at, Level, BLOCK};
+    use crate::kraken::{encode_block_at, Level};
     let mut tree = source::open(source_path)?;
     let files: Vec<SourceFile> = tree
         .files()
@@ -1985,19 +2381,7 @@ pub fn estimate(source_path: &Path, output_dir: Option<&Path>) -> Result<Estimat
     }
     // What the build's pool will get, "use less of this computer" included.
     let threads = crate::workshop::workshop_threads();
-    let wanted = ESTIMATE_BLOCKS.max(threads * 4);
-    let step = (total / wanted as u64).max(1);
-    let mut blocks = Vec::new();
-    let (mut at, mut base) = (0u64, 0u64);
-    for f in &files {
-        while at < base + f.size && blocks.len() < wanted {
-            let offset = at - base;
-            let len = (f.size - offset).min(BLOCK as u64) as usize;
-            blocks.push(tree.read_range(&f.path, offset, len)?);
-            at += step;
-        }
-        base += f.size;
-    }
+    let blocks = sample_blocks(tree.as_mut(), &files, ESTIMATE_BLOCKS.max(threads * 4))?;
     let read_rate = probe_read_rate(tree.as_mut(), &files)?.unwrap_or(f64::INFINITY);
     let raw: usize = blocks.iter().map(Vec::len).sum();
     // Every thread at once, timed by the wall clock: what the build's pool actually gets.
@@ -2080,6 +2464,7 @@ fn licence_only(source_path: &Path, info: &crate::ps4_pkg::Ps4Info) -> Inspectio
         planned_size: 0,
         output_free: None,
         checks: vec![source::Check {
+            applies_to: None,
             name: "add-on data".into(),
             ok: false,
             detail: crate::ps4_pkg::LICENCE_ONLY.into(),
@@ -2094,6 +2479,8 @@ fn licence_only(source_path: &Path, info: &crate::ps4_pkg::Ps4Info) -> Inspectio
         ps4_title_id: Some(info.title_id()),
         ps4_addon_data: Some(false),
         ps4_merge: None,
+        param_sizes: Default::default(),
+        layout_index_fixed: 0,
     }
 }
 
@@ -2128,6 +2515,7 @@ pub fn inspect_with_update(
         name: "nothing left out".into(),
         ok: false,
         detail,
+        applies_to: None,
     }));
     // A PS4 game: param.sfo, no param.json. What a PS5 package needs is no warning for it.
     let has = |name: &str| files.iter().any(|f| f.path.eq_ignore_ascii_case(name));
@@ -2194,6 +2582,13 @@ pub fn inspect_with_update(
     } else {
         estimate_size(&plan::build(&files)?)?
     };
+    // The block layout a package build plans, with no stored image: only the image's own digests
+    // are left to add.
+    let layout_index_fixed = if files.is_empty() || ps4_game {
+        0
+    } else {
+        crate::package_limit::layout_index_bytes(&plan::build_with(&files, true)?, 0)
+    };
     let ps4_title_id = ps4_kind.map(|_| match &peeked {
         Some(p) if merge.is_none() => p.title_id(),
         _ => sfo_text("TITLE_ID").unwrap_or_default(),
@@ -2220,5 +2615,7 @@ pub fn inspect_with_update(
         ps4_title_id,
         ps4_addon_data: (ps4_kind == Some(Ps4Kind::Addon)).then_some(true),
         ps4_merge: merge,
+        param_sizes: crate::package_limit::param_sizes(&param),
+        layout_index_fixed,
     })
 }

@@ -22,6 +22,7 @@ pub fn prealloc(len: usize) -> usize {
 
 pub mod ampr_index;
 pub mod ampr_pack;
+pub mod app_pkg;
 pub mod browse;
 pub mod build;
 pub mod cnt;
@@ -47,14 +48,17 @@ pub mod module_case;
 pub mod naps;
 pub mod outer;
 pub mod outer_write;
+pub mod package_limit;
 pub mod pfs_source;
 pub mod pfsc;
 pub mod pfsc_reader;
 pub mod pfsimage;
+pub mod pkg_name;
 pub mod pkg_source;
 pub mod plan;
 pub mod playgo;
 pub mod protected;
+pub mod ps4_app_pkg;
 pub mod ps4_merge;
 pub mod ps4_param;
 pub mod ps4_pkg;
@@ -216,3 +220,8 @@ impl PkgFile {
         Ok(buf)
     }
 }
+
+// Test scratch paths removed when the test process exits (engine/test-support/test_tmp.rs).
+#[cfg(test)]
+#[path = "../../test-support/test_tmp.rs"]
+mod test_tmp;

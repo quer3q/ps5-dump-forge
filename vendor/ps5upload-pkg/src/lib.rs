@@ -107,12 +107,19 @@ pub fn extract_from_ffpkg(
     inner_path: &str,
     dest_dir: &Path,
 ) -> Result<FfpkgExtractResult, Ufs2Error> {
-    let mut img = Ufs2Image::open(ffpkg_path)?;
     let components: Vec<&str> = inner_path
         .trim_matches('/')
         .split('/')
         .filter(|s| !s.is_empty())
         .collect();
+    // The last component names what is written under `dest_dir`, and the image has real "."
+    // and ".." entries: "sce_sys/.." would resolve and then write beside `dest_dir`, not in it.
+    if let Some(bad) = components.iter().find(|c| !is_safe_child_name(c)) {
+        return Err(Ufs2Error::NotFound {
+            component: format!("{bad} (not a name inside the image)"),
+        });
+    }
+    let mut img = Ufs2Image::open(ffpkg_path)?;
     let inode = if components.is_empty() {
         img.read_inode(ufs2::ROOT_INODE)?
     } else {
@@ -135,7 +142,15 @@ pub fn extract_from_ffpkg(
         let target = dest_dir.join(leaf_name);
         create_dir_all(&target).map_err(Ufs2Error::Io)?;
         let mut walked = std::collections::HashSet::from([inode.number]);
-        extract_dir_recursive(&mut img, &inode, &target, &mut result, 0, &mut walked)?;
+        extract_dir_recursive(
+            &mut img,
+            &inode,
+            &target,
+            &mut result,
+            0,
+            &mut walked,
+            &mut ufs2::WalkBudget::default(),
+        )?;
     } else {
         return Err(Ufs2Error::NotFound {
             component: format!("{leaf_name} (not a file or directory)"),
@@ -192,6 +207,7 @@ fn extract_dir_recursive<R: Read + Seek>(
     result: &mut FfpkgExtractResult,
     depth: u32,
     walked: &mut std::collections::HashSet<u64>,
+    budget: &mut ufs2::WalkBudget,
 ) -> Result<(), Ufs2Error> {
     // Bound recursion against pathological nesting. A directory cycle is refused on its own
     // (`walked`): an entry naming its own directory or an ancestor is not stopped by the depth
@@ -202,7 +218,7 @@ fn extract_dir_recursive<R: Read + Seek>(
             max: FFPKG_EXTRACT_MAX_DEPTH,
         });
     }
-    let entries = img.list_dir(dir)?;
+    let entries = img.list_dir_in_walk(dir, budget)?;
     for e in entries {
         if !is_safe_child_name(&e.name) {
             // Skip but don't fail the whole extract — a hostile
@@ -222,7 +238,15 @@ fn extract_dir_recursive<R: Read + Seek>(
                 });
             }
             create_dir_all(&child_path).map_err(Ufs2Error::Io)?;
-            extract_dir_recursive(img, &child_inode, &child_path, result, depth + 1, walked)?;
+            extract_dir_recursive(
+                img,
+                &child_inode,
+                &child_path,
+                result,
+                depth + 1,
+                walked,
+                budget,
+            )?;
         } else if child_inode.is_file() {
             let written = extract_file(img, &child_inode, &child_path)?;
             result.file_count += 1;
@@ -250,10 +274,14 @@ fn extract_file<R: Read + Seek>(
     inode: &ufs2::Inode,
     path: &Path,
 ) -> Result<u64, Ufs2Error> {
+    // No file is larger than the image it is in. The image's real length, not the size its
+    // superblock claims: a few KiB of image that claimed a terabyte, holding one file of holes
+    // that size, was written out as zeros until the disk was full.
     let sb = &img.superblock;
-    let cap = sb
+    let claimed = sb
         .size_fragments
         .saturating_mul(u64::from(sb.fragment_size));
+    let cap = claimed.min(img.image_len().map_err(Ufs2Error::Io)?);
     if inode.size > cap {
         return Err(Ufs2Error::FileTooLarge {
             size: inode.size,
@@ -263,9 +291,26 @@ fn extract_file<R: Read + Seek>(
     if let Some(parent) = path.parent() {
         create_dir_all(parent).map_err(Ufs2Error::Io)?;
     }
-    let tmp = path.with_extension("ffpkg-tmp");
+    // A name of its own beside the file, made new: `<stem>.ffpkg-tmp` was one name for every
+    // file of a folder with that stem (`a.bin`, `a.dat`), and a file really called that (in the
+    // image, or the user's in the folder) was written over and then renamed away.
+    let tmp = {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(
+            ".{}-{}.ffpkg-tmp",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        path.with_file_name(name)
+    };
     let copied = (|| {
-        let mut f = std::fs::File::create(&tmp).map_err(Ufs2Error::Io)?;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(Ufs2Error::Io)?;
         let mut off = 0u64;
         while off < inode.size {
             let chunk = img.read_range(inode, off, FFPKG_EXTRACT_CHUNK)?;
@@ -354,6 +399,9 @@ pub fn inspect_ffpkg(path: &Path) -> Result<FfpkgInspection, Ufs2Error> {
     })
 }
 
+/// The most entries a `param.sfo` is read with (a real one has a few dozen).
+pub const MAX_SFO_ENTRIES: usize = 256;
+
 /// Parse the string keys from a PARAM.SFO blob. Reuses the same
 /// layout the PKG parser already understands (PSF magic at +0,
 /// key/data tables, entries with format codes).
@@ -373,6 +421,11 @@ fn parse_sfo_string_keys(
     let key_table_off = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
     let data_table_off = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
     let entry_count = u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]) as usize;
+    // A real param.sfo has a few dozen entries. Each entry's value is copied out, and an entry
+    // may claim the whole file as its value: thousands of them made gigabytes of copies.
+    if entry_count > MAX_SFO_ENTRIES {
+        return Err("SFO entry count out of range".into());
+    }
     let mut out = std::collections::HashMap::new();
     let table_off: usize = 20;
     for i in 0..entry_count {
@@ -590,6 +643,18 @@ pub struct PkgMetadata {
     /// Non-fatal warnings raised during parse — surfaced in the UI as
     /// a yellow caution row. Empty for a clean stock PKG.
     pub warnings: Vec<String>,
+    /// The least this package's file (every part of a split set together) has to be for its
+    /// own header to be true: see [`declared_size_from`]. A file shorter than this is still
+    /// being copied, or was cut short. `None` when the header declares nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared_size: Option<u64>,
+    /// `param.json`'s `appSizeInGib` (under `kernel` in the games measured): the size profile the
+    /// game declares, in GiB. What the PS5's installer reserves from it is not known (#1050).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_size_gib: Option<u64>,
+    /// `param.json`'s `acSizeInGib`: the add-on space the game declares, in GiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ac_size_gib: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -615,6 +680,72 @@ pub fn parse_pkg(path: &Path) -> Result<PkgMetadata, PkgError> {
     parse_pkg_from(&mut f, size, path)
 }
 
+/// `len` bytes at `at`, when the `size`-byte file holds them all.
+fn bytes_at<R: Read + Seek>(f: &mut R, size: u64, at: u64, len: usize) -> Option<Vec<u8>> {
+    if at.checked_add(len as u64)? > size {
+        return None;
+    }
+    f.seek(SeekFrom::Start(at)).ok()?;
+    let mut buf = vec![0u8; len];
+    f.read_exact(&mut buf).ok()?;
+    Some(buf)
+}
+
+/// The least a package's file has to be for its own header to be true, read from the header
+/// alone. `None` when it is not a `\x7FCNT` / `\x7FFIH` package or its header declares nothing.
+///
+/// - PS4 (`\x7FCNT`): the end of the container's body (`0x20` + `0x28`), the end of its image
+///   (`0x410` + `0x418`) and the package size the header records (`0x430`), whichever is most.
+///   A `\x7FCNT` whose content type is a PS5 one is judged by its body alone: what its
+///   `0x400` block means outside a finalized image is not measured.
+/// - PS5 (`\x7FFIH`): the end of the embedded container (at `0x58`: its header, and its body
+///   when the header can be read), and for a debug image the end of the outer image
+///   (`0x10` + `0x18`). The install information that follows the container records no length
+///   in a header, so a file that lacks only part of that is not seen here.
+///
+/// `size` only says which header bytes can be read. The answer is for the whole package:
+/// compare it with every part of a split set together, which may be more than `size`.
+pub fn declared_size_from<R: Read + Seek>(f: &mut R, size: u64) -> Option<u64> {
+    let be64 = |b: &[u8], o: usize| u64::from_be_bytes(b[o..o + 8].try_into().unwrap());
+    let le64 = |b: &[u8], o: usize| u64::from_le_bytes(b[o..o + 8].try_into().unwrap());
+    let head = bytes_at(f, size, 0, 0xA0)?;
+    let magic = u32::from_be_bytes([head[0], head[1], head[2], head[3]]);
+    let mut need = 0u64;
+    // An end that overflows is a header that says nothing usable, not a longer package.
+    let mut at_least = |end: Option<u64>| need = need.max(end.unwrap_or(0));
+    if magic == PKG_MAGIC {
+        at_least(be64(&head, 0x20).checked_add(be64(&head, 0x28)));
+        let content_type = u32::from_be_bytes([head[0x74], head[0x75], head[0x76], head[0x77]]);
+        if kind::content_type_platform(content_type) != Some("PS5") {
+            if let Some(image) = bytes_at(f, size, 0x400, 0x38) {
+                if u32::from_be_bytes([image[0], image[1], image[2], image[3]]) >= 1 {
+                    at_least(be64(&image, 0x10).checked_add(be64(&image, 0x18)));
+                }
+                at_least(Some(be64(&image, 0x30)));
+            }
+        }
+    } else if magic == PKG_MAGIC_FIH {
+        let cnt_at = le64(&head, 0x58);
+        if cnt_at != 0 {
+            at_least(cnt_at.checked_add(0xA0));
+            if let Some(cnt) = bytes_at(f, size, cnt_at, 0xA0) {
+                if cnt[0..4] == PKG_MAGIC.to_be_bytes() {
+                    at_least(
+                        cnt_at
+                            .checked_add(be64(&cnt, 0x20))
+                            .and_then(|at| at.checked_add(be64(&cnt, 0x28))),
+                    );
+                }
+            }
+        }
+        // 0x00 marks a debug image, whose outer image sits where these two fields say.
+        if head[0x05] == 0 {
+            at_least(le64(&head, 0x10).checked_add(le64(&head, 0x18)));
+        }
+    }
+    (need > 0).then_some(need)
+}
+
 /// [`parse_pkg`] over any seekable bytes of `size` (a package on a server or the console);
 /// `path` is only recorded in the result.
 pub fn parse_pkg_from<R: Read + Seek>(
@@ -634,6 +765,7 @@ pub fn parse_pkg_from<R: Read + Seek>(
         Some(buf)
     })
     .unwrap_or_default();
+    let declared_size = declared_size_from(f, size);
 
     f.seek(SeekFrom::Start(0))?;
     let mut head = [0u8; 0xA0];
@@ -659,6 +791,9 @@ pub fn parse_pkg_from<R: Read + Seek>(
         content_flags: 0,
         icon_png_base64: None,
         warnings: Vec::new(),
+        declared_size,
+        app_size_gib: None,
+        ac_size_gib: None,
     };
 
     let (container_base, container_head) = if magic == PKG_MAGIC_FIH {
@@ -775,7 +910,15 @@ pub fn parse_pkg_from<R: Read + Seek>(
             meta.category =
                 kind::category_from_header(meta.content_type, content_flags).to_string();
         }
-        meta.package_type = Some(if is_patch { "PS5DP" } else { "PS5GD" }.to_string());
+        // An add-on is `PS5AC`, as the same bytes read through ranges give it
+        // (`package_type_for_category_and_platform`): `PS5GD` here made the type depend on
+        // where the package was read from.
+        let package_type = match meta.category.as_str() {
+            _ if is_patch => "PS5DP",
+            "ac" => "PS5AC",
+            _ => "PS5GD",
+        };
+        meta.package_type = Some(package_type.to_string());
     } else {
         meta.package_type = derive_package_type(&meta.category);
         meta.platform = derive_platform(magic, &meta.content_id, &meta.title_id);
@@ -964,7 +1107,23 @@ fn parse_param_json_into(buf: &[u8], meta: &mut PkgMetadata) -> Result<(), &'sta
         &mut meta.title_id,
         &mut meta.app_ver,
     );
+    meta.app_size_gib = param_json_gib(&value, "appSizeInGib");
+    meta.ac_size_gib = param_json_gib(&value, "acSizeInGib");
     Ok(())
+}
+
+/// A size in GiB a `param.json` declares under `key`, wherever in the file it sits
+/// (`appSizeInGib` is under `kernel`, `acSizeInGib` under `addcont` in the games measured). A
+/// number or a number written as text; `None` when absent.
+pub fn param_json_gib(value: &serde_json::Value, key: &str) -> Option<u64> {
+    match value {
+        serde_json::Value::Object(map) => map
+            .get(key)
+            .and_then(|x| x.as_u64().or_else(|| x.as_str()?.trim().parse().ok()))
+            .or_else(|| map.values().find_map(|x| param_json_gib(x, key))),
+        serde_json::Value::Array(items) => items.iter().find_map(|x| param_json_gib(x, key)),
+        _ => None,
+    }
 }
 
 /// The value `applicationDrmType` must carry for a package the console will
@@ -1065,7 +1224,7 @@ pub fn sfo_params(buf: &[u8]) -> Result<Vec<(String, SfoValue)>, &'static str> {
     let keys_off = u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]) as usize;
     let data_off = u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]) as usize;
     let n = u32::from_le_bytes([buf[16], buf[17], buf[18], buf[19]]) as usize;
-    if keys_off > buf.len() || data_off > buf.len() || n > 256 {
+    if keys_off > buf.len() || data_off > buf.len() || n > MAX_SFO_ENTRIES {
         return Err("SFO offsets / count out of range");
     }
     if 0x14 + n * 0x10 > buf.len() {
@@ -1425,6 +1584,12 @@ pub struct ReaderMetadata {
     /// The container header's `content_flags` (0x78); 0 when not read.
     #[serde(default)]
     pub content_flags: u32,
+    /// `param.json`'s `appSizeInGib`, as [`PkgMetadata::app_size_gib`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_size_gib: Option<u64>,
+    /// `param.json`'s `acSizeInGib`, as [`PkgMetadata::ac_size_gib`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ac_size_gib: Option<u64>,
 }
 
 /// Title id from a content id's second dash segment, e.g.
@@ -1497,6 +1662,7 @@ where
     let table_offset = u32::from_be_bytes([head[0x18], head[0x19], head[0x1A], head[0x1B]]);
     let (mut title, mut title_id, mut category, mut app_ver) =
         (String::new(), String::new(), String::new(), String::new());
+    let (mut app_size_gib, mut ac_size_gib) = (None, None);
     if entry_count > 0 && entry_count <= 1024 {
         if let Some(table) = read_at(
             container_base + table_offset as u64,
@@ -1540,6 +1706,8 @@ where
                                 &mut title_id,
                                 &mut app_ver,
                             );
+                            app_size_gib = param_json_gib(&v, "appSizeInGib");
+                            ac_size_gib = param_json_gib(&v, "acSizeInGib");
                         }
                     }
                 }
@@ -1582,6 +1750,8 @@ where
         fingerprint: String::new(),
         content_type,
         content_flags,
+        app_size_gib,
+        ac_size_gib,
     })
 }
 
@@ -1710,6 +1880,21 @@ mod tests {
         assert_eq!(m.category, "gp");
         assert_eq!(m.app_ver, "01.04");
         assert_eq!(m.platform, "ps4");
+    }
+
+    /// #1050: the sizes a game's param.json declares, where the games measured keep them.
+    #[test]
+    fn param_json_sizes_are_read_wherever_they_sit() {
+        let v: serde_json::Value = serde_json::from_slice(
+            br#"{"titleId":"PPSA01234","kernel":{"appSizeInGib":320,"flexibleMemorySize":1},"addcont":{"acSizeInGib":"16"}}"#,
+        )
+        .unwrap();
+        assert_eq!(param_json_gib(&v, "appSizeInGib"), Some(320));
+        assert_eq!(param_json_gib(&v, "acSizeInGib"), Some(16));
+        assert_eq!(param_json_gib(&v, "missing"), None);
+        let arr: serde_json::Value =
+            serde_json::from_slice(br#"[{"x":{"appSizeInGib":8}}]"#).unwrap();
+        assert_eq!(param_json_gib(&arr, "appSizeInGib"), Some(8));
     }
 
     #[test]
@@ -1874,7 +2059,7 @@ mod tests {
         let mut d = std::env::temp_dir();
         d.push(format!("ps5upload-pkg-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&d);
-        d
+        crate::test_tmp::remove_at_exit(d)
     }
 
     #[test]
@@ -1883,7 +2068,7 @@ mod tests {
             "UP0000-PPSA01234_00-TESTGAME00000000",
             &[("TITLE", "Reader")],
         );
-        let path = std::env::temp_dir().join(format!("pkg-reader-{}.pkg", std::process::id()));
+        let path = crate::test_tmp::temp_path(format!("pkg-reader-{}.pkg", std::process::id()));
         std::fs::write(&path, &bytes).unwrap();
         let by_path = parse_pkg(&path).unwrap();
         let mut cur = std::io::Cursor::new(bytes.clone());
@@ -1901,3 +2086,8 @@ mod tests {
         );
     }
 }
+
+// Test scratch paths removed when the test process exits (engine/test-support/test_tmp.rs).
+#[cfg(test)]
+#[path = "../../test-support/test_tmp.rs"]
+mod test_tmp;

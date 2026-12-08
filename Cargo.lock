@@ -2771,7 +2771,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-fpkg"
-version = "12.6.30"
+version = "13.1.18"
 dependencies = [
  "aes",
  "blake3",
@@ -2795,7 +2795,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-pkg"
-version = "12.6.30"
+version = "13.1.18"
 dependencies = [
  "aes",
  "blake3",

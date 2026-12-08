@@ -1,5 +1,5 @@
 diff --git a/ps5upload-fpkg/Cargo.toml b/ps5upload-fpkg/Cargo.toml
-index 0a73b92815164d278ce120276db060a8ebe51c36..74be07902578ad32923ec4a7c540e9e363859cec 100644
+index 0a73b92815164d278ce120276db060a8ebe51c36..b6b1af8ff3fac9e69e35cdd4352d846b1922e247 100644
 --- a/ps5upload-fpkg/Cargo.toml
 +++ b/ps5upload-fpkg/Cargo.toml
 @@ -1,8 +1,8 @@
@@ -10,7 +10,7 @@ index 0a73b92815164d278ce120276db060a8ebe51c36..74be07902578ad32923ec4a7c540e9e3
 -version.workspace = true
 +edition = "2021" # upstream ps5upload is 2021; kept to minimise the vendor diff
 +license = "GPL-3.0-or-later"
-+version = "12.6.30" # pinned upstream tag v12.6.30
++version = "13.1.18" # pinned upstream tag v13.1.18
  
  [dependencies]
  unicode-normalization = "0.1"
@@ -155,8 +155,107 @@ index 2006c60c531509478fb2b543c2e1e95b0bfb0cb3..ccfc80f2895c6ff9cf5565a8d17ca23d
  }
  
  impl BlockEncoder {
+diff --git a/ps5upload-fpkg/src/lib.rs b/ps5upload-fpkg/src/lib.rs
+index bbd3e72f7d5123e214b95f80f3615491f094cdae..d580ac1953be79a5ad160803f81bb41dd303ff2a 100644
+--- a/ps5upload-fpkg/src/lib.rs
++++ b/ps5upload-fpkg/src/lib.rs
+@@ -212,5 +212,5 @@ mod prealloc_tests {
+ 
+ // Test scratch paths removed when the test process exits (engine/test-support/test_tmp.rs).
+ #[cfg(test)]
+-#[path = "../../../test-support/test_tmp.rs"]
++#[path = "../../test-support/test_tmp.rs"]
+ mod test_tmp;
+diff --git a/ps5upload-fpkg/tests/ampr_pack.rs b/ps5upload-fpkg/tests/ampr_pack.rs
+index 455822f0863939e41b2e4513f68bc1b196a3f740..1495deb5ad0d5d8a4281f27f9b143cbb72a3ad1a 100644
+--- a/ps5upload-fpkg/tests/ampr_pack.rs
++++ b/ps5upload-fpkg/tests/ampr_pack.rs
+@@ -222,5 +222,5 @@ fn a_compress_profile_plans_what_drakmor_plans() {
+ }
+ 
+ // Test scratch paths removed when the test process exits (engine/test-support/test_tmp.rs).
+-#[path = "../../../test-support/test_tmp.rs"]
++#[path = "../../test-support/test_tmp.rs"]
+ mod test_tmp;
+diff --git a/ps5upload-fpkg/tests/app_pkg.rs b/ps5upload-fpkg/tests/app_pkg.rs
+index 963d87e0eaf4b92063e016c403d29eded78aa6a6..a792772a8db87c4c466b24429b5e5efe163c6d67 100644
+--- a/ps5upload-fpkg/tests/app_pkg.rs
++++ b/ps5upload-fpkg/tests/app_pkg.rs
+@@ -142,5 +142,5 @@ fn output_must_be_a_pkg() {
+ }
+ 
+ // Test scratch paths removed when the test process exits (engine/test-support/test_tmp.rs).
+-#[path = "../../../test-support/test_tmp.rs"]
++#[path = "../../test-support/test_tmp.rs"]
+ mod test_tmp;
+diff --git a/ps5upload-fpkg/tests/mounts.rs b/ps5upload-fpkg/tests/mounts.rs
+index abd988e15e55614b895e93a99a6a32a47750e09d..22bcfbdd7f4ef9523b389a66ca609fb56518b7c0 100644
+--- a/ps5upload-fpkg/tests/mounts.rs
++++ b/ps5upload-fpkg/tests/mounts.rs
+@@ -780,5 +780,5 @@ fn a_remote_path_goes_to_the_registered_opener() {
+ }
+ 
+ // Test scratch paths removed when the test process exits (engine/test-support/test_tmp.rs).
+-#[path = "../../../test-support/test_tmp.rs"]
++#[path = "../../test-support/test_tmp.rs"]
+ mod test_tmp;
+diff --git a/ps5upload-fpkg/tests/pkg_source.rs b/ps5upload-fpkg/tests/pkg_source.rs
+index ab4ae207b826c1b81fbbfd7a12ba9359c94b78be..c1ba2b492290f3fad232efbe64080fba7b699c4a 100644
+--- a/ps5upload-fpkg/tests/pkg_source.rs
++++ b/ps5upload-fpkg/tests/pkg_source.rs
+@@ -832,5 +832,5 @@ fn a_package_browses_read_only() {
+ }
+ 
+ // Test scratch paths removed when the test process exits (engine/test-support/test_tmp.rs).
+-#[path = "../../../test-support/test_tmp.rs"]
++#[path = "../../test-support/test_tmp.rs"]
+ mod test_tmp;
+diff --git a/ps5upload-fpkg/tests/ps4_app_pkg.rs b/ps5upload-fpkg/tests/ps4_app_pkg.rs
+index 88260f1825bc196b95229e8a63c1b6744d584aae..0953e3e657b33f6af5c28c3e7f372591ce1d94ed 100644
+--- a/ps5upload-fpkg/tests/ps4_app_pkg.rs
++++ b/ps5upload-fpkg/tests/ps4_app_pkg.rs
+@@ -111,5 +111,5 @@ fn plain_elf_eboot_is_refused() {
+ }
+ 
+ // Test scratch paths removed when the test process exits (engine/test-support/test_tmp.rs).
+-#[path = "../../../test-support/test_tmp.rs"]
++#[path = "../../test-support/test_tmp.rs"]
+ mod test_tmp;
+diff --git a/ps5upload-fpkg/tests/samples.rs b/ps5upload-fpkg/tests/samples.rs
+index 21cff242536bc1e3b1b1e6d2b026875da04c6d64..2f78a7e5803aab8089d3950f20ff55a372730c05 100644
+--- a/ps5upload-fpkg/tests/samples.rs
++++ b/ps5upload-fpkg/tests/samples.rs
+@@ -103,5 +103,5 @@ fn a_single_flipped_byte_fails_verification() {
+ }
+ 
+ // Test scratch paths removed when the test process exits (engine/test-support/test_tmp.rs).
+-#[path = "../../../test-support/test_tmp.rs"]
++#[path = "../../test-support/test_tmp.rs"]
+ mod test_tmp;
+diff --git a/ps5upload-fpkg/tests/scale.rs b/ps5upload-fpkg/tests/scale.rs
+index 022b08678e0031d374dcc20444e059f213e6475d..0d859c97f4bdb56c7afaeefff9aa9c57ea1649e9 100644
+--- a/ps5upload-fpkg/tests/scale.rs
++++ b/ps5upload-fpkg/tests/scale.rs
+@@ -749,5 +749,5 @@ fn a_sampled_sweep_reads_back_a_sample_and_a_full_sweep_all_of_it() {
+ }
+ 
+ // Test scratch paths removed when the test process exits (engine/test-support/test_tmp.rs).
+-#[path = "../../../test-support/test_tmp.rs"]
++#[path = "../../test-support/test_tmp.rs"]
+ mod test_tmp;
+diff --git a/ps5upload-fpkg/tests/writer.rs b/ps5upload-fpkg/tests/writer.rs
+index 700ea7d4251f375dd52d11dd613a4de526ebd254..c740c19345f81fe287173249cb9a52276bb575a7 100644
+--- a/ps5upload-fpkg/tests/writer.rs
++++ b/ps5upload-fpkg/tests/writer.rs
+@@ -1379,5 +1379,5 @@ fn a_compressed_package_that_wont_shrink_enough_is_refused_before_any_work() {
+ }
+ 
+ // Test scratch paths removed when the test process exits (engine/test-support/test_tmp.rs).
+-#[path = "../../../test-support/test_tmp.rs"]
++#[path = "../../test-support/test_tmp.rs"]
+ mod test_tmp;
 diff --git a/ps5upload-pkg/Cargo.toml b/ps5upload-pkg/Cargo.toml
-index b09ceda0fea77472e1a178bf0185c04e805cd2d6..31f1336b592bc6023db5eb2a40b89440e4a34126 100644
+index b09ceda0fea77472e1a178bf0185c04e805cd2d6..304fadeb45ebf2591730e7f112a2f62bcb17d02f 100644
 --- a/ps5upload-pkg/Cargo.toml
 +++ b/ps5upload-pkg/Cargo.toml
 @@ -1,8 +1,8 @@
@@ -167,7 +266,105 @@ index b09ceda0fea77472e1a178bf0185c04e805cd2d6..31f1336b592bc6023db5eb2a40b89440
 -version.workspace = true
 +edition = "2021" # upstream ps5upload is 2021; kept to minimise the vendor diff
 +license = "GPL-3.0-or-later"
-+version = "12.6.30" # pinned upstream tag v12.6.30
++version = "13.1.18" # pinned upstream tag v13.1.18
  
  [dependencies]
  # PS3 NPDRM packages: SHA-1 keystream (debug) and AES-128 counter mode (retail).
+diff --git a/ps5upload-pkg/src/lib.rs b/ps5upload-pkg/src/lib.rs
+index 7fb5fbe4fbb62572db7f765b1501afc24fbfd06f..5207e744b750d2b24309806775393faf9ff28f33 100644
+--- a/ps5upload-pkg/src/lib.rs
++++ b/ps5upload-pkg/src/lib.rs
+@@ -2879,5 +2879,5 @@ mod tests {
+ 
+ // Test scratch paths removed when the test process exits (engine/test-support/test_tmp.rs).
+ #[cfg(test)]
+-#[path = "../../../test-support/test_tmp.rs"]
++#[path = "../../test-support/test_tmp.rs"]
+ mod test_tmp;
+diff --git a/test-support/test_tmp.rs b/test-support/test_tmp.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e89a54100a280049caa1dddb172b3fbde158c3d9
+--- /dev/null
++++ b/test-support/test_tmp.rs
+@@ -0,0 +1,81 @@
++//! Test scratch files and folders that never outlive the test process.
++//!
++//! Tests here make their scratch space under the system temp folder with a readable name
++//! (`<what>-<tag>-<pid>`), which helps when a run fails. Removing it at the end of the test body
++//! misses every failing or panicking test, and many tests never removed it at all: one cleanup
++//! found 32,911 leftovers (38 GB) in a developer's temp folder. Wrap the path in
++//! [`remove_at_exit`] where it is made instead: the file or folder is deleted when the test
++//! process exits, pass, fail or panic (nextest runs each test in a process of its own, so that is
++//! right after the test). Statics that hold a per-process folder (a test-only data directory) are
++//! covered the same way, which a `Drop` guard cannot do.
++//!
++//! `PS5UPLOAD_KEEP_TEST_TMP=1` keeps everything and prints what was kept, to inspect a failed run.
++//!
++//! One source file for every crate: each includes it with
++//! `#[path = ".../engine/test-support/test_tmp.rs"] mod test_tmp;` in test code only, so no crate
++//! gains a dependency. `scripts/check-test-tmp-leaks.sh` (and CI) fail when a run leaves anything.
++#![allow(dead_code)]
++
++use std::path::{Path, PathBuf};
++use std::sync::{Mutex, Once};
++
++static PATHS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
++static HOOK: Once = Once::new();
++
++unsafe extern "C" {
++    // The C runtime's exit hook (every platform Rust tests run on has it). Rust's
++    // `std::process::exit`, which the test harness calls, and a normal return from `main` both run
++    // it; a test that panics is caught by the harness first, so it runs then too.
++    fn atexit(cb: extern "C" fn()) -> std::os::raw::c_int;
++}
++
++extern "C" fn remove_registered() {
++    let paths = std::mem::take(&mut *PATHS.lock().unwrap_or_else(|e| e.into_inner()));
++    let keep = keep_requested();
++    for p in paths {
++        let Ok(meta) = std::fs::symlink_metadata(&p) else {
++            continue;
++        };
++        if keep {
++            eprintln!("PS5UPLOAD_KEEP_TEST_TMP: kept {}", p.display());
++        } else if meta.is_dir() {
++            let _ = std::fs::remove_dir_all(&p);
++        } else {
++            let _ = std::fs::remove_file(&p);
++        }
++    }
++}
++
++fn keep_requested() -> bool {
++    std::env::var_os("PS5UPLOAD_KEEP_TEST_TMP").is_some_and(|v| !v.is_empty() && v != "0")
++}
++
++/// Removes `path` (a file or a folder with everything in it) when this test process exits, and
++/// returns it unchanged. Registering a path that never gets made, or one already removed, is fine.
++pub fn remove_at_exit(path: impl Into<PathBuf>) -> PathBuf {
++    let path = path.into();
++    // Never the temp folder itself or anything above it.
++    assert!(
++        path.is_absolute() && !std::env::temp_dir().starts_with(&path),
++        "test_tmp: refusing to remove {}",
++        path.display()
++    );
++    HOOK.call_once(|| {
++        // SAFETY: `remove_registered` is a plain `extern "C" fn()` that lives for the whole
++        // program; registering it once is all `atexit` needs.
++        unsafe {
++            atexit(remove_registered);
++        }
++    });
++    PATHS
++        .lock()
++        .unwrap_or_else(|e| e.into_inner())
++        .push(path.clone());
++    path
++}
++
++/// `<temp>/<name>`, removed when the test process exits (see [`remove_at_exit`]). Nothing is
++/// created; the caller makes the file or folder as before.
++pub fn temp_path(name: impl AsRef<Path>) -> PathBuf {
++    remove_at_exit(std::env::temp_dir().join(name))
++}

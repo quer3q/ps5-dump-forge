@@ -1,8 +1,8 @@
 diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
-index 5da506f322b8cd678b673a334f863a728017f652..40b56848a434147d56f3b506f27dc4c3cb7bf0ce 100644
+index ff76fc79c930bb899509c1a501b205bd4c207a67..2e373ee2b477cc957990e6de72c3fc5eb50bfe17 100644
 --- a/ps5upload-fpkg/src/build.rs
 +++ b/ps5upload-fpkg/src/build.rs
-@@ -1109,8 +1109,9 @@ fn prepare_with(
+@@ -1287,8 +1287,9 @@ fn prepare_with(
  
  /// Write the package `prepared` describes into `out`, then verify it.
  ///
@@ -14,7 +14,7 @@ index 5da506f322b8cd678b673a334f863a728017f652..40b56848a434147d56f3b506f27dc4c3
  /// names the package in the report and in errors, and nothing reopens it. Nothing here names,
  /// renames or removes the output: on an error `out` holds a partial package the caller
  /// deletes, and on success it holds the whole package, synced, which the caller publishes.
-@@ -1207,7 +1208,8 @@ fn build_mode(
+@@ -1400,7 +1401,8 @@ fn build_mode(
          ));
      }
  
@@ -25,7 +25,7 @@ index 5da506f322b8cd678b673a334f863a728017f652..40b56848a434147d56f3b506f27dc4c3
          .read(true)
          .write(true)
 diff --git a/ps5upload-fpkg/src/kraken_image.rs b/ps5upload-fpkg/src/kraken_image.rs
-index ec84f4f44e69691316ddd595067412ece784ab12..089d047768b9a2bc429caa75c1ab315d1c23a31d 100644
+index 569892ca553679b02cec0b7980fede8d5a50c9c3..e487a3e3911855f78cda9ca37759a979cefb667c 100644
 --- a/ps5upload-fpkg/src/kraken_image.rs
 +++ b/ps5upload-fpkg/src/kraken_image.rs
 @@ -66,6 +66,9 @@ pub struct KrakenImage {
@@ -38,7 +38,7 @@ index ec84f4f44e69691316ddd595067412ece784ab12..089d047768b9a2bc429caa75c1ab315d
      /// The logical end of the data.
      pub data_end: u64,
      pub meta_base: u64,
-@@ -249,8 +252,97 @@ fn hash_files(
+@@ -297,8 +300,97 @@ fn hash_files(
      digests
  }
  
@@ -136,7 +136,7 @@ index ec84f4f44e69691316ddd595067412ece784ab12..089d047768b9a2bc429caa75c1ab315d
  #[allow(clippy::too_many_arguments)]
  pub fn compress(
      plan: &Plan,
-@@ -259,6 +351,7 @@ pub fn compress(
+@@ -307,6 +399,7 @@ pub fn compress(
      read: SourceRead<'_>,
      spool: impl Write + Seek,
      base: u64,
@@ -144,7 +144,7 @@ index ec84f4f44e69691316ddd595067412ece784ab12..089d047768b9a2bc429caa75c1ab315d
      threads: usize,
      level: kraken::Level,
      cancel: &AtomicBool,
-@@ -287,6 +380,11 @@ pub fn compress(
+@@ -337,6 +430,11 @@ pub fn compress(
      let hasher = std::thread::Builder::new()
          .name("file-sha3".into())
          .spawn(move || hash_files(hashed, files))?;
@@ -156,7 +156,22 @@ index ec84f4f44e69691316ddd595067412ece784ab12..089d047768b9a2bc429caa75c1ab315d
      let piped = pipeline_local(
          threads.max(1),
          || {
-@@ -368,6 +466,9 @@ pub fn compress(
+@@ -413,8 +511,12 @@ pub fn compress(
+             let opens = matches!(&t.source, Some((_, 0)));
+             if (placeholder && opens) || (in_placeholder && !placeholder) {
+                 let pad = cursor.next_multiple_of(crate::BLOCK) - cursor;
+-                out.write_all(&vec![0u8; pad as usize])?;
+-                cursor += pad;
++                let pad = vec![0u8; pad as usize];
++                out.write_all(&pad)?;
++                if let Some(d) = block_digests.as_mut() {
++                    d.feed(&pad)?;
++                }
++                cursor += pad.len() as u64;
+             }
+             in_placeholder = placeholder;
+             if let Owner::File(afid) = t.owner {
+@@ -432,6 +534,9 @@ pub fn compress(
              for (k, h) in halves.iter().enumerate() {
                  let b = h.bytes();
                  out.write_all(b)?;
@@ -166,7 +181,7 @@ index ec84f4f44e69691316ddd595067412ece784ab12..089d047768b9a2bc429caa75c1ab315d
                  cursor += b.len() as u64;
                  parts.push((b.len() as u32, h.is_lz()));
                  delta[k] = h.is_delta();
-@@ -402,14 +503,23 @@ pub fn compress(
+@@ -466,14 +571,23 @@ pub fn compress(
          }
      }
      let image_len = cursor.next_multiple_of(crate::BLOCK).max(crate::BLOCK);
@@ -191,7 +206,7 @@ index ec84f4f44e69691316ddd595067412ece784ab12..089d047768b9a2bc429caa75c1ab315d
          data_end,
          meta_base: plan.meta_base,
      })
-@@ -1054,6 +1164,7 @@ mod tests {
+@@ -1414,6 +1528,7 @@ mod tests {
              file_digests: Vec::new(),
              file_stored_at: Vec::new(),
              mount_size: mount,
@@ -199,7 +214,7 @@ index ec84f4f44e69691316ddd595067412ece784ab12..089d047768b9a2bc429caa75c1ab315d
              data_end,
              meta_base,
          }
-@@ -2012,19 +2123,18 @@ mod tests {
+@@ -2750,19 +2865,18 @@ mod tests {
              .collect();
          let plan = plan::build(&files).unwrap();
          let data = |path: &str, size: u64| -> Vec<u8> {
@@ -227,7 +242,7 @@ index ec84f4f44e69691316ddd595067412ece784ab12..089d047768b9a2bc429caa75c1ab315d
          let mut read = |p: &str, off: u64, len: usize| -> Result<Vec<u8>> {
              let size = sizes.iter().find(|(q, _)| *q == p).unwrap().1;
              Ok(data(p, size)[off as usize..off as usize + len].to_vec())
-@@ -2035,15 +2145,25 @@ mod tests {
+@@ -2773,15 +2887,25 @@ mod tests {
              &metadata,
              &keystone,
              &mut read,
@@ -257,10 +272,10 @@ index ec84f4f44e69691316ddd595067412ece784ab12..089d047768b9a2bc429caa75c1ab315d
              let f = &plan.files[fi];
              let bytes = if f.generated {
 diff --git a/ps5upload-fpkg/src/stream.rs b/ps5upload-fpkg/src/stream.rs
-index 1291ca2d32365ad1e728d183d3fe1565cdd239cf..b1d5f1ba1edb5dae32af70575226743e843875fa 100644
+index 85a1c8a3c410220461a2207f66dbb53394e1568c..a0ec2362c0bb5f5c5ac6794b05f981d8a3bf5a07 100644
 --- a/ps5upload-fpkg/src/stream.rs
 +++ b/ps5upload-fpkg/src/stream.rs
-@@ -257,6 +257,10 @@ pub fn write_package(
+@@ -263,6 +263,10 @@ pub fn write_package(
      if crate::workshop::checkpoint(cancel) {
          return Err(cancelled());
      }
@@ -271,7 +286,7 @@ index 1291ca2d32365ad1e728d183d3fe1565cdd239cf..b1d5f1ba1edb5dae32af70575226743e
      let kraken = match &request.kraken_spool {
          Some(where_to) => {
              (progress.phase)("compressing the image");
-@@ -269,6 +273,7 @@ pub fn write_package(
+@@ -275,6 +279,7 @@ pub fn write_package(
                  read,
                  spool_file(out, where_to)?,
                  spool_base(where_to),
@@ -279,7 +294,7 @@ index 1291ca2d32365ad1e728d183d3fe1565cdd239cf..b1d5f1ba1edb5dae32af70575226743e
                  threads,
                  request.level,
                  cancel,
-@@ -303,10 +308,13 @@ pub fn write_package(
+@@ -309,10 +314,13 @@ pub fn write_package(
              )?,
          ),
      };
@@ -295,7 +310,7 @@ index 1291ca2d32365ad1e728d183d3fe1565cdd239cf..b1d5f1ba1edb5dae32af70575226743e
          Some(KrakenSpool::InPlace) if kraken.is_some() => Some(out.try_clone_out()?),
          Some(KrakenSpool::File(path)) if kraken.is_some() => {
              Some(Box::new(File::open(path)?) as Box<dyn crate::PkgOut>)
-@@ -341,9 +349,25 @@ pub fn write_package(
+@@ -353,9 +361,25 @@ pub fn write_package(
      let mut file_digests = FileDigester::new(files.len());
      let mut block = vec![0u8; BLOCK as usize];
      let mut spans: Vec<(usize, usize, usize)> = Vec::with_capacity(8);
@@ -324,17 +339,18 @@ index 1291ca2d32365ad1e728d183d3fe1565cdd239cf..b1d5f1ba1edb5dae32af70575226743e
          let threads = compression_threads(request.threads);
          let mut batch = Vec::new();
 diff --git a/ps5upload-fpkg/tests/prepared.rs b/ps5upload-fpkg/tests/prepared.rs
-index e20d0ee561a4173f240fc613bd9eafcd7f264c66..78d8bca948ac7230a419be6ca90d48eb82cc200f 100644
+index 456c4a01ac00cf27569357fadb2f577a217e086c..8bd9148fae1cabf1c6aa064315a2f0be33d52283 100644
 --- a/ps5upload-fpkg/tests/prepared.rs
 +++ b/ps5upload-fpkg/tests/prepared.rs
-@@ -928,15 +928,21 @@ fn the_written_handle_is_what_gets_verified() {
+@@ -938,15 +938,22 @@ fn the_written_handle_is_what_gets_verified() {
  
  /// An output that is not a file (Forge writes onto another device): clones share one buffer,
  /// each with a position of its own. The package is the one a file gets, byte for byte, and its
 -/// self-check (and the in-place Kraken spool) reads it back through clones.
 +/// self-check (and the in-place Kraken spool) reads it back through clones. A plaintext Kraken
 +/// build digests its blocks as it compresses them, so it reads none of its own output before
-+/// the self-check; an encrypted one still reads its image back to transform it.
++/// the self-check (PlayGo placeholders on: their zero pads are digested too); an encrypted one
++/// still reads its image back to transform it.
  #[test]
  fn a_package_is_written_into_any_pkg_out() {
      use std::io::{Read, Seek, SeekFrom, Write};
@@ -350,7 +366,7 @@ index e20d0ee561a4173f240fc613bd9eafcd7f264c66..78d8bca948ac7230a419be6ca90d48eb
      }
      impl Read for Mem {
          fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-@@ -945,6 +951,9 @@ fn a_package_is_written_into_any_pkg_out() {
+@@ -955,6 +962,9 @@ fn a_package_is_written_into_any_pkg_out() {
              let n = buf.len().min(data.len() - at);
              buf[..n].copy_from_slice(&data[at..at + n]);
              self.pos += n as u64;
@@ -360,7 +376,7 @@ index e20d0ee561a4173f240fc613bd9eafcd7f264c66..78d8bca948ac7230a419be6ca90d48eb
              Ok(n)
          }
      }
-@@ -979,6 +988,8 @@ fn a_package_is_written_into_any_pkg_out() {
+@@ -989,6 +999,8 @@ fn a_package_is_written_into_any_pkg_out() {
              Ok(Box::new(Mem {
                  data: self.data.clone(),
                  pos: 0,
@@ -369,7 +385,7 @@ index e20d0ee561a4173f240fc613bd9eafcd7f264c66..78d8bca948ac7230a419be6ca90d48eb
              }))
          }
          fn out_len(&self) -> std::io::Result<u64> {
-@@ -990,45 +1001,79 @@ fn a_package_is_written_into_any_pkg_out() {
+@@ -1000,45 +1012,79 @@ fn a_package_is_written_into_any_pkg_out() {
      }
  
      let src = TempDir::new("pkgout-src");

@@ -1,33 +1,40 @@
 diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
-index da41c6f91ca5e2e93417209b3d1867dfff6043f2..3dfb9ac41e930a7e2d77bd3f5a1ec60f698d5cea 100644
+index 0b975c0f6a7b6b579554964cec80094e1ef47095..c3eb57855d78eeb11a4796bfdee780fb400f4b2c 100644
 --- a/ps5upload-fpkg/src/build.rs
 +++ b/ps5upload-fpkg/src/build.rs
-@@ -73,6 +73,12 @@ pub struct BuildRequest {
-     /// written. Everything after it (the checks, the `ampr_emu.index` made from the files
-     /// packaged, the plan) sees only what it gives.
-     pub reader: Option<SourceReader>,
+@@ -80,6 +80,17 @@ pub struct BuildRequest {
+     /// The firmware the package's size is checked against before any work (see
+     /// [`crate::package_limit::check`]): a package the console can't open is refused.
+     pub size_target: crate::package_limit::SizeTarget,
 +    /// Whether the build itself consults the diagnostic variables `PS5UPLOAD_FPKG_PARAM_FILE`,
 +    /// `PS5UPLOAD_FPKG_SPOOL_DIR`, `PS5UPLOAD_FPKG_DRM_TYPE` and `PS5UPLOAD_FPKG_KRAKEN_STORE`.
 +    /// [`BuildRequest::new`] sets it, as the build always did; [`BuildRequest::production`]
 +    /// clears it, so nothing in the environment reaches that build. [`Self::level`]
 +    /// `Stored` stores the blocks raw either way.
 +    pub env_overrides: bool,
++    /// Whether a package of more than one PlayGo chunk carries a 1 MiB placeholder per chunk
++    /// past 0 (see [`crate::playgo::placeholders`]). [`BuildRequest::new`] sets it;
++    /// [`BuildRequest::production`] clears it: the chunks are then equal slices of the data,
++    /// and a source's own files of the placeholders' names are left out all the same.
++    pub playgo_placeholders: bool,
  }
  
  /// The game as the build reads it, made from the source as it was opened, or why it can't be.
-@@ -115,14 +121,69 @@ impl BuildRequest {
-                 .unwrap_or_default(),
+@@ -123,14 +134,73 @@ impl BuildRequest {
              language: None,
              reader: None,
+             size_target: Default::default(),
 +            env_overrides: true,
-+        }
-+    }
++            playgo_placeholders: true,
+         }
+     }
 +
 +    /// The settings a console installs and plays, spelled out, with no environment variable
 +    /// read here or during the build: a plaintext image ([`crate::ImageMode::PlaintextNoAuth`]),
 +    /// Kraken-compressed at [`crate::kraken::Level::Balanced`], its metadata region
-+    /// [`inner::MetaCodec::Stored`], the default PlayGo chunks and the source's own firmware
-+    /// requirement.
++    /// [`inner::MetaCodec::Stored`], the source's own firmware requirement, no size target, and
++    /// [`crate::playgo::DEFAULT_CHUNKS`] raised only by what the game itself names (see
++    /// [`crate::playgo::chunks_for_game`]), with no placeholders.
 +    ///
 +    /// [`BuildRequest::new`] lets `PS5UPLOAD_FPKG_*` select a native image or a zlib metadata
 +    /// region, which exist to build control packages the console rejects; an environment
@@ -49,11 +56,13 @@ index da41c6f91ca5e2e93417209b3d1867dfff6043f2..3dfb9ac41e930a7e2d77bd3f5a1ec60f
 +            level: crate::kraken::Level::Balanced,
 +            language: None,
 +            reader: None,
++            size_target: Default::default(),
 +            env_overrides: false,
-         }
-     }
- }
- 
++            playgo_placeholders: false,
++        }
++    }
++}
++
 +/// The container's DRM type: [`cnt_write::LICENSED_DRM_TYPE`], or `PS5UPLOAD_FPKG_DRM_TYPE` where
 +/// the request lets the environment in.
 +fn drm_type(request: &BuildRequest) -> u32 {
@@ -72,8 +81,8 @@ index da41c6f91ca5e2e93417209b3d1867dfff6043f2..3dfb9ac41e930a7e2d77bd3f5a1ec60f
 +    } else {
 +        request.level
 +    }
-+}
-+
+ }
+ 
  /// Where a compressed build spools its image: in the package itself, or in
 -/// `PS5UPLOAD_FPKG_SPOOL_DIR` when set (a separate file, copied in once the image is done).
 -fn spool_for(partial: &Path) -> stream::KrakenSpool {
@@ -88,7 +97,27 @@ index da41c6f91ca5e2e93417209b3d1867dfff6043f2..3dfb9ac41e930a7e2d77bd3f5a1ec60f
          Some(dir) if !dir.is_empty() => stream::KrakenSpool::File(spool_path(&dir, partial)),
          _ => stream::KrakenSpool::InPlace,
      }
-@@ -682,9 +743,27 @@ fn prepare_with(
+@@ -643,9 +713,7 @@ fn prepare_with(
+             &param_sizes,
+         )
+     };
+-    let compressing = request.kraken
+-        && request.level != crate::kraken::Level::Stored
+-        && std::env::var("PS5UPLOAD_FPKG_KRAKEN_STORE").as_deref() != Ok("1");
++    let compressing = request.kraken && kraken_level(request) != crate::kraken::Level::Stored;
+     {
+         let early = plan::build_tree(&files, &empty_dirs, request.kraken)?;
+         let stored = estimate_size(&early)?;
+@@ -658,7 +726,7 @@ fn prepare_with(
+             // Compressed, it may yet fit: a sample of its blocks says how far it shrinks. Only
+             // a clear miss is refused now; the size once compressed is checked again exactly.
+             progress("sampling how far the game compresses, for the size check");
+-            let ratio = sampled_ratio(&mut *tree, &files, request.level)?;
++            let ratio = sampled_ratio(&mut *tree, &files, kraken_level(request))?;
+             let estimate = (stored as f64 * ratio) as u64;
+             let fit = fit_of(estimate, true);
+             if let (Some(refusal), Some(limit)) = (fit.refusal, fit.limit) {
+@@ -808,9 +876,27 @@ fn prepare_with(
      // `PS5UPLOAD_FPKG_PARAM_FILE` packages that exact param.json instead, e.g. one taken from a
      // known-good release of the same title, whose edits (sdkVersion, userDefinedParam*) the
      // game may depend on. Its content id must still match the package's.
@@ -118,10 +147,37 @@ index da41c6f91ca5e2e93417209b3d1867dfff6043f2..3dfb9ac41e930a7e2d77bd3f5a1ec60f
              if source::content_id(&replaced).as_deref() != Some(content_id.as_str()) {
                  return format_err(format!(
                      "{} names a different content id than {content_id}",
-@@ -1172,8 +1251,11 @@ fn write_mode(
+@@ -876,11 +962,11 @@ fn prepare_with(
+     );
+     // A 1 MiB placeholder of zeros per chunk past 0 (see `playgo::placeholders`): the console
+     // treats a chunk with no data as not installed. Their bytes are generated, never read from
+-    // the source; a source's own files of those names (an earlier build's) give way to them.
++    // the source; a source's own files of those names (an earlier build's) give way to them,
++    // and are left out of a build without placeholders, which never lays them out as such.
+     let mut placeholder_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
+-    if playgo_chunks > 1 {
+-        let (declared, _) =
+-            cnt_write::declared_languages(request.language.as_deref(), &game_languages);
++    let placeholders = playgo_chunks > 1 && request.playgo_placeholders;
++    if !request.playgo_placeholders || playgo_chunks > 1 {
+         let before = files.len();
+         files.retain(|f| !crate::playgo::is_placeholder(&f.path));
+         if files.len() != before {
+@@ -889,6 +975,10 @@ fn prepare_with(
+                 before - files.len()
+             ));
+         }
++    }
++    if placeholders {
++        let (declared, _) =
++            cnt_write::declared_languages(request.language.as_deref(), &game_languages);
+         for path in crate::playgo::placeholders(playgo_chunks, &declared) {
+             files.push(SourceFile {
+                 path: path.clone(),
+@@ -1403,8 +1493,11 @@ fn write_mode(
                  icon_dds: prepared.icon_dds.clone(),
                  extras: prepared.extras.clone(),
-                 playgo_chunks: request.playgo_chunks,
+                 playgo_chunks: prepared.playgo_chunks,
 -                kraken_spool: request.kraken.then(|| spool_for(out_path)),
 -                level: request.level,
 +                kraken_spool: request
@@ -130,9 +186,9 @@ index da41c6f91ca5e2e93417209b3d1867dfff6043f2..3dfb9ac41e930a7e2d77bd3f5a1ec60f
 +                level: kraken_level(request),
 +                drm_type: drm_type(request),
                  metadata_codec: request.metadata_codec,
+                 size_check: Some(&size_check),
              };
-             // A separate spool is only ever scratch, whatever happens to the build.
-@@ -1281,8 +1363,7 @@ fn write_mode(
+@@ -1516,8 +1609,7 @@ fn write_mode(
                  seed,
                  passcode: &request.passcode,
                  content_type: cnt_write::content_class(param_json, plan.has_eboot()).0,
@@ -143,10 +199,10 @@ index da41c6f91ca5e2e93417209b3d1867dfff6043f2..3dfb9ac41e930a7e2d77bd3f5a1ec60f
                  inner_size,
              })?;
 diff --git a/ps5upload-fpkg/src/kraken_image.rs b/ps5upload-fpkg/src/kraken_image.rs
-index fdf16c7a9fc0fca7b439be09688918feb27f018b..03d29177eabe8d747224441baa4eab5ba5bc8f13 100644
+index 96e15b8a03fb1cf4362624a272f56e3d78265659..4a5c2fff80ed80ca50ecab3f6f78edbca65bddb0 100644
 --- a/ps5upload-fpkg/src/kraken_image.rs
 +++ b/ps5upload-fpkg/src/kraken_image.rs
-@@ -143,7 +143,9 @@ fn plan_blocks(plan: &Plan) -> (Vec<Todo>, u64) {
+@@ -183,7 +183,9 @@ pub fn layout_len(files: u64, mount_size: u64, image_len: u64, blocks: u64) -> u
  /// Store every block uncompressed instead of compressing it: `PS5UPLOAD_FPKG_KRAKEN_STORE=1`.
  /// Compression is the default since the console's hardware decoder accepted our blocks (a
  /// compressed Minecraft played on a FW 5.10 console); storing stays available as a fallback.
@@ -157,22 +213,24 @@ index fdf16c7a9fc0fca7b439be09688918feb27f018b..03d29177eabe8d747224441baa4eab5b
      std::env::var("PS5UPLOAD_FPKG_KRAKEN_STORE").is_ok_and(|v| v == "1")
  }
  
-@@ -293,9 +295,10 @@ pub fn compress(
+@@ -343,11 +345,12 @@ pub fn compress(
              Ok(Some((t, bytes)))
          },
          |(t, bytes)| {
 -            // Stored (`PS5UPLOAD_FPKG_KRAKEN_STORE=1`, see `store_only`): every half raw, the same
--            // layout with nothing for the console's decoder to decompress.
--            let halves = if store_only() || level == kraken::Level::Stored {
+-            // layout with nothing for the console's decoder to decompress. PlayGo's placeholders
 +            // Stored (`Level::Stored`, or `PS5UPLOAD_FPKG_KRAKEN_STORE=1` through the build, see
 +            // `store_only`): every half raw, the same layout with nothing for the console's
-+            // decoder to decompress.
-+            let halves = if level == kraken::Level::Stored {
++            // decoder to decompress. PlayGo's placeholders
+             // are always stored raw, as the official layout stores them: 1 MiB on whole 64 KiB
+             // units of their own (see `playgo::placeholders`).
+-            let halves = if store_only() || level == kraken::Level::Stored || is_placeholder(&t) {
++            let halves = if level == kraken::Level::Stored || is_placeholder(&t) {
                  bytes
                      .chunks(kraken::HALF)
                      .map(|h| Half::Raw(h.to_vec()))
 diff --git a/ps5upload-fpkg/src/stream.rs b/ps5upload-fpkg/src/stream.rs
-index c87b9db228e26dcc7fc193b9d735d84a92aa8402..f7a9802ed9f8c752d764549117536c7dcbd24e03 100644
+index 73133b9a4a2a53482c018d8f245a67ba88810eaa..bfde46c481381d58c6012ca0db28ad7e5e4bd6dd 100644
 --- a/ps5upload-fpkg/src/stream.rs
 +++ b/ps5upload-fpkg/src/stream.rs
 @@ -47,8 +47,10 @@ pub struct StreamRequest<'a> {
@@ -186,8 +244,8 @@ index c87b9db228e26dcc7fc193b9d735d84a92aa8402..f7a9802ed9f8c752d764549117536c7d
 +    pub drm_type: u32,
      /// How the inner image's metadata region is stored.
      pub metadata_codec: crate::inner::MetaCodec,
- }
-@@ -423,8 +425,7 @@ pub fn write_package(
+     /// Called once the package's size is known, before the image is written: with the
+@@ -435,8 +437,7 @@ pub fn write_package(
          seed: request.seed,
          passcode: request.passcode,
          content_type: cnt_write::content_class(&request.param_json, plan.has_eboot()).0,
@@ -198,22 +256,22 @@ index c87b9db228e26dcc7fc193b9d735d84a92aa8402..f7a9802ed9f8c752d764549117536c7d
          inner_size,
      })?;
 diff --git a/ps5upload-fpkg/tests/pkg_source.rs b/ps5upload-fpkg/tests/pkg_source.rs
-index fbe27797ec7adc005d9f14aac1612b466d1a177e..4eeeb2445b05b9ff0375a8d2567739499005c7ec 100644
+index c1ba2b492290f3fad232efbe64080fba7b699c4a..7c093d23a3dc1bb1d2b685629572e416e7a77fdc 100644
 --- a/ps5upload-fpkg/tests/pkg_source.rs
 +++ b/ps5upload-fpkg/tests/pkg_source.rs
-@@ -553,6 +553,7 @@ fn packages_with_os_junk_convert_with_the_same_visible_tree() {
+@@ -704,6 +704,7 @@ fn packages_with_os_junk_convert_with_the_same_visible_tree() {
              playgo_chunks: 1,
              kraken_spool: kraken.then_some(KrakenSpool::InPlace),
              level: Level::Fast,
 +            drm_type: ps5upload_fpkg::cnt_write::LICENSED_DRM_TYPE,
              metadata_codec: MetaCodec::Stored,
+             size_check: None,
          };
-         stream::write_package(
 diff --git a/ps5upload-fpkg/tests/prepared.rs b/ps5upload-fpkg/tests/prepared.rs
-index f6cc99e99ecf91e040bae29c264ce30f942b9bc9..2e4519e759408ee0e26c063320dc76584cb5aac9 100644
+index decb3edcf2e58615bf17bfd84363aaf2c3d9e242..ec07b9a20243405198f96d3866171ded2986d13f 100644
 --- a/ps5upload-fpkg/tests/prepared.rs
 +++ b/ps5upload-fpkg/tests/prepared.rs
-@@ -415,6 +415,58 @@ fn the_estimate_covers_a_directory_heavy_tree() {
+@@ -419,6 +419,64 @@ fn the_estimate_covers_a_directory_heavy_tree() {
      );
  }
  
@@ -242,6 +300,12 @@ index f6cc99e99ecf91e040bae29c264ce30f942b9bc9..2e4519e759408ee0e26c063320dc7658
 +    };
 +    let mut tree = FolderSource::open(src.path()).unwrap();
 +    let prepared = build::prepare(&mut tree, &request, &mut BuildControl::default()).unwrap();
++    // Production takes no PlayGo placeholders: one chunk for a game that names no other.
++    assert_eq!(prepared.playgo_chunks(), 1);
++    assert!(!prepared
++        .manifest()
++        .iter()
++        .any(|e| ps5upload_fpkg::playgo::is_placeholder(&e.path)));
 +    let path = out.path().join("stored.part");
 +    let mut file = std::fs::OpenOptions::new()
 +        .read(true)

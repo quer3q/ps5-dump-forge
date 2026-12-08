@@ -208,7 +208,7 @@ impl Mt {
 
 /// `Crypto.RSA2048EncryptKey`: EME-PKCS#1 v1.5 encryption whose non-zero padding comes from
 /// MT19937 seeded with `SHA256(SHA256(modulus ‖ data))`, so the same input always wraps the same.
-fn mt_wrap(modulus: &[u8], data: &[u8]) -> Vec<u8> {
+pub(crate) fn mt_wrap(modulus: &[u8], data: &[u8]) -> Vec<u8> {
     let size = modulus.len();
     let mut block = vec![0u8; size];
     block[1] = 2;
@@ -246,7 +246,7 @@ fn mt_wrap(modulus: &[u8], data: &[u8]) -> Vec<u8> {
     out
 }
 
-fn public_key(i: usize) -> &'static [u8] {
+pub(crate) fn public_key(i: usize) -> &'static [u8] {
     &keys::PS4_PKG_PUBLIC_MODULI[i * 256..(i + 1) * 256]
 }
 
@@ -316,7 +316,10 @@ impl Sfo {
                     } else {
                         length
                     };
-                    if take > left {
+                    // A value's slot lies in the file. The slots are added up into the size of
+                    // the param.sfo that is written: a damaged one naming a slot of 4 GiB (4096
+                    // of them) asked for that much memory, and the engine went down with it.
+                    if take > left || max_length as usize > left {
                         return Err(bad("is damaged"));
                     }
                     e.text = data[value_at..value_at + take].to_vec();
@@ -396,6 +399,47 @@ impl Sfo {
         }
         out
     }
+}
+
+/// One value of a new `param.sfo` ([`param_sfo`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SfoField<'a> {
+    /// Text, NUL-terminated, in a slot of this many bytes.
+    Text(&'a str, u32),
+    Number(u32),
+}
+
+/// A new `param.sfo` holding `fields`, sorted by key, each value in a slot of its own size: the
+/// bytes LibOrbisPkg's `PkgTool sfo_new` and then `sfo_setentry` for each field write (`--type
+/// Utf8` / `Integer`, `--maxsize`). A text longer than its slot is refused.
+pub fn param_sfo(fields: &[(&str, SfoField)]) -> Result<Vec<u8>> {
+    let mut sfo = Sfo(Vec::new());
+    for (key, value) in fields {
+        sfo.set(match *value {
+            SfoField::Text(text, slot) => {
+                if text.len() >= slot as usize {
+                    return format_err(format!(
+                        "param.sfo {key}: {text:?} does not fit its {slot} bytes"
+                    ));
+                }
+                SfoEntry {
+                    key: (*key).to_string(),
+                    format: SFO_UTF8,
+                    text: text.as_bytes().to_vec(),
+                    number: 0,
+                    max_length: slot,
+                }
+            }
+            SfoField::Number(number) => SfoEntry {
+                key: (*key).to_string(),
+                format: SFO_INTEGER,
+                text: Vec::new(),
+                number,
+                max_length: 4,
+            },
+        });
+    }
+    Ok(sfo.write())
 }
 
 // ── container entry names (PKG/Enums.cs EntryNames) ─────────────────────────────────────────
@@ -1025,6 +1069,18 @@ impl Pfs {
             }
         }
         self.fpt_size = self.fpt_map.len() as u64 * 8;
+        // The table of paths and the list for paths whose hashes meet each get the twelve
+        // blocks an inode names directly, as in LibOrbisPkg, and are written in one piece.
+        // Larger, they ran over the blocks laid out after them (the other table, then the
+        // root folder, then file data), and the package could still read back and be named.
+        let most = 12 * BS;
+        if self.fpt_size > most || self.cr_size > most {
+            return format_err(format!(
+                "this game has too many files and folders for a PS4 package: {} (the most is {})",
+                self.fpt_map.len(),
+                most / 8
+            ));
+        }
         self.all_nodes.insert(
             0,
             NodeRef {
@@ -2493,7 +2549,10 @@ pub fn write(
     let signature = mt_wrap(public_key(3), &whole_head);
     body[0x1000..0x1100].copy_from_slice(&signature);
     write_at(out, 0, &body)?;
-    out.flush()?;
+    // On the drive before the package is read back and named: `File::flush` does nothing, and
+    // a write the system only reports late (a full or failing drive, a network share) then
+    // went unseen, leaving a package under its name that was not all there.
+    out.sync_all()?;
 
     // What the package reads back as: the image's files, then the container's.
     for (f, file) in inner.tree.files.iter().enumerate() {

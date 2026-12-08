@@ -1,8 +1,8 @@
 diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
-index c312ab425e1facb89b7cc7f56c4a85c12769329d..972d6a615ab675cd2e6db43446f8e0c2b8acf2f4 100644
+index 74c8a83911e2e31ca0fd532730daab7ae1771a1c..97a3853173774d04760130a9d37be0a0c701f4ea 100644
 --- a/ps5upload-fpkg/src/build.rs
 +++ b/ps5upload-fpkg/src/build.rs
-@@ -843,9 +843,8 @@ fn prepare_with(
+@@ -983,9 +983,8 @@ fn prepare_with(
      if let Some(entry) = files.iter_mut().find(|f| f.path == PARAM_JSON) {
          entry.size = param_json.len() as u64;
      }

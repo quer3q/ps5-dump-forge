@@ -158,7 +158,18 @@ fn read_meta<R: Read + Seek>(r: &mut R, raw: &[u8; 128]) -> Meta {
     if r.seek(SeekFrom::Start(off)).is_err() {
         return m;
     }
-    let n = r.read(&mut buf).unwrap_or(0);
+    // Until the buffer is full or the file ends: one `read` may give less than is there (a
+    // file on a server, a package split in parts), and the entries cut off were then missing,
+    // so an update read as the game.
+    let mut n = 0usize;
+    while n < buf.len() {
+        match r.read(&mut buf[n..]) {
+            Ok(0) => break,
+            Ok(k) => n += k,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
     buf.truncate(n);
     let mut at = 0usize;
     for _ in 0..count {
@@ -230,6 +241,9 @@ fn ps3_kind(meta: &Meta, category: &str) -> (Kind, bool, String) {
     )
 }
 
+/// The longest item name read, in bytes (real ones are short paths, `USRDIR/EBOOT.BIN`).
+const MAX_ITEM_NAME: u64 = 1024;
+
 /// Reads a PS3 package. `size` is the file's length (for "complete").
 pub fn parse_ps3<R: Read + Seek>(r: &mut R, size: u64) -> Result<Ps3Package, String> {
     let mut raw = [0u8; 128];
@@ -247,7 +261,11 @@ pub fn parse_ps3<R: Read + Seek>(r: &mut R, size: u64) -> Result<Ps3Package, Str
                 let (name_off, name_size) = (u64::from(be32(e, 0)), u64::from(be32(e, 4)));
                 let (file_off, file_size) = (be64(e, 8), be64(e, 16));
                 let ds = h.data_size;
+                // An item's name is a path inside the package. One that claims more is no
+                // name: every item pointing its "name" at the whole data area made this
+                // decrypt the file once per item (a 16 MiB file, half a million times).
                 if name_size == 0
+                    || name_size > MAX_ITEM_NAME
                     || name_size > ds
                     || name_off + name_size > ds
                     || file_off.saturating_add(file_size) > ds

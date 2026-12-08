@@ -2,7 +2,7 @@
 name = "ps5upload-fpkg"
 edition = "2021" # upstream ps5upload is 2021; kept to minimise the vendor diff
 license = "GPL-3.0-or-later"
-version = "12.6.30" # pinned upstream tag v12.6.30
+version = "13.1.18" # pinned upstream tag v13.1.18
 
 [dependencies]
 unicode-normalization = "0.1"

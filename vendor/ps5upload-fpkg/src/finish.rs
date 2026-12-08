@@ -85,3 +85,50 @@ pub fn kept_message(partial: &Path, target: &Path, e: &dyn std::fmt::Display) ->
         partial.display()
     )
 }
+
+/// Whether the engine runs in its Docker image (`PS5UPLOAD_DOCKER=1`).
+fn in_docker() -> bool {
+    std::env::var("PS5UPLOAD_DOCKER").is_ok_and(|v| !v.is_empty() && v != "0")
+}
+
+/// What a build says when it can't make its output `path` (or the folder for it): the exact
+/// path, and, for a read-only drive or a folder the engine may not write, what to change. Any
+/// other failure keeps its own text after the path.
+pub fn write_error(path: &Path, e: &io::Error) -> String {
+    write_error_in(path, e, in_docker())
+}
+
+fn write_error_in(path: &Path, e: &io::Error, docker: bool) -> String {
+    // EROFS is 30 on Linux and macOS alike.
+    let read_only = e.kind() == io::ErrorKind::ReadOnlyFilesystem
+        || (cfg!(unix) && e.raw_os_error() == Some(30));
+    let denied = e.kind() == io::ErrorKind::PermissionDenied;
+    if !read_only && !denied {
+        return format!("{}: {e}", path.display());
+    }
+    let why = if read_only {
+        "that folder is on a read-only drive or mount"
+    } else {
+        "the engine is not allowed to write there"
+    };
+    let fix = match (read_only, docker) {
+        (true, true) => {
+            "The folder is mounted into the container read-only (`:ro`, or Access Mode \
+             \"Read Only\" on Unraid): mount it read-write, or choose an Output folder under \
+             /data (not next to the source)"
+        }
+        (true, false) => {
+            "Choose another Output folder (not next to the source), or make that drive writable"
+        }
+        (false, true) => {
+            "Choose an Output folder under /data (not next to the source), or let the \
+             container's user write that folder (FAQ: \"Docker or a NAS says Permission \
+             denied\")"
+        }
+        (false, false) => {
+            "Choose another Output folder (not next to the source), or give your user write \
+             access to that folder"
+        }
+    };
+    format!("Cannot write {}: {why}. {fix}. ({e})", path.display())
+}

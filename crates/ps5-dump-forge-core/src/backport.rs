@@ -65,6 +65,35 @@ pub(crate) fn classify(tree: &mut dyn SourceTree) -> Fakelib {
     found
 }
 
+fn is_playgo(bytes: &[u8]) -> bool {
+    EMULATORS
+        .iter()
+        .filter(|(_, name)| *name == "PlayGo")
+        .any(|(marker, _)| bytes.windows(marker.len()).any(|w| w == *marker))
+}
+
+/// A package keeps the game's PlayGo library (issue #90: without the stub some games don't start); the log says which it is.
+pub(crate) fn playgo_line(tree: &mut dyn SourceTree) -> Option<String> {
+    let f = tree
+        .files()
+        .iter()
+        .find(|f| {
+            is_fakelib(&f.path) && f.path.to_ascii_lowercase().ends_with("/libsceplaygo.sprx")
+        })?
+        .clone();
+    // A stub is small: a big file is not read.
+    let kind = if f.size > 1 << 20 {
+        "not a known stub"
+    } else {
+        match tree.read_range(&f.path, 0, f.size as usize) {
+            Ok(b) if is_playgo(&b) => "pgo_stub",
+            Ok(_) => "not a known stub",
+            Err(_) => "unreadable",
+        }
+    };
+    Some(format!("keeping {} ({kind})", f.path))
+}
+
 /// Why the backport can't be removed: `eboot.bin`'s SDK (it alone: a backport patches it first) is lower than `param.json`'s `sdkVersion`, or either is unreadable.
 pub(crate) fn blocked(tree: &mut dyn SourceTree, param: Option<&Value>) -> Option<String> {
     let declared = param

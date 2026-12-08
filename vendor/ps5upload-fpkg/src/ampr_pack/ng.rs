@@ -15,7 +15,15 @@ use crate::source::SourceTree;
 pub const ZSTD_INDEX: &str = "ampr_zstd.index";
 
 /// ampr-emu-ng releases: version and the SHA-256 GitHub publishes for its `libSceAmpr.sprx`.
-pub const NG_RELEASES: [(&str, &str); 8] = [
+pub const NG_RELEASES: [(&str, &str); 10] = [
+    (
+        "0.5.1",
+        "7ca61afc444f0b44d2f005506dde16cb43e74dae4b1e045323b291b8db1c3d5d",
+    ),
+    (
+        "0.5.0",
+        "7379e49953d8f14f26b45ff06a863ecea56aa90a60ba3d5a375f61c52618a174",
+    ),
     (
         "0.4.1",
         "9c7c41b3216bc4f877d67e3c2e5c9c8f9ffabdd5065f4f3fe0dd98fa7228386f",

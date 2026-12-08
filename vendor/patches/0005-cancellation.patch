@@ -1,8 +1,8 @@
 diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
-index 5fd95612a34328d8fb9f7b5a841a884b108c0df7..bf536de506b14a5cf9f90bd817799f4d69a61045 100644
+index eee7190eb780386332cf604d604b10ce26764881..edcd3dd065e5e11bb7433a065bd441c67dc5da55 100644
 --- a/ps5upload-fpkg/src/build.rs
 +++ b/ps5upload-fpkg/src/build.rs
-@@ -317,6 +317,19 @@ impl Stage {
+@@ -337,6 +337,19 @@ impl Stage {
      }
  }
  
@@ -22,7 +22,7 @@ index 5fd95612a34328d8fb9f7b5a841a884b108c0df7..bf536de506b14a5cf9f90bd817799f4d
  fn enter(control: &mut BuildControl, stage: Stage) {
      if let Some(f) = control.stage.as_deref_mut() {
          f(stage);
-@@ -328,7 +341,8 @@ fn enter(control: &mut BuildControl, stage: Stage) {
+@@ -348,7 +361,8 @@ fn enter(control: &mut BuildControl, stage: Stage) {
  pub struct BuildControl<'a> {
      /// Bytes written of the mount image, reported as the write proceeds.
      pub bytes: Option<&'a mut dyn FnMut(u64, u64)>,
@@ -32,7 +32,7 @@ index 5fd95612a34328d8fb9f7b5a841a884b108c0df7..bf536de506b14a5cf9f90bd817799f4d
      pub cancel: Option<&'a std::sync::atomic::AtomicBool>,
      /// Called as each [`Stage`] begins.
      pub stage: Option<&'a mut dyn FnMut(Stage)>,
-@@ -590,7 +604,10 @@ fn prepare_with(
+@@ -641,7 +655,10 @@ fn prepare_with(
          log.push(line.to_string());
          progress(line);
      };
@@ -43,15 +43,30 @@ index 5fd95612a34328d8fb9f7b5a841a884b108c0df7..bf536de506b14a5cf9f90bd817799f4d
      let mut files: Vec<SourceFile> = tree.files().to_vec();
      if files.is_empty() {
          return format_err(format!("{} has no files", tree.describe()));
-@@ -624,6 +641,7 @@ fn prepare_with(
-         ));
+@@ -732,12 +749,14 @@ fn prepare_with(
+             // Compressed, it may yet fit: a sample of its blocks says how far it shrinks. Only
+             // a clear miss is refused now; the size once compressed is checked again exactly.
+             progress("sampling how far the game compresses, for the size check");
++            check_cancel(control)?;
+             let ratio = sampled_ratio(
+                 &mut *tree,
+                 &files,
+                 kraken_level(request),
+                 stream::compression_threads(request.threads),
+             )?;
++            check_cancel(control)?;
+             let estimate = (stored as f64 * ratio) as u64;
+             let fit = fit_of(estimate, true);
+             if let (Some(refusal), Some(limit)) = (fit.refusal, fit.limit) {
+@@ -757,6 +776,7 @@ fn prepare_with(
+         }
      }
-     let readiness = source::readiness(tree);
+     let readiness = source::readiness(&mut *tree);
 +    check_cancel(control)?;
-     let warnings: Vec<String> = readiness
-         .warnings()
-         .map(|c| format!("{}: {}", c.name, c.detail))
-@@ -791,20 +809,30 @@ fn prepare_with(
+     // Only what this package will carry: `tree` is the game as it is packaged, so a game still
+     // in packs here keeps its own `ampr_emu.index`, and any other gets one generated below. A
+     // stale index that is about to be replaced is no warning.
+@@ -929,20 +949,30 @@ fn prepare_with(
          return format_err("the source has no eboot.bin");
      }
      let content_version = source::content_version_word(&param_json).unwrap_or(0);
@@ -82,7 +97,7 @@ index 5fd95612a34328d8fb9f7b5a841a884b108c0df7..bf536de506b14a5cf9f90bd817799f4d
      // The debug license the console's launch checks need (see `license`), generated for this
      // content id. A dump's own license files are never used: they belong to another console.
      extras.extend(cnt_write::license_extras(&content_id));
-@@ -855,6 +883,7 @@ fn prepare_with(
+@@ -1027,6 +1057,7 @@ fn prepare_with(
          .collect();
      files.retain(|f| !container_only_file(f));
      let time = request.time.unwrap_or_else(now);
@@ -90,7 +105,7 @@ index 5fd95612a34328d8fb9f7b5a841a884b108c0df7..bf536de506b14a5cf9f90bd817799f4d
      // A libSceAmpr title looks its files up through `ampr_emu.index` at the image root (see
      // `ampr_index`), and `ampr_emu` trusts its sizes. It is always generated from exactly the
      // files packaged: a dump's own copy lists the folder as it was, before the param.json
-@@ -919,13 +948,20 @@ fn prepare_with(
+@@ -1091,13 +1122,20 @@ fn prepare_with(
          crate::ImageMode::Native => request.seed.unwrap_or_else(random_seed),
      };
  
@@ -98,7 +113,7 @@ index 5fd95612a34328d8fb9f7b5a841a884b108c0df7..bf536de506b14a5cf9f90bd817799f4d
      enter(control, Stage::Plan);
 +    check_cancel(control)?;
      progress(&format!("planning {}", tree.describe()));
-     let mut plan = plan::build_tree(&files, tree.empty_dirs(), request.kraken)?;
+     let mut plan = plan::build_tree(&files, &empty_dirs, request.kraken)?;
 +    // Another read per file; once stopped, the rest are skipped and the check below reports it.
 +    let cancel = control.cancel;
      plan.mark_modules(|path| {
@@ -113,7 +128,7 @@ index 5fd95612a34328d8fb9f7b5a841a884b108c0df7..bf536de506b14a5cf9f90bd817799f4d
      // Refuse an over-large source here, before a single byte is read.
      if plan.ndblock > outer_write::max_inner_blocks() {
          return format_err(format!(
-@@ -1032,15 +1068,17 @@ fn prepare_with(
+@@ -1208,15 +1246,17 @@ fn prepare_with(
  
  /// Write the package `prepared` describes into `out`, then verify it.
  ///
@@ -139,7 +154,7 @@ index 5fd95612a34328d8fb9f7b5a841a884b108c0df7..bf536de506b14a5cf9f90bd817799f4d
  pub fn write_package(
      prepared: &Prepared,
      tree: &mut dyn source::SourceTree,
-@@ -1049,6 +1087,7 @@ pub fn write_package(
+@@ -1225,6 +1265,7 @@ pub fn write_package(
      progress: &mut dyn FnMut(&str),
      control: &mut BuildControl,
  ) -> Result<BuildReport> {
@@ -147,32 +162,41 @@ index 5fd95612a34328d8fb9f7b5a841a884b108c0df7..bf536de506b14a5cf9f90bd817799f4d
      if out.metadata()?.len() != 0 {
          return format_err(format!(
              "{} is not empty; the package is written into a new file",
-@@ -1064,7 +1103,7 @@ pub fn write_package(
-         control,
+@@ -1241,7 +1282,7 @@ pub fn write_package(
          Mode::Streaming,
      )?;
+     let warnings = written.warnings(prepared, progress);
 -    let report = verify_written(prepared, out_path, progress, control)?;
 +    let report = verify_written(prepared, out, progress, control)?;
-     let size = out.metadata()?.len();
-     if size != written {
-         return format_err(format!(
-@@ -1141,8 +1180,8 @@ fn build_mode(
+     if !report.ok() {
+         return format_err(format!("the built package failed verification:\n{report}"));
+     }
+@@ -1333,9 +1374,8 @@ fn build_mode(
          control,
          mode,
      )?;
-+    let report = verify_written(&prepared, &file, progress, control)?;
-     drop(file);
--    let report = verify_written(&prepared, &partial, progress, control)?;
-     if final_path.exists() {
-         return format_err(format!(
-             "output appeared during conversion: {}",
-@@ -1167,14 +1206,16 @@ fn build_mode(
+-    drop(file);
+     let warnings = written.warnings(&prepared, progress);
+-    let report = match verify_written(&prepared, &partial, progress, control) {
++    let report = match verify_written(&prepared, &file, progress, control) {
+         Ok(report) => report,
+         Err(e) => {
+             // Stopped by the user: the package goes, as it does when the write is stopped. A
+@@ -1355,6 +1395,7 @@ fn build_mode(
+             return Err(e);
+         }
+     };
++    drop(file);
+     if !report.ok() {
+         return format_err(format!("the built package failed verification:\n{report}"));
+     }
+@@ -1385,14 +1426,16 @@ fn build_mode(
      })
  }
  
--/// Read the package at `path` back and require every check to pass.
-+/// Read the package back through `out`, the handle it was written through, and require every
-+/// check to pass.
+-/// Read the package at `path` back; the caller requires `report.ok()`.
++/// Read the package back through `out`, the handle it was written through; the caller
++/// requires `report.ok()`.
  fn verify_written(
      prepared: &Prepared,
 -    path: &Path,
@@ -185,7 +209,7 @@ index 5fd95612a34328d8fb9f7b5a841a884b108c0df7..bf536de506b14a5cf9f90bd817799f4d
      match control.sample {
          Some(seed) => progress(&format!(
              "verifying (fast: sampled blocks, seed {seed}, policy {})",
-@@ -1184,19 +1225,22 @@ fn verify_written(
+@@ -1402,19 +1445,23 @@ fn verify_written(
      }
      // The streaming verifier reads the package block by block, so the self-check of a
      // 155 GB package does not need 155 GB of memory.
@@ -196,7 +220,7 @@ index 5fd95612a34328d8fb9f7b5a841a884b108c0df7..bf536de506b14a5cf9f90bd817799f4d
          }
      };
      // Stop ends the read-back as it does the write (a 155 GB package takes minutes to check).
--    let report = verify::verify_streaming_controlled(
+-    verify::verify_streaming_controlled(
 -        path,
 +    let report = verify::verify_file_controlled(
 +        file,
@@ -205,22 +229,24 @@ index 5fd95612a34328d8fb9f7b5a841a884b108c0df7..bf536de506b14a5cf9f90bd817799f4d
 -        control.cancel,
 +        cancel,
          &mut verify_bytes,
-     )?;
+-    )
++    )?;
 +    // A stop asked for during the last read is still a stop: the package is not accepted.
 +    check_cancel(control)?;
-     if !report.ok() {
-         return format_err(format!("the built package failed verification:\n{report}"));
-     }
-@@ -1219,7 +1263,6 @@ fn write_mode(
++    Ok(report)
+ }
+ 
+ /// What [`write_mode`] wrote.
+@@ -1454,7 +1501,6 @@ fn write_mode(
      let param_json = &prepared.param_json;
      let content_version = prepared.content_version;
      let (time, seed) = (prepared.time, prepared.seed);
 -    let cancelled = || crate::workshop::checkpoint_opt(control.cancel);
+     let mut notes: Vec<String> = Vec::new();
  
      let written = match mode {
-         Mode::Streaming => {
-@@ -1273,9 +1316,7 @@ fn write_mode(
-             stream::write_package(out, &stream_request, &mut read_range, &mut p, cancel)?.size
+@@ -1524,9 +1570,7 @@ fn write_mode(
+             (streamed.size, streamed.layout_index)
          }
          Mode::InMemory => {
 -            if cancelled() {
@@ -231,10 +257,10 @@ index 5fd95612a34328d8fb9f7b5a841a884b108c0df7..bf536de506b14a5cf9f90bd817799f4d
                  match prepared.sizes.get(path) {
                      Some(0) => Ok(Vec::new()),
 diff --git a/ps5upload-fpkg/src/kraken_image.rs b/ps5upload-fpkg/src/kraken_image.rs
-index 03d29177eabe8d747224441baa4eab5ba5bc8f13..e0313fb60d59855b315a4390d3dc4a79460511a1 100644
+index 4a5c2fff80ed80ca50ecab3f6f78edbca65bddb0..ca677fcf6209a875ac3237293a98c023a0058913 100644
 --- a/ps5upload-fpkg/src/kraken_image.rs
 +++ b/ps5upload-fpkg/src/kraken_image.rs
-@@ -261,7 +261,7 @@ pub fn compress(
+@@ -311,7 +311,7 @@ pub fn compress(
                  return Ok(None);
              };
              if crate::workshop::checkpoint(cancel) {
@@ -243,7 +269,7 @@ index 03d29177eabe8d747224441baa4eab5ba5bc8f13..e0313fb60d59855b315a4390d3dc4a79
              }
              let bytes = match (&t.owner, &t.source) {
                  (Owner::File(_), Some((path, off))) => {
-@@ -295,6 +295,11 @@ pub fn compress(
+@@ -345,6 +345,11 @@ pub fn compress(
              Ok(Some((t, bytes)))
          },
          |(t, bytes)| {
@@ -254,39 +280,52 @@ index 03d29177eabe8d747224441baa4eab5ba5bc8f13..e0313fb60d59855b315a4390d3dc4a79
 +            }
              // Stored (`Level::Stored`, or `PS5UPLOAD_FPKG_KRAKEN_STORE=1` through the build, see
              // `store_only`): every half raw, the same layout with nothing for the console's
-             // decoder to decompress.
+             // decoder to decompress. PlayGo's placeholders
 diff --git a/ps5upload-fpkg/src/si.rs b/ps5upload-fpkg/src/si.rs
-index 29638a9621bdc0913982a2b39278080b30743489..3e3205b32ebe58611d88320870c1756147a895e3 100644
+index 75e0348213ee99a16ed648fbc8c268e6beba83d1..ff882821263c6aff4246019d7ea61be0306fa522 100644
 --- a/ps5upload-fpkg/src/si.rs
 +++ b/ps5upload-fpkg/src/si.rs
-@@ -78,9 +78,22 @@ pub fn read(file: &mut PkgFile) -> Result<Option<Si>> {
+@@ -101,9 +101,9 @@ pub fn chunk_crc_table(file: &mut PkgFile, zip_start: u64) -> Result<Vec<u8>> {
+ }
  
- /// CRC-32C of every 64 KiB block before the SI ZIP, little-endian.
- pub fn chunk_crc_table(file: &mut PkgFile, zip_start: u64) -> Result<Vec<u8>> {
-+    chunk_crc_table_controlled(file, zip_start, None)
-+}
-+
-+/// [`chunk_crc_table`], stopping with [`crate::Error::Cancelled`] once `cancel` is set: the
-+/// table reads the whole package.
-+pub fn chunk_crc_table_controlled(
-+    file: &mut PkgFile,
-+    zip_start: u64,
-+    cancel: Option<&std::sync::atomic::AtomicBool>,
-+) -> Result<Vec<u8>> {
+ /// [`chunk_crc_table`], which reads the whole package again: `progress` hears the bytes read so
+-/// far (of `zip_start`) every 256 blocks and at the end, and it stops with a "cancelled" error
+-/// once `cancel` is set (#951: a copy check of a 200 GB package sat at 100% through this pass,
+-/// with Cancel unheard).
++/// far (of `zip_start`) every 256 blocks and at the end, and it stops with
++/// [`crate::Error::Cancelled`] once `cancel` is set, checked on every block (#951: a copy check
++/// of a 200 GB package sat at 100% through this pass, with Cancel unheard).
+ pub fn chunk_crc_table_with(
+     file: &mut PkgFile,
+     zip_start: u64,
+@@ -113,10 +113,10 @@ pub fn chunk_crc_table_with(
      let blocks = zip_start.div_ceil(BLOCK);
      let mut out = Vec::with_capacity(blocks as usize * 4);
      for i in 0..blocks {
 +        if cancel.is_some_and(crate::workshop::checkpoint) {
 +            return Err(crate::Error::Cancelled);
 +        }
+         if i.is_multiple_of(256) {
+-            if crate::workshop::checkpoint_opt(cancel) {
+-                return format_err("cancelled");
+-            }
+             progress(i * BLOCK);
+         }
          let start = i * BLOCK;
-         let len = (zip_start - start).min(BLOCK) as usize;
+@@ -124,7 +124,7 @@ pub fn chunk_crc_table_with(
          out.extend_from_slice(&crc32c(&file.read_at(start, len)?).to_le_bytes());
+     }
+     if crate::workshop::checkpoint_opt(cancel) {
+-        return format_err("cancelled");
++        return Err(crate::Error::Cancelled);
+     }
+     progress(zip_start);
+     Ok(out)
 diff --git a/ps5upload-fpkg/src/stream.rs b/ps5upload-fpkg/src/stream.rs
-index f0b327b4c3b960cf262fbc5b59ae1e3e48fa8261..2c78f0a1843913c50db5ca5602dbf8452f0b873b 100644
+index 1ed133c646dc93b68186b7dc6680b8acf2a6e263..d8240ced398cadfdad3df10f273471c519eeda95 100644
 --- a/ps5upload-fpkg/src/stream.rs
 +++ b/ps5upload-fpkg/src/stream.rs
-@@ -183,7 +183,7 @@ pub(crate) fn compression_threads(cap: Option<usize>) -> usize {
+@@ -189,7 +189,7 @@ pub(crate) fn compression_threads(cap: Option<usize>) -> usize {
  }
  
  fn cancelled() -> crate::Error {
@@ -295,7 +334,7 @@ index f0b327b4c3b960cf262fbc5b59ae1e3e48fa8261..2c78f0a1843913c50db5ca5602dbf845
  }
  
  /// Write the whole package to `out`, which must be empty and seekable.
-@@ -209,6 +209,10 @@ pub fn write_package(
+@@ -215,6 +215,10 @@ pub fn write_package(
      // its length, which is only known once every block is compressed.
      // A stored build passes through this stage at once.
      (progress.stage)(crate::build::Stage::Compress);
@@ -306,7 +345,7 @@ index f0b327b4c3b960cf262fbc5b59ae1e3e48fa8261..2c78f0a1843913c50db5ca5602dbf845
      let kraken = match &request.kraken_spool {
          Some(where_to) => {
              (progress.phase)("compressing the image");
-@@ -330,6 +334,9 @@ pub fn write_package(
+@@ -342,6 +346,9 @@ pub fn write_package(
      };
  
      // ── the outer metadata ───────────────────────────────────────────────────────────
@@ -316,7 +355,7 @@ index f0b327b4c3b960cf262fbc5b59ae1e3e48fa8261..2c78f0a1843913c50db5ca5602dbf845
      (progress.phase)("writing the layout");
      let mut game_digest = [0u8; 32];
      let mut superblock = Vec::new();
-@@ -342,6 +349,9 @@ pub fn write_package(
+@@ -354,6 +361,9 @@ pub fn write_package(
          image_time(request.image_mode, request.time),
          kraken.as_ref().map(|_| inner_size),
      )? {
@@ -326,7 +365,7 @@ index f0b327b4c3b960cf262fbc5b59ae1e3e48fa8261..2c78f0a1843913c50db5ca5602dbf845
          if index != lay.superblock_block {
              if let Some(xts) = &xts {
                  let sector = if index < lay.superblock_block {
-@@ -383,6 +393,9 @@ pub fn write_package(
+@@ -395,6 +405,9 @@ pub fn write_package(
      out.write_all(&fih)?;
  
      // ── the container ────────────────────────────────────────────────────────────────
@@ -336,7 +375,7 @@ index f0b327b4c3b960cf262fbc5b59ae1e3e48fa8261..2c78f0a1843913c50db5ca5602dbf845
      (progress.phase)("writing the container");
      // PlayGo maps files to chunks by where their bytes sit in the mount image — for a compressed
      // image, where their compressed blocks are.
-@@ -451,6 +464,9 @@ pub fn write_package(
+@@ -463,6 +476,9 @@ pub fn write_package(
      crc_table.extend_from_slice(&si_write::chunk_crc(&cnt.bytes));
  
      // ── the install metadata ─────────────────────────────────────────────────────────
@@ -346,7 +385,7 @@ index f0b327b4c3b960cf262fbc5b59ae1e3e48fa8261..2c78f0a1843913c50db5ca5602dbf845
      (progress.phase)("writing the install metadata");
      let digests_18 = si_write::InnerDigests {
          blocks: block_digests,
-@@ -515,6 +531,10 @@ pub fn write_package(
+@@ -527,6 +543,10 @@ pub fn write_package(
      let si = si_write::zip(&members, request.time);
      out.seek(SeekFrom::Start(cnt_offset + cnt.bytes.len() as u64))?;
      out.write_all(&si)?;
@@ -358,7 +397,7 @@ index f0b327b4c3b960cf262fbc5b59ae1e3e48fa8261..2c78f0a1843913c50db5ca5602dbf845
  
      let size = cnt_offset + cnt.bytes.len() as u64 + si.len() as u64;
 diff --git a/ps5upload-fpkg/src/verify.rs b/ps5upload-fpkg/src/verify.rs
-index 84a715544af963c995517cac1a6839a0ef57fe0b..478670d9f7923179c086a718eb43c389f45dcbf0 100644
+index dfaa8f4c6e438679a256b779d16943e4f3726bf7..b70c329e00d8f6b4d5fa5e22e339cba9d6bdb542 100644
 --- a/ps5upload-fpkg/src/verify.rs
 +++ b/ps5upload-fpkg/src/verify.rs
 @@ -2,6 +2,7 @@
@@ -369,12 +408,8 @@ index 84a715544af963c995517cac1a6839a0ef57fe0b..478670d9f7923179c086a718eb43c389
  
  use crate::cnt::{self, EntryDigest};
  use crate::crypto::sha3;
-@@ -383,44 +384,53 @@ pub fn verify_streaming_sampled(
-     seed: Option<u64>,
-     progress: &mut dyn FnMut(u64, u64),
- ) -> Result<Report> {
--    verify_streaming_inner(path, passcode, seed, None, progress)
-+    verify_streaming_controlled(path, passcode, seed, None, progress)
+@@ -590,12 +591,12 @@ pub fn verify_streaming_sampled(
+     verify_streaming_inner(path, passcode, seed, None, progress, &mut |_| {})
  }
  
 -/// [`verify_streaming`] that stops with a "cancelled" error once `cancel` is set (checked
@@ -388,8 +423,9 @@ index 84a715544af963c995517cac1a6839a0ef57fe0b..478670d9f7923179c086a718eb43c389
 +    cancel: &AtomicBool,
      progress: &mut dyn FnMut(u64, u64),
  ) -> Result<Report> {
--    verify_streaming_inner(path, passcode, None, Some(cancel), progress)
-+    verify_streaming_controlled(path, passcode, None, Some(cancel), progress)
+     verify_streaming_inner(path, passcode, None, Some(cancel), progress, &mut |_| {})
+@@ -634,31 +635,68 @@ pub fn verify_streaming_phased(
+     verify_streaming_inner(path, passcode, None, Some(cancel), progress, phase)
  }
  
 -/// [`verify_streaming_sampled`] that also stops with a "cancelled" error once `cancel` is set
@@ -406,30 +442,55 @@ index 84a715544af963c995517cac1a6839a0ef57fe0b..478670d9f7923179c086a718eb43c389
 +    cancel: Option<&AtomicBool>,
      progress: &mut dyn FnMut(u64, u64),
  ) -> Result<Report> {
--    verify_streaming_inner(path, passcode, seed, cancel, progress)
-+    if cancel.is_some_and(crate::workshop::checkpoint) {
-+        return Err(crate::Error::Cancelled);
-+    }
-+    verify_file_controlled(PkgFile::open(path)?, passcode, seed, cancel, progress)
+     verify_streaming_inner(path, passcode, seed, cancel, progress, &mut |_| {})
  }
  
--fn verify_streaming_inner(
--    path: &Path,
 +/// [`verify_streaming_controlled`] over a package already open, e.g. through the handle it was
 +/// just written with, so the bytes checked are that file's whatever its path now names.
 +pub fn verify_file_controlled(
-+    mut file: PkgFile,
++    file: PkgFile,
++    passcode: &str,
++    seed: Option<u64>,
++    cancel: Option<&AtomicBool>,
++    progress: &mut dyn FnMut(u64, u64),
++) -> Result<Report> {
++    verify_file_inner(file, passcode, seed, cancel, progress, &mut |_| {})
++}
++
+ fn verify_streaming_inner(
+     path: &Path,
      passcode: &str,
      seed: Option<u64>,
 -    cancel: Option<&std::sync::atomic::AtomicBool>,
 +    cancel: Option<&AtomicBool>,
      progress: &mut dyn FnMut(u64, u64),
+     phase: &mut dyn FnMut(Phase),
  ) -> Result<Report> {
 -    let cancelled = || cancel.is_some_and(crate::workshop::checkpoint);
 -    if cancelled() {
 -        return format_err("cancelled");
--    }
++    if cancel.is_some_and(crate::workshop::checkpoint) {
++        return Err(crate::Error::Cancelled);
+     }
 -    let mut file = PkgFile::open(path)?;
++    verify_file_inner(
++        PkgFile::open(path)?,
++        passcode,
++        seed,
++        cancel,
++        progress,
++        phase,
++    )
++}
++
++fn verify_file_inner(
++    mut file: PkgFile,
++    passcode: &str,
++    seed: Option<u64>,
++    cancel: Option<&AtomicBool>,
++    progress: &mut dyn FnMut(u64, u64),
++    phase: &mut dyn FnMut(Phase),
++) -> Result<Report> {
 +    let stop = || -> Result<()> {
 +        if cancel.is_some_and(crate::workshop::checkpoint) {
 +            return Err(crate::Error::Cancelled);
@@ -439,8 +500,8 @@ index 84a715544af963c995517cac1a6839a0ef57fe0b..478670d9f7923179c086a718eb43c389
 +    stop()?;
      let fih_block = file.read_at(0, BLOCK as usize)?;
      let fih = fih::parse(&fih_block)?;
-     let cnt = cnt::read(&mut file, fih.cnt_offset)?;
-@@ -470,6 +480,7 @@ fn verify_streaming_inner(
+     // A file that stops before its image or container does: said as that, where reading on
+@@ -732,6 +770,7 @@ fn verify_streaming_inner(
      // The sector rule the samples follow: data blocks carry their own index, metadata
      // blocks set bit 47, and the superblock is not encrypted at all.
      let read_block = |file: &mut PkgFile, index: u64| -> Result<Vec<u8>> {
@@ -448,7 +509,7 @@ index 84a715544af963c995517cac1a6839a0ef57fe0b..478670d9f7923179c086a718eb43c389
          let raw = file.read_at(fih.pfs_offset + index * BLOCK, BLOCK as usize)?;
          if index == sb_index {
              return Ok(raw);
-@@ -533,6 +544,7 @@ fn verify_streaming_inner(
+@@ -825,6 +864,7 @@ fn verify_streaming_inner(
          Some(v) => Box::new(v.into_iter().flat_map(span).chain(data..count)),
      };
      for index in indices {
@@ -456,14 +517,14 @@ index 84a715544af963c995517cac1a6839a0ef57fe0b..478670d9f7923179c086a718eb43c389
          // The superblock is not encrypted; it was matched against the game digest above.
          if index != sb_index {
              let raw = file.read_at(fih.pfs_offset + index * BLOCK, BLOCK as usize)?;
-@@ -556,16 +568,10 @@ fn verify_streaming_inner(
+@@ -848,16 +888,10 @@ fn verify_streaming_inner(
          }
          done += 1;
          if done.is_multiple_of(256) {
 -            if crate::workshop::checkpoint_opt(cancel) {
 -                return format_err("cancelled");
 -            }
-             progress(done * BLOCK, sweep * BLOCK);
+             progress(done * BLOCK, total);
          }
      }
 -    // Every 256 blocks above; a smaller package (or the last few blocks) is checked here.
@@ -471,26 +532,14 @@ index 84a715544af963c995517cac1a6839a0ef57fe0b..478670d9f7923179c086a718eb43c389
 -        return format_err("cancelled");
 -    }
 +    stop()?;
-     progress(done * BLOCK, sweep * BLOCK);
-     r.push(
-         if plaintext_mode {
-@@ -625,7 +631,10 @@ fn verify_streaming_inner(
-                     let stored = file.read_at(m.offset, m.size as usize)?;
-                     // Sampled with the sweep: the whole table would read the package again.
-                     let ok = match seed {
--                        None => stored == si::chunk_crc_table(&mut file, s.zip_start)?,
-+                        None => {
-+                            stored
-+                                == si::chunk_crc_table_controlled(&mut file, s.zip_start, cancel)?
-+                        }
-                         Some(seed) => si::chunk_crc_sampled(&mut file, s.zip_start, &stored, seed)?,
-                     };
-                     r.push("si playgo-chunk.crc", ok, format!("{} bytes", m.size));
+     progress(done * BLOCK, total);
+     r.push_counted(
+         Kind::Data,
 diff --git a/ps5upload-fpkg/tests/prepared.rs b/ps5upload-fpkg/tests/prepared.rs
-index 6e833d0c98561d463ef6614f93e9eae56b9ab930..3e0a31a892bdd5f1e2aeae255f56d397c4d09790 100644
+index 8695603eaf8568e0cbeebd53d14bf89ed4c4ef6c..d06ae42e25c5d065566331b143f0698ba260f430 100644
 --- a/ps5upload-fpkg/tests/prepared.rs
 +++ b/ps5upload-fpkg/tests/prepared.rs
-@@ -531,3 +531,139 @@ fn a_thread_cap_builds_the_same_package() {
+@@ -541,3 +541,139 @@ fn a_thread_cap_builds_the_same_package() {
      };
      assert!(built(Some(1), "threads-one") == built(None, "threads-all"));
  }

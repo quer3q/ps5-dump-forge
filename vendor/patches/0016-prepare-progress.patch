@@ -1,8 +1,8 @@
 diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
-index fbe5c4b43d8879a50969fe5eb783881ff44135ea..2f7145d14d60ea826565bfc16aed36067dca81c1 100644
+index 177a1dd3c8eaec96c5f07e8ad1a8d2d4fac533a1..77759fab56561eb9dd1c94a92dd27a115aea159c 100644
 --- a/ps5upload-fpkg/src/build.rs
 +++ b/ps5upload-fpkg/src/build.rs
-@@ -343,6 +343,19 @@ fn enter(control: &mut BuildControl, stage: Stage) {
+@@ -363,6 +363,19 @@ fn enter(control: &mut BuildControl, stage: Stage) {
      }
  }
  
@@ -22,7 +22,7 @@ index fbe5c4b43d8879a50969fe5eb783881ff44135ea..2f7145d14d60ea826565bfc16aed3606
  /// Optional controls an asynchronous caller supplies: byte progress, stages and cancellation.
  #[derive(Default)]
  pub struct BuildControl<'a> {
-@@ -353,6 +366,13 @@ pub struct BuildControl<'a> {
+@@ -373,6 +386,13 @@ pub struct BuildControl<'a> {
      pub cancel: Option<&'a std::sync::atomic::AtomicBool>,
      /// Called as each [`Stage`] begins.
      pub stage: Option<&'a mut dyn FnMut(Stage)>,
@@ -36,7 +36,7 @@ index fbe5c4b43d8879a50969fe5eb783881ff44135ea..2f7145d14d60ea826565bfc16aed3606
      /// Seed for a fast self-check, which sweeps a sample of the data blocks instead of all of
      /// them (see [`verify::verify_streaming_sampled`]); `None` sweeps every block.
      pub sample: Option<u64>,
-@@ -705,9 +725,11 @@ fn prepare_with(
+@@ -845,9 +865,11 @@ fn prepare_with(
          std::collections::HashMap::new();
      // This walk opens every file of the game; on a big title on Windows (where each open is
      // slow) it took ~14 minutes with the stage showing nothing (a 156 GiB Ghost of Yotei
@@ -49,7 +49,7 @@ index fbe5c4b43d8879a50969fe5eb783881ff44135ea..2f7145d14d60ea826565bfc16aed3606
      let walk_total: u64 = files.iter().map(|f| f.size).sum();
      // A backport's `fakelib/` holds newer system libraries the game loads in place of the
      // console's own; working releases ship some with the PS4 signature, and every one of
-@@ -731,21 +753,28 @@ fn prepare_with(
+@@ -871,21 +893,28 @@ fn prepare_with(
              walked_upto.push(acc);
          }
      }
@@ -83,7 +83,7 @@ index fbe5c4b43d8879a50969fe5eb783881ff44135ea..2f7145d14d60ea826565bfc16aed3606
      for (&i, header) in checked.iter().zip(heads.iter()) {
          let f = &mut files[i];
          let path = f.path.clone();
-@@ -756,6 +785,8 @@ fn prepare_with(
+@@ -896,6 +925,8 @@ fn prepare_with(
              f.size = repair.new_size(f.size);
          }
      }
@@ -92,10 +92,10 @@ index fbe5c4b43d8879a50969fe5eb783881ff44135ea..2f7145d14d60ea826565bfc16aed3606
      // The declared size class, from everything but `param.json` itself.
      let unpacked: u64 = files
          .iter()
-@@ -960,15 +991,19 @@ fn prepare_with(
+@@ -1134,15 +1165,19 @@ fn prepare_with(
      check_cancel(control)?;
      progress(&format!("planning {}", tree.describe()));
-     let mut plan = plan::build_tree(&files, tree.empty_dirs(), request.kraken)?;
+     let mut plan = plan::build_tree(&files, &empty_dirs, request.kraken)?;
 -    // Another read per file; once stopped, the rest are skipped and the check below reports it.
 -    let cancel = control.cancel;
 -    plan.mark_modules(|path| {
@@ -120,7 +120,7 @@ index fbe5c4b43d8879a50969fe5eb783881ff44135ea..2f7145d14d60ea826565bfc16aed3606
      if plan.ndblock > outer_write::max_inner_blocks() {
          return format_err(format!(
 diff --git a/ps5upload-fpkg/src/plan.rs b/ps5upload-fpkg/src/plan.rs
-index 4e89d8a3eb890375bc86fd88dc2015fbf046c42b..5fd65a37084bd4d7c641ab0bc84efceedf94ab12 100644
+index 59f38a3822d4e0974b3ea4c27e07ee825c113a92..583de19c79fc5ade2e1725e6d685c13fc1d47219 100644
 --- a/ps5upload-fpkg/src/plan.rs
 +++ b/ps5upload-fpkg/src/plan.rs
 @@ -130,11 +130,19 @@ impl Plan {
@@ -145,10 +145,10 @@ index 4e89d8a3eb890375bc86fd88dc2015fbf046c42b..5fd65a37084bd4d7c641ab0bc84efcee
  /// genuine) or a plain ELF.
  pub fn is_module_header(head: &[u8]) -> bool {
 diff --git a/ps5upload-fpkg/tests/prepared.rs b/ps5upload-fpkg/tests/prepared.rs
-index bc0f5baf22fe2ce408c3fe0aa2f295a39b07ec53..f4dc76e20a059f46124ee71263c0186a43aed2e7 100644
+index 2bd2f8b1ba628ab4737cbed32a669c98f9ad037e..3cbf95e219aca16c0ce5f1290fe7910c2a6b6847 100644
 --- a/ps5upload-fpkg/tests/prepared.rs
 +++ b/ps5upload-fpkg/tests/prepared.rs
-@@ -517,6 +517,74 @@ fn a_known_ampr_answer_is_taken_instead_of_a_scan() {
+@@ -527,6 +527,74 @@ fn a_known_ampr_answer_is_taken_instead_of_a_scan() {
      assert!(!has_index(Some(false), &mut tree));
  }
  
@@ -224,10 +224,10 @@ index bc0f5baf22fe2ce408c3fe0aa2f295a39b07ec53..f4dc76e20a059f46124ee71263c0186a
  /// each record it opens against the pack manifest: the package carries it byte for byte. The
  /// same folder without packs gets one generated anew; a packed one whose index is missing or
 diff --git a/ps5upload-fpkg/tests/scale.rs b/ps5upload-fpkg/tests/scale.rs
-index f6812d930b7b4ce2a6953e3d9e5bf352263b9f12..44cb3f58aec73efe0efed1b399e3d1b662137be9 100644
+index 0d859c97f4bdb56c7afaeefff9aa9c57ea1649e9..c3621c4bb8e40b2b9db7d5dd1a63c08b5ecadffb 100644
 --- a/ps5upload-fpkg/tests/scale.rs
 +++ b/ps5upload-fpkg/tests/scale.rs
-@@ -120,6 +120,7 @@ fn the_streaming_writer_reports_progress() {
+@@ -123,6 +123,7 @@ fn the_streaming_writer_reports_progress() {
          bytes: Some(&mut |done, total| samples.push((done, total))),
          cancel: None,
          sample: None,
@@ -235,7 +235,7 @@ index f6812d930b7b4ce2a6953e3d9e5bf352263b9f12..44cb3f58aec73efe0efed1b399e3d1b6
      };
      let report = build::build_controlled(
          &request(source.path(), out.path()),
-@@ -577,6 +578,7 @@ fn a_cancelled_build_leaves_nothing_behind() {
+@@ -593,6 +594,7 @@ fn a_cancelled_build_leaves_nothing_behind() {
          bytes: None,
          cancel: Some(&cancel),
          sample: None,
@@ -243,7 +243,7 @@ index f6812d930b7b4ce2a6953e3d9e5bf352263b9f12..44cb3f58aec73efe0efed1b399e3d1b6
      };
      let error = match build::build_controlled(
          &request(source.path(), out.path()),
-@@ -612,6 +614,7 @@ fn a_stop_during_verify_ends_the_build() {
+@@ -628,6 +630,7 @@ fn a_stop_during_verify_ends_the_build() {
              bytes: None,
              cancel: Some(&cancel),
              sample,

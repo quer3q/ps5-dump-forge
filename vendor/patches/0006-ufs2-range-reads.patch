@@ -1,8 +1,8 @@
 diff --git a/ps5upload-pkg/src/ufs2.rs b/ps5upload-pkg/src/ufs2.rs
-index 292abcb6793f70c8383ca20d41a83ef4751d0cf9..3a386473222fa34d468f98908467051dcd962125 100644
+index a01cf8feea011f73031037d84de6e448de64e27e..f425a5ffe53305045863aca750e6a73324c6c9e1 100644
 --- a/ps5upload-pkg/src/ufs2.rs
 +++ b/ps5upload-pkg/src/ufs2.rs
-@@ -334,13 +334,23 @@ pub struct DirEntry {
+@@ -374,13 +374,23 @@ pub struct DirEntry {
  pub struct Ufs2Image<R: Read + Seek> {
      reader: R,
      pub superblock: Superblock,
@@ -27,7 +27,7 @@ index 292abcb6793f70c8383ca20d41a83ef4751d0cf9..3a386473222fa34d468f98908467051d
      }
  }
  
-@@ -359,6 +369,7 @@ impl<R: Read + Seek> Ufs2Image<R> {
+@@ -399,6 +409,7 @@ impl<R: Read + Seek> Ufs2Image<R> {
          Ok(Self {
              reader,
              superblock: sb,
@@ -35,7 +35,7 @@ index 292abcb6793f70c8383ca20d41a83ef4751d0cf9..3a386473222fa34d468f98908467051d
          })
      }
  }
-@@ -609,6 +620,11 @@ impl<R: Read + Seek> Ufs2Image<R> {
+@@ -679,6 +690,11 @@ impl<R: Read + Seek> Ufs2Image<R> {
      /// Reads past the file's end stop at the end, as a short read rather
      /// than an error. Holes read as zeros, exactly as `read_file`
      /// returns them.
@@ -47,7 +47,7 @@ index 292abcb6793f70c8383ca20d41a83ef4751d0cf9..3a386473222fa34d468f98908467051d
      pub fn read_range(
          &mut self,
          inode: &Inode,
-@@ -624,29 +640,47 @@ impl<R: Read + Seek> Ufs2Image<R> {
+@@ -694,29 +710,47 @@ impl<R: Read + Seek> Ufs2Image<R> {
                  cap: usize::MAX as u64,
              })?;
          let bsize = self.superblock.block_size as u64;
@@ -72,17 +72,10 @@ index 292abcb6793f70c8383ca20d41a83ef4751d0cf9..3a386473222fa34d468f98908467051d
 -                        block: frag,
 -                        total_blocks: self.superblock.size_fragments,
 -                    });
--                }
--                let at = self.superblock.frag_offset(frag) + within;
--                let from = out.len();
--                out.resize(from + take as usize, 0);
--                self.reader.seek(SeekFrom::Start(at))?;
--                self.reader.read_exact(&mut out[from..])?;
 +                // A hole: `out` is already zeros.
 +                done += take as usize;
 +                continue;
-             }
--            pos += take;
++            }
 +            if frag >= self.superblock.size_fragments {
 +                return Err(Ufs2Error::BlockOutOfRange {
 +                    inode: inode.number,
@@ -104,8 +97,14 @@ index 292abcb6793f70c8383ca20d41a83ef4751d0cf9..3a386473222fa34d468f98908467051d
 +                        last = f;
 +                    }
 +                    _ => break,
-+                }
-+            }
+                 }
+-                let at = self.superblock.frag_offset(frag) + within;
+-                let from = out.len();
+-                out.resize(from + take as usize, 0);
+-                self.reader.seek(SeekFrom::Start(at))?;
+-                self.reader.read_exact(&mut out[from..])?;
+             }
+-            pos += take;
 +            let at = self.span(inode.number, frag, within, run)?;
 +            self.reader.seek(SeekFrom::Start(at))?;
 +            self.reader
@@ -114,7 +113,7 @@ index 292abcb6793f70c8383ca20d41a83ef4751d0cf9..3a386473222fa34d468f98908467051d
          }
          Ok(out)
      }
-@@ -679,12 +713,8 @@ impl<R: Read + Seek> Ufs2Image<R> {
+@@ -749,12 +783,8 @@ impl<R: Read + Seek> Ufs2Image<R> {
                          total_blocks: self.superblock.size_fragments,
                      });
                  }
@@ -129,7 +128,7 @@ index 292abcb6793f70c8383ca20d41a83ef4751d0cf9..3a386473222fa34d468f98908467051d
              }
              return Ok(block);
          }
-@@ -694,6 +724,50 @@ impl<R: Read + Seek> Ufs2Image<R> {
+@@ -764,6 +794,50 @@ impl<R: Read + Seek> Ufs2Image<R> {
          Ok(0)
      }
  
@@ -180,7 +179,7 @@ index 292abcb6793f70c8383ca20d41a83ef4751d0cf9..3a386473222fa34d468f98908467051d
      // 8 args: this is a tight recursive block-walker — `inode_num` is
      // carried purely so a corrupt pointer can be reported as
      // BlockOutOfRange, and the rest (depth, remaining, out, visited)
-@@ -1004,6 +1078,7 @@ mod tests {
+@@ -1078,6 +1152,7 @@ mod tests {
              Ufs2Image {
                  reader: Cursor::new(image),
                  superblock: sb,
@@ -188,7 +187,7 @@ index 292abcb6793f70c8383ca20d41a83ef4751d0cf9..3a386473222fa34d468f98908467051d
              },
              inode,
              file,
-@@ -1167,6 +1242,7 @@ mod tests {
+@@ -1270,6 +1345,7 @@ mod tests {
              Ufs2Image {
                  reader: Cursor::new(image),
                  superblock: sb,
@@ -196,7 +195,7 @@ index 292abcb6793f70c8383ca20d41a83ef4751d0cf9..3a386473222fa34d468f98908467051d
              },
              dir,
          )
-@@ -1251,4 +1327,433 @@ mod tests {
+@@ -1375,4 +1451,433 @@ mod tests {
              Err(Ufs2Error::InodeOutOfRange { .. })
          ));
      }

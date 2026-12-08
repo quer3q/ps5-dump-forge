@@ -483,6 +483,35 @@ pub struct Check {
     pub name: String,
     pub ok: bool,
     pub detail: String,
+    /// Set on a finding about a file of the source that not everything made from it carries:
+    /// which outputs the finding matters for ([`applies`]). Absent: it matters whatever is
+    /// made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub applies_to: Option<&'static str>,
+}
+
+/// The outputs a finding about the source's own `ampr_emu.index` matters for
+/// ([`Check::applies_to`]). The source is checked before anyone has said what to make of it,
+/// and most of what is made gets a fresh index; a warning about the old one is then about a
+/// file that never ships.
+pub mod applies {
+    /// Only an output that keeps the game's asset packs (a package, image or folder with the
+    /// packs as they are): it carries the source's index byte for byte. Unpacking the packs or
+    /// making new ones writes a fresh index.
+    pub const PACKS_KEPT: &str = "packs_kept";
+    /// Only the source used as it is (uploaded or mounted): a game that is not in packs gets a
+    /// fresh index in every package, image and folder made from it.
+    pub const SOURCE_AS_IS: &str = "source_as_is";
+
+    /// Whether a finding marked `applies_to` matters for an output whose game is still in the
+    /// packs the source has it in (`packs_kept`; `false` too for a game in no packs).
+    pub fn to_output(applies_to: Option<&str>, packs_kept: bool) -> bool {
+        match applies_to {
+            Some(PACKS_KEPT) => packs_kept,
+            Some(SOURCE_AS_IS) => false,
+            _ => true,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -508,6 +537,7 @@ impl Readiness {
             name: name.to_string(),
             ok,
             detail: detail.into(),
+            applies_to: None,
         });
     }
 }
@@ -660,7 +690,6 @@ pub fn sdk_version_unset(param_json: &[u8]) -> bool {
 /// not UTF-8 (the edits cut at text offsets).
 pub fn sdk_version_rewrite(param_json: &[u8], version: u64, raise: bool) -> Option<Vec<u8>> {
     std::str::from_utf8(param_json).ok()?;
-    let word = param_word;
     let set = |bytes: &[u8], json: &serde_json::Value, key: &str| {
         let value = format!("0x{version:016X}");
         match json.get(key) {
@@ -669,11 +698,11 @@ pub fn sdk_version_rewrite(param_json: &[u8], version: u64, raise: bool) -> Opti
         }
     };
     let json = parse_param_json(param_json)?;
-    if word(&json, "sdkVersion")? != 0 {
+    if param_word(&json, "sdkVersion")? != 0 {
         return None;
     }
     let mut out = set(param_json, &json, "sdkVersion")?;
-    if raise && word(&json, "requiredSystemSoftwareVersion").is_some_and(|w| w < version) {
+    if raise && param_word(&json, "requiredSystemSoftwareVersion").is_some_and(|w| w < version) {
         out = set(
             &out,
             &parse_param_json(&out)?,
@@ -683,8 +712,8 @@ pub fn sdk_version_rewrite(param_json: &[u8], version: u64, raise: bool) -> Opti
     // A nested key of the same name could take the edit: read both back.
     let back = parse_param_json(&out)?;
     let raised =
-        !raise || word(&back, "requiredSystemSoftwareVersion").is_some_and(|w| w >= version);
-    (word(&back, "sdkVersion")? == version && raised).then_some(out)
+        !raise || param_word(&back, "requiredSystemSoftwareVersion").is_some_and(|w| w >= version);
+    (param_word(&back, "sdkVersion")? == version && raised).then_some(out)
 }
 
 pub fn firmware_rewrite(param_json: &[u8], version: &str) -> Option<Vec<u8>> {
@@ -1027,9 +1056,21 @@ fn scan_for(tree: &mut dyn SourceTree, rel: &str, start: u64, len: u64, needle: 
 
 /// Does the folder's own `ampr_emu.index` describe the folder? `ampr_emu` trusts its sizes, so
 /// a stale one is worth saying, even though a package always carries a freshly generated one.
-fn ampr_index_check(tree: &mut dyn SourceTree) -> (bool, String) {
-    let name = crate::ampr_index::NAME;
+/// A finding that does not hold says which outputs it matters for ([`applies`]): the index of
+/// a game in packs ships only in an output that keeps the packs, and anyone else's ships in
+/// nothing made from the game.
+fn ampr_index_check(tree: &mut dyn SourceTree) -> (bool, String, Option<&'static str>) {
     let packs = packed_kind(tree).ok().flatten();
+    let (ok, detail) = ampr_index_verdict(tree, packs);
+    let applies_to = (!ok).then_some(match packs {
+        Some(_) => applies::PACKS_KEPT,
+        None => applies::SOURCE_AS_IS,
+    });
+    (ok, detail, applies_to)
+}
+
+fn ampr_index_verdict(tree: &mut dyn SourceTree, packs: Option<&'static str>) -> (bool, String) {
+    let name = crate::ampr_index::NAME;
     let Some(at) = tree
         .files()
         .iter()
@@ -1041,7 +1082,8 @@ fn ampr_index_check(tree: &mut dyn SourceTree) -> (bool, String) {
                 false,
                 format!(
                     "the game is in {} asset packs and has no {name}: the AMPR runtime finds a \
-                     packed file only through its record there, so none would be served",
+                     packed file only through its record there, so none would be served from \
+                     anything that keeps the packs",
                     packs.unwrap_or_default()
                 ),
             );
@@ -1054,12 +1096,19 @@ fn ampr_index_check(tree: &mut dyn SourceTree) -> (bool, String) {
             ),
         );
     };
-    // A packed game's index goes into a package or image as it is; anyone else's is made again.
-    let regenerated = if packs.is_some() {
-        "a packed game keeps its index as it is, so convert it again (zstd packs) or rebuild \
-         the index"
-    } else {
-        "a package or a game image carries one generated from its files instead"
+    // A packed game's index goes as it is into whatever keeps the packs; anyone else's is made
+    // again in everything made from the game.
+    let regenerated = match packs {
+        Some("zstd") => {
+            "it goes as it is into a package, image or folder that keeps the packs; unpacking \
+             the asset packs or making new zstd packs writes a fresh one, and so does Rebuild \
+             AMPR index"
+        }
+        Some(_) => {
+            "it goes as it is into a package, image or folder that keeps the packs; unpacking \
+             the asset packs writes a fresh one"
+        }
+        None => "a package, image or folder made from it carries one generated from its files",
     };
     let Ok(bytes) = read_small(tree, &at, MAX_INDEX_BYTES) else {
         return (
@@ -1067,16 +1116,17 @@ fn ampr_index_check(tree: &mut dyn SourceTree) -> (bool, String) {
             format!("the folder's {name} could not be read: {regenerated}"),
         );
     };
+    // The runtime's own checks first: one bad record and it refuses the whole file, and the
+    // finding says which (adapted from PS5 Dump Forge, its #62: a damaged index names why).
+    if let Err(why) = crate::ampr_index::check(&bytes) {
+        return (false, format!("{why}; {regenerated}"));
+    }
     let Some(listed) = crate::ampr_index::parse(&bytes) else {
         return (
             false,
             format!("the folder's {name} is not a readable AMPRIDX3 index: {regenerated}"),
         );
     };
-    // The runtime's own checks: one bad record and it refuses the whole file.
-    if let Err(why) = crate::ampr_index::check(&bytes) {
-        return (false, format!("{why}; {regenerated}"));
-    }
     let joined = match packs {
         Some("zstd") => crate::ampr_index::zstd_packed(tree).and_then(|packed| {
             crate::ampr_index::check_zstd(&bytes, packed.iter().map(|(p, s)| (p.as_str(), *s)))?;
@@ -1108,13 +1158,13 @@ fn ampr_index_check(tree: &mut dyn SourceTree) -> (bool, String) {
     };
     let on_disk: std::collections::HashMap<String, u64> = expected
         .into_iter()
-        .filter(|(p, _)| !p.eq_ignore_ascii_case(name))
+        .filter(|(p, _)| !p.eq_ignore_ascii_case(name) && read_through_ampr(p))
         .map(|(p, s)| (p.to_ascii_lowercase(), s))
         .collect();
     let mut first: Option<String> = None;
     let (mut gone, mut resized) = (0usize, 0usize);
     let mut seen = std::collections::HashSet::new();
-    for e in &listed {
+    for e in listed.iter().filter(|e| read_through_ampr(&e.path)) {
         let key = e.path.to_ascii_lowercase();
         match on_disk.get(&key) {
             None => {
@@ -1152,6 +1202,30 @@ fn ampr_index_check(tree: &mut dyn SourceTree) -> (bool, String) {
             ),
         ),
     }
+}
+
+/// Whether the AMPR runtime reads `path` through its `ampr_emu.index` record. The system loads
+/// the executables (eboot.bin, the .sprx/.prx modules) and reads `sce_sys/` itself, and a run's
+/// own logs are no game files: a dump's index lists these as they were in the dump, before the
+/// executables were signed, param.json rewritten and the icons moved into the container, so
+/// their records differ in every converted game and say nothing about whether it plays (a
+/// zstd .ffpkg warned "7 listed missing, 10 sizes differ" and played). The logs are any `.log`
+/// at the game's root, where the emulators write theirs as the game runs (ampr_emu.log, and a
+/// folder that played listed `playlgo.log` at 641 bytes with 770 on disk); a `.log` deeper in the
+/// game is the game's own and still counts.
+fn read_through_ampr(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    let suffix = |s: &str| p.ends_with(s);
+    let root_log = !p.contains('/') && suffix(".log");
+    !(p == "eboot.bin"
+        || root_log
+        || p.starts_with("sce_sys/")
+        || p.starts_with("sce_module/")
+        || suffix(".sprx")
+        || suffix(".prx")
+        || suffix(".self")
+        || suffix(".elf")
+        || p == "ampr_commands.bin")
 }
 
 /// Report readiness for a source tree. Never blocks: the caller decides which findings
@@ -1228,8 +1302,13 @@ pub fn readiness_with(tree: &mut dyn SourceTree, imports_ampr: Option<bool>) -> 
     r.imports_ampr = imports_ampr.unwrap_or_else(|| self::imports_ampr(tree, "eboot.bin"));
     // A game in packs is read through its index whatever its eboot imports.
     if r.imports_ampr || packed_kind(tree).ok().flatten().is_some() {
-        let (ok, detail) = ampr_index_check(tree);
-        r.push("ampr_emu.index for a libSceAmpr title", ok, detail);
+        let (ok, detail, applies_to) = ampr_index_check(tree);
+        r.checks.push(Check {
+            name: "ampr_emu.index for a libSceAmpr title".to_string(),
+            ok,
+            detail,
+            applies_to,
+        });
     }
 
     // A module named in another letter case than the path eboot.bin loads: fine in an exFAT
@@ -1270,7 +1349,7 @@ mod tests {
 
     #[test]
     fn packed_kind_reads_the_pack_index_magic() {
-        let base = std::env::temp_dir().join(format!("fpkg-packed-kind-{}", std::process::id()));
+        let base = crate::test_tmp::temp_path(format!("fpkg-packed-kind-{}", std::process::id()));
         std::fs::remove_dir_all(&base).ok();
         let kind = |name: &str, files: &[(&str, &[u8])]| {
             let dir = base.join(name);
@@ -1562,6 +1641,41 @@ mod tests {
         assert!(firmware_rewrite(br#"{"titleName":"x"}"#, "0x0510000000000000").is_none());
     }
 
+    /// A finding with no scope matters for every output; one about the source's own index
+    /// only where that index ships.
+    #[test]
+    fn a_finding_matters_only_where_its_file_ships() {
+        for packs_kept in [false, true] {
+            assert!(applies::to_output(None, packs_kept));
+            assert!(applies::to_output(Some("something new"), packs_kept));
+            assert!(!applies::to_output(Some(applies::SOURCE_AS_IS), packs_kept));
+            assert_eq!(
+                applies::to_output(Some(applies::PACKS_KEPT), packs_kept),
+                packs_kept
+            );
+        }
+        // On the wire only when set, so a reader that knows nothing of it sees what it did.
+        let plain = Check {
+            name: "x".into(),
+            ok: true,
+            detail: "y".into(),
+            applies_to: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&plain).unwrap(),
+            r#"{"name":"x","ok":true,"detail":"y"}"#
+        );
+        let scoped = Check {
+            ok: false,
+            applies_to: Some(applies::PACKS_KEPT),
+            ..plain
+        };
+        assert_eq!(
+            serde_json::to_string(&scoped).unwrap(),
+            r#"{"name":"x","ok":false,"detail":"y","applies_to":"packs_kept"}"#
+        );
+    }
+
     /// Every tree, and the box `open` returns, moves to a worker thread.
     #[test]
     fn trees_are_send() {
@@ -1573,7 +1687,7 @@ mod tests {
         // And a prepared build, which goes with its tree.
         send::<crate::build::Prepared>();
 
-        let dir = std::env::temp_dir().join(format!("fpkg-send-{}", std::process::id()));
+        let dir = crate::test_tmp::temp_path(format!("fpkg-send-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("eboot.bin"), b"moved").unwrap();
         let mut tree = open(&dir).unwrap();

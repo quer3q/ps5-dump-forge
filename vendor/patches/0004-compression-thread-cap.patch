@@ -1,11 +1,11 @@
 diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
-index 3dfb9ac41e930a7e2d77bd3f5a1ec60f698d5cea..5fd95612a34328d8fb9f7b5a841a884b108c0df7 100644
+index c3eb57855d78eeb11a4796bfdee780fb400f4b2c..eee7190eb780386332cf604d604b10ce26764881 100644
 --- a/ps5upload-fpkg/src/build.rs
 +++ b/ps5upload-fpkg/src/build.rs
-@@ -73,6 +73,10 @@ pub struct BuildRequest {
-     /// written. Everything after it (the checks, the `ampr_emu.index` made from the files
-     /// packaged, the plan) sees only what it gives.
-     pub reader: Option<SourceReader>,
+@@ -80,6 +80,10 @@ pub struct BuildRequest {
+     /// The firmware the package's size is checked against before any work (see
+     /// [`crate::package_limit::check`]): a package the console can't open is refused.
+     pub size_target: crate::package_limit::SizeTarget,
 +    /// How many threads compress the image: `None` (or `Some(0)`) uses every core, and a cap
 +    /// above the core count is the core count. A cap leaves the rest of the machine usable while
 +    /// a build runs; the package is the same either way.
@@ -13,32 +13,57 @@ index 3dfb9ac41e930a7e2d77bd3f5a1ec60f698d5cea..5fd95612a34328d8fb9f7b5a841a884b
      /// Whether the build itself consults the diagnostic variables `PS5UPLOAD_FPKG_PARAM_FILE`,
      /// `PS5UPLOAD_FPKG_SPOOL_DIR`, `PS5UPLOAD_FPKG_DRM_TYPE` and `PS5UPLOAD_FPKG_KRAKEN_STORE`.
      /// [`BuildRequest::new`] sets it, as the build always did; [`BuildRequest::production`]
-@@ -121,6 +125,7 @@ impl BuildRequest {
-                 .unwrap_or_default(),
+@@ -134,6 +138,7 @@ impl BuildRequest {
              language: None,
              reader: None,
+             size_target: Default::default(),
 +            threads: None,
              env_overrides: true,
+             playgo_placeholders: true,
          }
-     }
-@@ -151,6 +156,7 @@ impl BuildRequest {
-             level: crate::kraken::Level::Balanced,
+@@ -167,6 +172,7 @@ impl BuildRequest {
              language: None,
              reader: None,
+             size_target: Default::default(),
 +            threads: None,
              env_overrides: false,
+             playgo_placeholders: false,
          }
-     }
-@@ -1255,6 +1261,7 @@ fn write_mode(
+@@ -726,7 +732,12 @@ fn prepare_with(
+             // Compressed, it may yet fit: a sample of its blocks says how far it shrinks. Only
+             // a clear miss is refused now; the size once compressed is checked again exactly.
+             progress("sampling how far the game compresses, for the size check");
+-            let ratio = sampled_ratio(&mut *tree, &files, kraken_level(request))?;
++            let ratio = sampled_ratio(
++                &mut *tree,
++                &files,
++                kraken_level(request),
++                stream::compression_threads(request.threads),
++            )?;
+             let estimate = (stored as f64 * ratio) as u64;
+             let fit = fit_of(estimate, true);
+             if let (Some(refusal), Some(limit)) = (fit.refusal, fit.limit) {
+@@ -1497,6 +1508,7 @@ fn write_mode(
                      .kraken
                      .then(|| spool_for(out_path, request.env_overrides)),
                  level: kraken_level(request),
 +                threads: request.threads,
                  drm_type: drm_type(request),
                  metadata_codec: request.metadata_codec,
-             };
+                 size_check: Some(&size_check),
+@@ -2311,8 +2323,9 @@ fn sampled_ratio(
+     tree: &mut dyn source::SourceTree,
+     files: &[SourceFile],
+     level: crate::kraken::Level,
++    threads: usize,
+ ) -> Result<f64> {
+-    let threads = crate::workshop::workshop_threads().max(1);
++    let threads = threads.max(1);
+     let blocks = sample_blocks(tree, files, ESTIMATE_BLOCKS.max(threads * 4))?;
+     let raw: usize = blocks.iter().map(Vec::len).sum();
+     if raw == 0 {
 diff --git a/ps5upload-fpkg/src/stream.rs b/ps5upload-fpkg/src/stream.rs
-index f7a9802ed9f8c752d764549117536c7dcbd24e03..f0b327b4c3b960cf262fbc5b59ae1e3e48fa8261 100644
+index bfde46c481381d58c6012ca0db28ad7e5e4bd6dd..1ed133c646dc93b68186b7dc6680b8acf2a6e263 100644
 --- a/ps5upload-fpkg/src/stream.rs
 +++ b/ps5upload-fpkg/src/stream.rs
 @@ -49,6 +49,9 @@ pub struct StreamRequest<'a> {
@@ -51,7 +76,7 @@ index f7a9802ed9f8c752d764549117536c7dcbd24e03..f0b327b4c3b960cf262fbc5b59ae1e3e
      /// The container's DRM type (see [`crate::cnt_write::LICENSED_DRM_TYPE`]).
      pub drm_type: u32,
      /// How the inner image's metadata region is stored.
-@@ -168,6 +171,17 @@ fn spool_base(spool: &KrakenSpool) -> u64 {
+@@ -174,6 +177,17 @@ fn spool_base(spool: &KrakenSpool) -> u64 {
      }
  }
  
@@ -69,7 +94,7 @@ index f7a9802ed9f8c752d764549117536c7dcbd24e03..f0b327b4c3b960cf262fbc5b59ae1e3e
  fn cancelled() -> crate::Error {
      crate::Error::Format("the build was cancelled".to_string())
  }
-@@ -198,7 +212,7 @@ pub fn write_package(
+@@ -204,7 +218,7 @@ pub fn write_package(
      let kraken = match &request.kraken_spool {
          Some(where_to) => {
              (progress.phase)("compressing the image");
@@ -78,7 +103,7 @@ index f7a9802ed9f8c752d764549117536c7dcbd24e03..f0b327b4c3b960cf262fbc5b59ae1e3e
              let keystone = crate::inner::keystone(request.passcode);
              let metadata = source.metadata_region();
              let image = crate::kraken_image::compress(
-@@ -531,6 +545,16 @@ mod tests {
+@@ -544,6 +558,16 @@ mod tests {
      use crate::plan;
      use crate::source::SourceFile;
  
@@ -96,22 +121,22 @@ index f7a9802ed9f8c752d764549117536c7dcbd24e03..f0b327b4c3b960cf262fbc5b59ae1e3e
      /// in afid order, whether they come from the stream or from a built image.
      #[test]
 diff --git a/ps5upload-fpkg/tests/pkg_source.rs b/ps5upload-fpkg/tests/pkg_source.rs
-index 4eeeb2445b05b9ff0375a8d2567739499005c7ec..73c6d204b70d1edcd3440a072b8cf19bc2bddbe6 100644
+index 7c093d23a3dc1bb1d2b685629572e416e7a77fdc..3032ef8a50f089255e5afda378f6f4a5efa5ad96 100644
 --- a/ps5upload-fpkg/tests/pkg_source.rs
 +++ b/ps5upload-fpkg/tests/pkg_source.rs
-@@ -553,6 +553,7 @@ fn packages_with_os_junk_convert_with_the_same_visible_tree() {
+@@ -704,6 +704,7 @@ fn packages_with_os_junk_convert_with_the_same_visible_tree() {
              playgo_chunks: 1,
              kraken_spool: kraken.then_some(KrakenSpool::InPlace),
              level: Level::Fast,
 +            threads: None,
              drm_type: ps5upload_fpkg::cnt_write::LICENSED_DRM_TYPE,
              metadata_codec: MetaCodec::Stored,
-         };
+             size_check: None,
 diff --git a/ps5upload-fpkg/tests/prepared.rs b/ps5upload-fpkg/tests/prepared.rs
-index 2e4519e759408ee0e26c063320dc76584cb5aac9..6e833d0c98561d463ef6614f93e9eae56b9ab930 100644
+index ec07b9a20243405198f96d3866171ded2986d13f..8695603eaf8568e0cbeebd53d14bf89ed4c4ef6c 100644
 --- a/ps5upload-fpkg/tests/prepared.rs
 +++ b/ps5upload-fpkg/tests/prepared.rs
-@@ -510,3 +510,24 @@ fn the_manifest_serializes() {
+@@ -520,3 +520,24 @@ fn the_manifest_serializes() {
      assert!(json.contains(r#""path":"eboot.bin""#), "{json}");
      let _ = tree.describe();
  }
