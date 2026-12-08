@@ -593,7 +593,9 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
 - Metadata recovery (by user request; the one online lookup besides the update check; core `metadata.rs`,
   GETs through `ps5_dump_forge_updater::psn`): `param.json`'s `versionFileUri` (or a given URL: a version XML,
   a manifest or the `_sc.pkg` itself) → the version XML's `<package content_ver>` equal to the game's
-  `contentVersion` (else "offers X but not this game's version": give the manifest's or `_sc.pkg`'s URL) → its
+  `contentVersion`, in the `app_tag`/`ac_tag` of the game's content ID (the whole XML when none names it: a
+  title's XML lists its DLC too, issue #99) (else "offers X but not this game's version": give the manifest's
+  or `_sc.pkg`'s URL) → its
   manifest's one `_sc.pkg` piece (a `\x7FCNT` container, 70 MB measured, at most 160 MiB, in memory, its
   entry count bounded as a package's), size and
   SHA-256 checked; its content ID and its `param.json`'s title ID, content ID and content version must be the
