@@ -44,17 +44,18 @@ const MAX_EXECUTABLES: usize = 4096;
 /// A path index this big is not read.
 const MAX_INDEX: u64 = 64 << 20;
 
-/// An executable by extension, a `.bin` only when named `eboot*`: games hold thousands of data
-/// `.bin` files, and a solid archive would be decoded to the last one just to look.
+/// An executable by extension, a `.bin` only when named `eboot*` or at the package root: games hold
+/// thousands of data `.bin` files, and a solid archive would be decoded to the last one just to look.
 fn executable(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let Some((_, ext)) = name.rsplit_once('.') else {
         return false;
     };
     if ext.eq_ignore_ascii_case("bin") {
-        return name
-            .get(..5)
-            .is_some_and(|s| s.eq_ignore_ascii_case("eboot"));
+        return !path.contains('/')
+            || name
+                .get(..5)
+                .is_some_and(|s| s.eq_ignore_ascii_case("eboot"));
     }
     EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e))
 }

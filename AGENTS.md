@@ -401,7 +401,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   threads create, write, sync and close them (at most 13 files in flight; joined before the folder's sync, so the
   macOS F_FULLFSYNC barrier and FreeBSD's per-file `sync_retry` hold); larger files take the old path.
 - Every conversion fake-signs a plain ELF executable (user request, from a Borderlands 4 dump that never started; core `fself.rs`): a file with an
-  executable extension (`sdk::is_executable`; a `.bin` only when named `eboot*`, so data `.bin` files aren't opened), the ELF magic and `e_type` `0xFE10`/`0xFE18` (`fakelib*` included)
+  executable extension (`sdk::is_executable`; a `.bin` only when named `eboot*` or at the game root (issue #103: `tllr-boot.bin`), so data `.bin` files aren't opened), the ELF magic and `e_type` `0xFE10`/`0xFE18` (`fakelib*` included)
   doesn't launch, so `Inspection.unsigned` lists it (CLI `unsigned:` line; Edit's source card warn note and a
   Build summary line, `common.unsigned`, not for a patch) and a conversion or Pack job (not an edit, Extract, transfer or install)
   serves it through `fself::Signed` right after the backport step, before the AMPR index: byte for byte

@@ -53,8 +53,8 @@ pub(crate) fn unsigned(tree: &mut dyn SourceTree) -> Vec<String> {
     found
 }
 
-/// `sdk::is_executable`, a `.bin` only when named `eboot*`.
-/// ponytail: data `.bin` files aren't opened (a solid archive would decode to the last one); an executable `.bin` under another name isn't seen.
+/// `sdk::is_executable`, a `.bin` only when named `eboot*` or at the game root (issue #103: `tllr-boot.bin`).
+/// ponytail: `.bin` files in folders aren't opened (a solid archive would decode to the last one); an executable `.bin` there under another name isn't seen.
 pub(crate) fn executable(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let bin = name
@@ -62,6 +62,7 @@ pub(crate) fn executable(path: &str) -> bool {
         .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("bin"));
     is_executable(path)
         && (!bin
+            || !path.contains('/')
             || name
                 .get(..5)
                 .is_some_and(|s| s.eq_ignore_ascii_case("eboot")))
@@ -533,6 +534,7 @@ mod tests {
         let self_bytes = signed().read("eboot.bin").unwrap();
         let mut tree = Files::new(vec![
             ("eboot.bin", elf(ET_SCE_EXEC_ASLR)),
+            ("tllr-boot.bin", elf(ET_SCE_EXEC_ASLR)),
             ("sce_module/libfoo.prx", self_bytes),
             ("fakelib/libSceFoo.sprx", elf(ET_SCE_DYNAMIC)),
             ("data/blob.bin", vec![7; 0x100]),
@@ -540,7 +542,10 @@ mod tests {
             // A data `.bin` isn't opened, whatever it holds.
             ("data/level.bin", elf(ET_SCE_DYNAMIC)),
         ]);
-        assert_eq!(unsigned(&mut tree), ["eboot.bin", "fakelib/libSceFoo.sprx"]);
+        assert_eq!(
+            unsigned(&mut tree),
+            ["eboot.bin", "tllr-boot.bin", "fakelib/libSceFoo.sprx"]
+        );
     }
 
     #[test]
