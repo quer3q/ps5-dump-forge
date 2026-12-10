@@ -24,6 +24,11 @@ import type { Job } from "./jobs";
 
 const HOMEBREW = "/data/homebrew";
 
+// A source on another device: the user picks the output folder (core says so until then).
+// An installed game (PS5 /user/app) is read only: its output goes to /data/homebrew (#78).
+const sourceDir = (src: string): string =>
+  isNetwork(src) ? "" : /^\/(mnt\/[^/]+\/)?user\/app(\/|$)/.test(src) ? HOMEBREW : dirname(src);
+
 /** A one-line note; `tone` colours its first word. */
 export interface Note {
   tone?: "good" | "warn";
@@ -135,7 +140,7 @@ export function useOutput(
       if (preferred && outDir.current === preferred && !isNetwork(preferred)) {
         const free = await api.freeSpace(preferred).catch(() => 0);
         if (seq !== outputSeq.current) return;
-        if (free === null) outDir.current = isNetwork(src) ? "" : dirname(src);
+        if (free === null) outDir.current = sourceDir(src);
       }
       if (outDir.current === HOMEBREW) {
         // free_space is null only where the folder is missing: then /data, so preflight finds the output's folder.
@@ -197,12 +202,7 @@ export function useOutput(
       outputSeq.current++;
       password.current = null;
       lastNamed.current = null;
-      // A source on another device: the user picks the output folder (core says so until then).
-      // An installed game (PS5 /user/app) is read only: its output goes to /data/homebrew (#78).
-      // The setting wins; empty keeps the folder of the game opened (or must be chosen for a
-      // source on another device, and goes to /data/homebrew for an installed game).
-      outDir.current =
-        getPrefs().defaultOutputDir || (isNetwork(src) ? "" : /^\/(mnt\/[^/]+\/)?user\/app(\/|$)/.test(src) ? HOMEBREW : dirname(src));
+      outDir.current = getPrefs().defaultOutputDir || sourceDir(src);
       setOutput("");
       setFailed(false);
       if (fmt) void refresh(src, fmt);

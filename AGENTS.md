@@ -232,7 +232,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   replaces `transport-tauri.tsx`, `main-http.tsx` runs `launcher.ts`
   (start the payload via elfldr) and `appcache.ts` first.
   Shell: `App.tsx` (the side rail of screens (Build, Queue, Transfer, Workbench, Storage, Connect, Settings, About), its foot; L2/R2), `prefs.tsx` (`forge.ui`: theme, scheme, rail,
-  advanced folds, the replace switch).
+  advanced folds, the replace switch, the default output folder, the last source folder).
   Build screen (`app/src/build/`; Convert and Pack merged): `Build.tsx` (folds `STEPS`, the summary, the space
   line, Build / Add to queue), `steps.ts` (the step contract), `packs.tsx` (the Target step: packs and format,
   levels, the result panel, output), `backport.tsx` (the Backport step), `options.tsx` (Restore metadata,
@@ -1219,7 +1219,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   stalled root's thread is left running), a root listed only when opened. A source is one **[disc] Pick** button (by user request; Build, Edit) in the
   `folderToo` mode: a file click picks an image or archive, "Choose this folder" a game folder, told apart
   by extension. Rows: at most 2,000 shown, one Tab stop, arrows move; multi-select's button reads
-  "Choose N files"; a picker starts where the last browse ended (kept until the page closes).
+  "Choose N files"; a picker starts where the last browse ended (kept until the page closes); the first source pick since
+  the page loaded starts at the last game's folder (`lastSourceDir`).
   Pickers show this device's bookmark chips and toggle on its tab (issue #76: with no device paired no other place pins one). **Bookmarks** (issue #18; the
   pickers' old shortcuts, renamed by user decision; `bookmarks.tsx`, `devices.css`): toggled on the Transfer screen's panes, the File explorer and this device's picker tab. A
   bookmark toggle (`BookmarkToggle`, `aria-pressed`, "Bookmark this folder" / "Remove bookmark") at the end of
@@ -1525,7 +1526,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   light, colour scheme (nine swatches, cobalt first), the UI language select: System + each language), **Advanced**
   ("Always show advanced options": every Build fold open; the bundled ampr-emu-ng's version, from the session's
   `bundled_ng_version`, Tauri `bundled_ng_version`; "Replace ampr_emu with ampr-emu-ng", on by default, sent as
-  `replace_ampr_emu`; on the PS5 "Show installed games", off by default: Roots above), **Output names** (issue #33; the naming template, below) and, on the PS5 web build, the
+  `replace_ampr_emu`; on the PS5 "Show installed games", off by default: Roots above), **Output** (Build's default output folder, `defaultOutputDir`: empty, or a local one that is gone, is the
+  game's folder (an installed game's `/data/homebrew`)), **Output names** (issue #33; the naming template, below) and, on the PS5 web build, the
   saved job-end notification switch.
 - UI languages: English (the fallback), Russian, Simplified Chinese (`zh`), German, Spanish, French,
   Japanese, Brazilian Portuguese (`pt`), Italian, Korean and Arabic; UI text only (`app/src/i18n.ts`). Backend text
@@ -1563,13 +1565,13 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   storage falls back to the system languages), the bookmarks (`forge.shortcuts` in
   `localStorage`, the old shortcuts' key, issue #18; unreadable storage is none), the output naming (`forge.naming`, issue #33; unreadable or invalid is the default), the UI
   preferences (`forge.ui`, `prefs.tsx`, by user decision, D1: theme, scheme, collapsed rail, "Always show advanced
-  options", "Replace ampr_emu with ampr-emu-ng", sent per request as `replace_ampr_emu`, and "Show installed games"; unreadable storage is the
-  defaults) and the PS5 Settings notification switch (kept by the server on the console as `notifications.off`; by
+  options", "Replace ampr_emu with ampr-emu-ng", sent per request as `replace_ampr_emu`, "Show installed games", Settings' default output folder (`defaultOutputDir`) and the last game's folder
+  (`lastSourceDir`); unreadable storage is the defaults) and the PS5 Settings notification switch (kept by the server on the console as `notifications.off`; by
   user decision). Defaults: Build's None + fpkg (`.pkg`) for every source (D8: a packed game is decoded unless its
   own kind is picked; picker order Folder, fpkg, then under More exfat, ffpkg, ffpfsc, ffpfs), exfat inside a `.ffpfsc` in the UI (by user decision; core and CLI keep ffpkg; Build's Advanced fold), at zlib
   level 6, all cores for compression (`serve`: cores − 1; PS5: its 5 CPUs − 2), `.pkg` Kraken level `smallest` on a computer, `fast` on the PS5 (core `KrakenLevel::default` by `cfg(target_os = "freebsd")`, the UI by platform; `smallest` is the closest to Sony's level 7, Oodle Optimal3; also `balanced`, `fast`, and `stored`: every block raw, the fallback for a console that won't start a compressed
   package; tests use `fast` only), no extra free space beyond each format's built-in spare, output next
-  to the source (an empty output `dir` is the source's folder, never the process's working directory).
+  to the source unless Settings sets a default output folder (an empty output `dir` is the source's folder, never the process's working directory).
 - Progress is one bar per job: `Event::Progress` `done`/`total` span every pass (write, verify,
   ...); `Ctx::expect_rest` renews the estimate as each pass learns its size. No pass fills the bar while
   another is left: LZ4 measuring and auto-loose sampling count the write and check passes after them,
