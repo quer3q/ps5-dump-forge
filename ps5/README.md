@@ -47,6 +47,9 @@ FORGE_DEBUG_API=1 ps5/build.sh   # bring-up only: adds POST /api/debug, GET /pro
   never replays it; its output goes to `log-<pid>.txt`. Before either log is opened, earlier runs'
   `serve-<pid>.txt`/`log-<pid>.txt` whose process is gone (`kill(pid, 0)` → `ESRCH`) are deleted except
   the newest by mtime, so the run before a crash stays readable. It exports `ps5_notify` (at most 3,074 bytes).
+  It first names the process `ps5-dump-forge.elf` (`thr_set_name(-1)`; elfldr names a payload sent as raw
+  bytes `payload.elf`), and `--wrap=pthread_set_name_np` gives a std thread naming itself that name too,
+  since the process list shows whichever thread named itself last.
   Folder migration: the PS5 version was "PS5 Dump Forge" with `/data/ps5-dump-forge`; it is "Dump Forge"
   with `/data/dumpforge` now (the desktop app keeps "PS5 Dump Forge"). Before the folder is created, a
   payload launch (not the plain CLI) renames `/data/ps5-dump-forge` to `/data/dumpforge` with one

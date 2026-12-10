@@ -5,12 +5,14 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #ifndef FORGE_DIR // ps5/test-entry.sh points both at temporary folders
@@ -115,7 +117,24 @@ static void migrate(void) {
         ps5_notify("Dump Forge: cannot move " OLD_FORGE_DIR " to " FORGE_DIR);
 }
 
+#ifdef SYS_thr_set_name // the PS5; test-entry.sh's host has none
+#define PROC_NAME "ps5-dump-forge.elf"
+
+// The PS5 lists a process under the name of the thread that named itself last (PS5Upload's
+// issue #593), so a std thread name (via the shim's pthread_setname_np) gives the process name
+// instead (linker.sh). std only names its own thread; others are dropped.
+void __wrap_pthread_set_name_np(pthread_t thread, const char *name) {
+    (void)name;
+    if (pthread_equal(thread, pthread_self())) syscall(SYS_thr_set_name, -1L, PROC_NAME);
+}
+#endif
+
 int __wrap_main(int argc, char **argv) {
+#ifdef SYS_thr_set_name
+    // elfldr names a payload sent as raw bytes "payload.elf"; thr_set_name(-1) renames the
+    // process, as elfldr's own elfldr_set_procname does.
+    syscall(SYS_thr_set_name, -1L, PROC_NAME);
+#endif
     int serving = argc > 1 && strcmp(argv[1], "serve") == 0;
     if (argc > 1 && !serving) return __real_main(argc, argv);
     migrate();

@@ -219,7 +219,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `Data` frame's head and bytes as parts, never building one body, and `read_frame` fills a body as it reads,
   never zeroed first); std + blake3 + crc32fast + serde_json + x25519-dalek + getrandom.
 - `ps5/`: the payload's Docker harness: `Dockerfile`, `build.sh`, `linker.sh`, `entry.c` (launch modes,
-  logs, `ps5_notify`), `compat.c` (statfs symvers; `cpuset_getaffinity` answered per thread, so std sees the 5 CPUs
+  logs, `ps5_notify`; the process named `ps5-dump-forge.elf`, not elfldr's `payload.elf`, `pthread_set_name_np` wrapped so a
+  std thread name can't take it), `compat.c` (statfs symvers; `cpuset_getaffinity` answered per thread, so std sees the 5 CPUs
   a payload may use, not 16), `launcher.c` (tile registration), `installer.c` (`forge_pkg_install`:
   `sceAppInstUtilInstallByPackage` under the SYSTEM install authid; `forge_appinst_begin`/`end`, the one lock
   every sceAppInstUtil user holds, `launcher.c`'s tile registration included; the library an install
