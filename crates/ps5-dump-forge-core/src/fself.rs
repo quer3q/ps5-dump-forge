@@ -68,6 +68,19 @@ pub(crate) fn executable(path: &str) -> bool {
                 .is_some_and(|s| s.eq_ignore_ascii_case("eboot")))
 }
 
+/// A second executable at the game root (`tllr-boot.bin`): the console starts it from disk, so no pack may hold it (issue #103).
+pub(crate) fn root_launcher(tree: &mut dyn SourceTree, path: &str) -> bool {
+    // ELF, PS4 SELF, PS5 SELF.
+    const MAGIC: [[u8; 4]; 3] = [ELF, [0x4F, 0x15, 0x3D, 0x1D], [0x54, 0x14, 0xF5, 0xEE]];
+    !path.contains('/')
+        && path
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("bin"))
+        && tree
+            .read_range(path, 0, 4)
+            .is_ok_and(|h| MAGIC.iter().any(|m| h == m))
+}
+
 fn is_unsigned(head: &[u8]) -> bool {
     let kind = le::<2>(head, 0x10).map(u16::from_le_bytes);
     le::<4>(head, 0) == Some(ELF) && matches!(kind, Some(ET_SCE_EXEC_ASLR | ET_SCE_DYNAMIC))
@@ -491,6 +504,25 @@ mod tests {
         let (tree, signed, refused) = Signed::new(Box::new(files));
         assert_eq!((signed, refused), (vec!["eboot.bin".to_string()], vec![]));
         tree
+    }
+
+    #[test]
+    fn a_root_launcher_is_never_packed() {
+        let ps4_self = vec![0x4F, 0x15, 0x3D, 0x1D, 0];
+        let mut tree = Files::new(vec![
+            ("tllr-boot.bin", ps4_self.clone()),
+            ("raw.BIN", elf(ET_SCE_EXEC_ASLR)),
+            ("root.bin", vec![1; 16]),
+            ("data/x.bin", ps4_self),
+        ]);
+        for (path, keep) in [
+            ("tllr-boot.bin", true),
+            ("raw.BIN", true),
+            ("root.bin", false),
+            ("data/x.bin", false),
+        ] {
+            assert_eq!(root_launcher(&mut tree, path), keep, "{path}");
+        }
     }
 
     #[test]

@@ -200,7 +200,7 @@ pub(crate) fn prepare(
     if !findings.is_empty() {
         return Ok((refused(tree, findings), None));
     }
-    let packed: Vec<SourceFile> = (files.iter())
+    let mut packed: Vec<SourceFile> = (files.iter())
         .filter(|f| {
             !loose(&f.path)
                 && ps5_dump_forge_lz4::select_everything(&f.path, f.size, profile.as_ref())
@@ -208,6 +208,7 @@ pub(crate) fn prepare(
         })
         .cloned()
         .collect();
+    packed.retain(|f| !crate::lz4::keeps_launcher(tree.as_mut(), &f.path, ctx));
     let (n, loose_n) = (packed.len(), files.len() - packed.len());
     match (&req.pack_profile, &profile) {
         (Some(path), Some(p)) => ctx.log(format!(

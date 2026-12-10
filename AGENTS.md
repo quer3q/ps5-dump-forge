@@ -455,6 +455,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `Lz4Facts.index` (`ok`/`stale`/`damaged`/`missing`; `None` when packed, when the action is `Untouched`, or for an
   archive's index over 16 MiB) is that comparison. Edit's game facts, Build's summary and the CLI say a
   conversion refreshes it.
+- A root `.bin` with ELF or SELF magic (a second launcher, `tllr-boot.bin`) is never packed, a profile
+  notwithstanding (`fself::root_launcher`, issue #103): the console starts it from disk.
 - Packing strategy (by user decision one neutral name: which files are packed and which stay loose, shared by
   zstd and LZ4 Pack; zstd and LZ4 are only the pack formats; `docs/packing.md` the TOML keys): one built-in
   strategy (by user decision, D3; its name as logged and shown, `lz4::EVERYTHING`): **pack everything except system
