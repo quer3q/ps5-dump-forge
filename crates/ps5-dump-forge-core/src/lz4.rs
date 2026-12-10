@@ -935,6 +935,17 @@ fn read_profile(path: &std::path::Path) -> anyhow::Result<String> {
 /// The built-in packing strategy's name, as the logs give it.
 pub(crate) const EVERYTHING: &str = "pack everything except system files";
 
+/// Whether `path` is a root executable that stays loose whatever the rules say, said in the log.
+pub(crate) fn keeps_launcher(tree: &mut dyn SourceTree, path: &str, ctx: &Ctx) -> bool {
+    let keeps = crate::fself::root_launcher(tree, path);
+    if keeps {
+        ctx.log(format!(
+            "packing strategy: {path} stays loose: an executable the console starts from disk"
+        ));
+    }
+    keeps
+}
+
 /// The pack list in `records` order: a profile's rules (then its auto-loose sampling), else the built-in strategy.
 fn plan(
     tree: &mut dyn SourceTree,
@@ -966,6 +977,11 @@ fn plan(
             spec: ps5_dump_forge_lz4::select_everything(path, *size, profile.as_ref()),
         })
         .collect();
+    for f in &mut files {
+        if f.spec.is_some() && keeps_launcher(tree, &f.path, ctx) {
+            f.spec = None;
+        }
+    }
     let ruled: Vec<bool> = files.iter().map(|f| f.spec.is_some()).collect();
     if let Some(p) = &profile {
         auto_loose(tree, &mut files, req.lz4_level, &p.auto_loose, ctx)?;
