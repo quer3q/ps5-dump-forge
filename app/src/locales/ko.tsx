@@ -1244,6 +1244,12 @@ const ko: Messages = {
     installedGamesHint:
       "설치된 게임(/user/app)을 선택 창과 파일 탐색기에서 /data 옆에 표시해, 설치된 FPKG의 app.pkg를 빌드나 편집의 소스로 고를 수 있게 합니다. 읽기 전용: 그곳의 어떤 것도 바뀌거나 삭제되지 않습니다. 정품 게임은 읽을 수 없습니다.",
     languageHint: "직접 선택하기 전까지는 시스템 언어를 따릅니다.",
+    outputGroup: "출력",
+    outputDir: "기본 출력 폴더",
+    outputDirHint: "패키지가 여기에 저장됩니다. 비움: 연 게임의 폴더.",
+    outputDirNone: "게임 폴더와 같음",
+    outputDirChoose: "폴더 선택",
+    outputDirClear: "지우기",
     notificationsGroup: "PS5",
   },
   // JobList.tsx: a finished job's result

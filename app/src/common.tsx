@@ -19,12 +19,12 @@ import {
   type Lz4Facts,
 } from "./api";
 import { gameTitle, msg, num, useLang, useMessages } from "./i18n";
-import { basename, SEPARATORS, trimSep } from "./paths";
+import { basename, dirname, SEPARATORS, trimSep } from "./paths";
 import { nasName, nasPath } from "./peers";
 import { useCoverGlow } from "./glow";
 import { Icon, type IconName } from "./icons";
 import { useSavedNames } from "./useConnectState";
-import { getPrefs } from "./prefs";
+import { getPrefs, setPrefs } from "./prefs";
 import "./source-card.css";
 
 // Format names stay as they are in every language; only "Folder" is translated (kindLabel).
@@ -467,10 +467,16 @@ export async function pickSource(onPick: (path: string, isImage: boolean) => voi
     nas: true,
     nasExtensions: NAS_IMAGES,
     devices: true,
+    // The folder of the last game opened: a source picker that starts at the drives every time
+    // makes the user walk back to it.
+    start: getPrefs().lastSourceDir || undefined,
   });
   // ponytail: a folder named like an image (`game.exfat/`) reads as an image here; core's
   // inspect then says what it is.
-  if (p !== null) onPick(p, isImagePath(p));
+  if (p !== null) {
+    setPrefs({ lastSourceDir: dirname(p) });
+    onPick(p, isImagePath(p));
+  }
 }
 
 const isImagePath = (p: string): boolean => {

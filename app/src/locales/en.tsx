@@ -1297,6 +1297,12 @@ const en = {
     installedGamesHint:
       "Lists installed games (/user/app) beside /data in the pickers and the File explorer, so an installed FPKG's app.pkg can be a Build or Edit source. Read only: nothing there is changed or deleted. A retail game can't be read.",
     languageHint: "The system's languages until you choose one.",
+    outputGroup: "Output",
+    outputDir: "Default output folder",
+    outputDirHint: "Packages are saved here. Empty: the folder of the game you open.",
+    outputDirNone: "Same as the folder of the game",
+    outputDirChoose: "Choose folder",
+    outputDirClear: "Clear",
     notificationsGroup: "PS5",
   },
   // JobList.tsx: a finished job's result

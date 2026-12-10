@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { api, jobNotifications, runtimePlatform } from "./api";
+import { api, jobNotifications, pick, runtimePlatform } from "./api";
 import { CardHead } from "./common";
 import { getChoice, type Lang, LANGS, setLang, useMessages } from "./i18n";
 import type { Messages } from "./locales/en";
@@ -102,6 +102,8 @@ export function Settings(props: { shown: boolean }) {
 
       <NamingCard shown={props.shown} />
 
+      <OutputCard />
+
       <NotificationGroup shown={props.shown} />
 
       <section className="card settings-group" aria-labelledby="s-advanced">
@@ -165,6 +167,39 @@ export function Settings(props: { shown: boolean }) {
     </div>
   );
 }
+
+/** Build's default output folder: empty keeps the folder of the game opened. */
+function OutputCard() {
+  const S = useMessages().settings;
+  const prefs = usePrefs();
+  const choose = async () => {
+    const dir = await pick({ directory: true, title: S.outputDirChoose, start: prefs.defaultOutputDir || undefined, devices: true });
+    if (dir !== null) setPrefs({ defaultOutputDir: dir });
+  };
+  return (
+    <section className="card settings-group" aria-labelledby="s-output">
+      <CardHead icon="folder" title={S.outputGroup} id="s-output" />
+      <div className="settings-row">
+        <div className="settings-text">
+          <span className="settings-label">{S.outputDir}</span>
+          <span className="muted hint">{S.outputDirHint}</span>
+          <span className={`path settings-path ${prefs.defaultOutputDir ? "" : "muted"}`}>{prefs.defaultOutputDir || S.outputDirNone}</span>
+        </div>
+        <div className="settings-buttons">
+          <button className="small" onClick={() => void choose()}>
+            {S.outputDirChoose}
+          </button>
+          {prefs.defaultOutputDir !== "" && (
+            <button className="link" onClick={() => setPrefs({ defaultOutputDir: "" })}>
+              {S.outputDirClear}
+            </button>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 /** An invalid template says why and isn't saved. */
 function NamingCard(props: { shown: boolean }) {
   const t = useMessages().naming;

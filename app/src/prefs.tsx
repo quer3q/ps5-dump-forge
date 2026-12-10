@@ -19,10 +19,14 @@ export type Prefs = {
   replaceAmprEmu: boolean;
   /** PS5: list `/user/app` (installed games, read only) among the roots (issue #78). */
   installedGames: boolean;
+  /** Build's output folder: empty keeps the folder of the game opened. */
+  defaultOutputDir: string;
+  /** The folder of the last game opened, so a source picker starts there; empty starts at the drives. */
+  lastSourceDir: string;
 };
 
 const KEY = "forge.ui";
-const DEFAULTS: Prefs = { theme: "dark", scheme: "cobalt", railCollapsed: false, advancedOpen: false, replaceAmprEmu: true, installedGames: false };
+const DEFAULTS: Prefs = { theme: "dark", scheme: "cobalt", railCollapsed: false, advancedOpen: false, replaceAmprEmu: true, installedGames: false, defaultOutputDir: "", lastSourceDir: "" };
 
 function load(): Prefs {
   try {
@@ -34,6 +38,8 @@ function load(): Prefs {
       advancedOpen: v.advancedOpen === true,
       replaceAmprEmu: v.replaceAmprEmu !== false,
       installedGames: v.installedGames === true,
+      defaultOutputDir: typeof v.defaultOutputDir === "string" ? v.defaultOutputDir : "",
+      lastSourceDir: typeof v.lastSourceDir === "string" ? v.lastSourceDir : "",
     };
   } catch {
     return DEFAULTS;
