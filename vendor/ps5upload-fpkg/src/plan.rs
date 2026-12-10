@@ -319,6 +319,8 @@ fn post_order(dirs: &[DirNode], from: usize, out: &mut Vec<usize>) {
 /// files would pass it (Minecraft: 2043 records in one group). Sixteen starts per ublock keeps
 /// a group at about 130.
 pub const MAX_STARTS_PER_UBLOCK: u32 = 16;
+/// The same bound counting empty files: each opens a record too (its 16-byte step).
+const MAX_STARTS_WITH_EMPTY: u32 = 24;
 const UBLOCK: u64 = 0x4_0000;
 
 /// Plan the inner image and everything derived from it.
@@ -502,7 +504,7 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
     // its own, so the two cursors diverge as soon as a file is not a whole number of units.
     let mut cursor = 0u64;
     let mut on_disk = 0u64;
-    let mut starts = (0u64, 0u32); // (ublock, non-empty files started in it)
+    let mut starts = (0u64, 0u32, 0u32); // (ublock, non-empty files started in it, all files)
     let mut last_start: Option<u64> = None;
     for &fi in &afid_order {
         // A block record carries its start only to 16 bytes, so two files starting in one
@@ -519,8 +521,9 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
         }
         last_start = Some(cursor);
         if starts.0 != cursor / UBLOCK {
-            starts = (cursor / UBLOCK, 0);
+            starts = (cursor / UBLOCK, 0, 0);
         }
+        starts.2 += 1;
         if files[fi].size > 0 {
             starts.1 += 1;
         }
@@ -540,6 +543,11 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
             if next <= on_disk {
                 cursor = next;
             }
+        }
+        // A run of empty files adds no bytes to the image, so its extent grows with the gap.
+        if spread && starts.2 >= MAX_STARTS_WITH_EMPTY && cursor / UBLOCK == starts.0 {
+            cursor = cursor.next_multiple_of(UBLOCK);
+            on_disk = on_disk.max(cursor);
         }
     }
     let data_end = on_disk;
@@ -908,6 +916,19 @@ mod tests {
             assert_eq!(packed.files[fi].logical_offset, at);
             at += packed.files[fi].size;
         }
+    }
+
+    #[test]
+    fn a_run_of_empty_files_is_spread_too() {
+        let paths: Vec<String> = (0..1000).map(|i| format!("d/{i:04}")).collect();
+        let owned: Vec<(&str, u64)> = paths.iter().map(|p| (p.as_str(), 0)).collect();
+        let plan = build_with(&src(&owned), true).unwrap();
+        let mut per_ublock: BTreeMap<u64, u32> = BTreeMap::new();
+        for f in &plan.files {
+            assert!(f.logical_offset < plan.meta_base);
+            *per_ublock.entry(f.logical_offset / UBLOCK).or_default() += 1;
+        }
+        assert!(per_ublock.values().all(|&n| n <= MAX_STARTS_WITH_EMPTY));
     }
 
     /// PlayGo's placeholders come after the game's files, in chunk order, each on its own
