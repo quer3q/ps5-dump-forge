@@ -455,9 +455,15 @@ export function isWithin(path: string, dir: string): boolean {
   return p === d || (p.startsWith(d) && SEPARATORS.test(p[d.length] ?? ""));
 }
 
+let sourcePicked = false;
+
 /** A file click picks an image or archive (`isImage`), "Choose this folder" the folder shown. */
 export async function pickSource(onPick: (path: string, isImage: boolean) => void): Promise<void> {
   const t = msg().common;
+  // The folder of the last game opened, for the first source pick since the page loaded; after
+  // that the picker's own last folder.
+  const start = sourcePicked ? undefined : getPrefs().lastSourceDir || undefined;
+  sourcePicked = true;
   // A saved NAS or peer is a tab: no .pkg or archive there, core reads those from a local path only.
   const p = await pick({
     directory: false,
@@ -467,9 +473,7 @@ export async function pickSource(onPick: (path: string, isImage: boolean) => voi
     nas: true,
     nasExtensions: NAS_IMAGES,
     devices: true,
-    // The folder of the last game opened: a source picker that starts at the drives every time
-    // makes the user walk back to it.
-    start: getPrefs().lastSourceDir || undefined,
+    start,
   });
   // ponytail: a folder named like an image (`game.exfat/`) reads as an image here; core's
   // inspect then says what it is.
