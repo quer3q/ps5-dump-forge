@@ -1250,6 +1250,12 @@ const ja: Messages = {
     installedGamesHint:
       "インストール済みのゲーム (/user/app) を選択画面とファイルエクスプローラーで /data の横に表示し、インストール済み FPKG の app.pkg をビルドや編集のソースにできるようにします。読み取り専用で、そこでは何も変更・削除されません。製品版のゲームは読み取れません。",
     languageHint: "言語を選ぶまではシステムの言語を使います。",
+    outputGroup: "出力",
+    outputDir: "既定の出力フォルダー",
+    outputDirHint: "パッケージはここに保存されます。空欄: 開いたゲームのフォルダー。",
+    outputDirNone: "ゲームのフォルダーと同じ",
+    outputDirChoose: "フォルダーを選択",
+    outputDirClear: "クリア",
     notificationsGroup: "PS5",
   },
   // JobList.tsx: a finished job's result

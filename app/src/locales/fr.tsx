@@ -1285,6 +1285,12 @@ const fr: Messages = {
     installedGamesHint:
       "Affiche les jeux installés (/user/app) à côté de /data dans les sélecteurs et l'explorateur de fichiers, pour qu'un app.pkg de FPKG installé serve de source à Créer ou Modifier. Lecture seule : rien n'y est modifié ni supprimé. Un jeu du commerce ne peut pas être lu.",
     languageHint: "Les langues du système, jusqu’à ce que vous en choisissiez une.",
+    outputGroup: "Sortie",
+    outputDir: "Dossier de sortie par défaut",
+    outputDirHint: "Les paquets sont enregistrés ici. Vide : le dossier du jeu ouvert.",
+    outputDirNone: "Comme le dossier du jeu",
+    outputDirChoose: "Choisir un dossier",
+    outputDirClear: "Effacer",
     notificationsGroup: "PS5",
   },
   // JobList.tsx: a finished job's result

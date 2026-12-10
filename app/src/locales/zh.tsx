@@ -1229,6 +1229,12 @@ const zh: Messages = {
     installedGamesHint:
       "在选择器和文件浏览器中，于 /data 旁列出已安装的游戏（/user/app），以便将已安装 FPKG 的 app.pkg 选作构建或编辑的来源。只读：不会更改或删除其中任何内容。零售版游戏无法读取。",
     languageHint: "在你选择语言之前，使用系统语言。",
+    outputGroup: "输出",
+    outputDir: "默认输出文件夹",
+    outputDirHint: "软件包保存于此。留空: 打开游戏的文件夹。",
+    outputDirNone: "与游戏文件夹相同",
+    outputDirChoose: "选择文件夹",
+    outputDirClear: "清除",
     notificationsGroup: "PS5",
   },
   // JobList.tsx: a finished job's result

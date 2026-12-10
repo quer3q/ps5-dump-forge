@@ -1298,6 +1298,12 @@ const es: Messages = {
     installedGamesHint:
       "Muestra los juegos instalados (/user/app) junto a /data en los selectores y el explorador de archivos, para que el app.pkg de un FPKG instalado sirva de origen para crear o editar. Solo lectura: allí no se cambia ni se borra nada. Un juego comercial no se puede leer.",
     languageHint: "Los idiomas del sistema hasta que elijas uno.",
+    outputGroup: "Salida",
+    outputDir: "Carpeta de salida por defecto",
+    outputDirHint: "Los paquetes se guardan aquí. Vacío: la carpeta del juego que abras.",
+    outputDirNone: "Igual que la carpeta del juego",
+    outputDirChoose: "Elegir carpeta",
+    outputDirClear: "Quitar",
     notificationsGroup: "PS5",
   },
   // JobList.tsx: a finished job's result

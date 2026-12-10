@@ -1281,6 +1281,12 @@ const de: Messages = {
     installedGamesHint:
       "Zeigt installierte Spiele (/user/app) neben /data in den Auswahlfenstern und im Datei-Explorer, damit die app.pkg eines installierten FPKG als Quelle zum Erstellen oder Bearbeiten dienen kann. Nur lesend: dort wird nichts geändert oder gelöscht. Ein Retail-Spiel lässt sich nicht lesen.",
     languageHint: "Die Sprachen des Systems, bis Sie eine wählen.",
+    outputGroup: "Ausgabe",
+    outputDir: "Standard-Ausgabeordner",
+    outputDirHint: "Pakete werden hier gespeichert. Leer: der Ordner des geöffneten Spiels.",
+    outputDirNone: "Wie der Ordner des Spiels",
+    outputDirChoose: "Ordner wählen",
+    outputDirClear: "Entfernen",
     notificationsGroup: "PS5",
   },
   // JobList.tsx: a finished job's result

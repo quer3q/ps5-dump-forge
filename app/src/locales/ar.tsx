@@ -1388,6 +1388,12 @@ const ar: Messages = {
     installedGamesHint:
       "يعرض الألعاب المثبّتة (⁦/user/app⁩) بجانب ⁦/data⁩ في نوافذ الاختيار ومستكشف الملفات، ليصبح ملف ⁦app.pkg⁩ للعبة FPKG مثبّتة مصدرًا للبناء أو التعديل. للقراءة فقط: لا يُغيَّر ولا يُحذف شيء هناك. لا يمكن قراءة لعبة تجارية.",
     languageHint: "لغات النظام إلى أن تختار لغة.",
+    outputGroup: "الناتج",
+    outputDir: "مجلد الإخراج الافتراضي",
+    outputDirHint: "تُحفظ الحزم هنا. فارغ: مجلد اللعبة المفتوحة.",
+    outputDirNone: "مثل مجلد اللعبة",
+    outputDirChoose: "اختر مجلدًا",
+    outputDirClear: "مسح",
     notificationsGroup: "PS5",
   },
   // JobList.tsx: a finished job's result

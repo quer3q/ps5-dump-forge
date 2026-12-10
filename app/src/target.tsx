@@ -19,6 +19,7 @@ import {
 import { useConnectState } from "./useConnectState";
 import { msg, useMessages } from "./i18n";
 import { getNaming, render, subscribeNaming, template } from "./naming";
+import { getPrefs } from "./prefs";
 import type { Job } from "./jobs";
 
 const HOMEBREW = "/data/homebrew";
@@ -128,6 +129,14 @@ export function useOutput(
     const seq = ++outputSeq.current;
     setFailed(false);
     try {
+      // A default output folder that has been deleted or unmounted falls back to the source's,
+      // as if the setting were empty (only a local one is checked here).
+      const preferred = getPrefs().defaultOutputDir;
+      if (preferred && outDir.current === preferred && !isNetwork(preferred)) {
+        const free = await api.freeSpace(preferred).catch(() => 0);
+        if (seq !== outputSeq.current) return;
+        if (free === null) outDir.current = isNetwork(src) ? "" : dirname(src);
+      }
       if (outDir.current === HOMEBREW) {
         // free_space is null only where the folder is missing: then /data, so preflight finds the output's folder.
         const free = await api.freeSpace(HOMEBREW).catch(() => 0);
@@ -190,7 +199,10 @@ export function useOutput(
       lastNamed.current = null;
       // A source on another device: the user picks the output folder (core says so until then).
       // An installed game (PS5 /user/app) is read only: its output goes to /data/homebrew (#78).
-      outDir.current = isNetwork(src) ? "" : /^\/(mnt\/[^/]+\/)?user\/app(\/|$)/.test(src) ? HOMEBREW : dirname(src);
+      // The setting wins; empty keeps the folder of the game opened (or must be chosen for a
+      // source on another device, and goes to /data/homebrew for an installed game).
+      outDir.current =
+        getPrefs().defaultOutputDir || (isNetwork(src) ? "" : /^\/(mnt\/[^/]+\/)?user\/app(\/|$)/.test(src) ? HOMEBREW : dirname(src));
       setOutput("");
       setFailed(false);
       if (fmt) void refresh(src, fmt);

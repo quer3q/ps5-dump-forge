@@ -1310,6 +1310,12 @@ const ru: Messages = {
     installedGamesHint:
       "Показывает установленные игры (/user/app) рядом с /data в окнах выбора и в проводнике, чтобы app.pkg установленного FPKG можно было выбрать источником для сборки или правки. Только чтение: там ничего не меняется и не удаляется. Розничную игру прочитать нельзя.",
     languageHint: "Языки системы, пока вы не выберете язык.",
+    outputGroup: "Результат",
+    outputDir: "Папка результатов по умолчанию",
+    outputDirHint: "Пакеты сохраняются здесь. Пусто: папка открытой игры.",
+    outputDirNone: "Как папка игры",
+    outputDirChoose: "Выбрать папку",
+    outputDirClear: "Очистить",
     notificationsGroup: "PS5",
   },
   // JobList.tsx: a finished job's result
