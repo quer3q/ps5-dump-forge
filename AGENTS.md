@@ -1503,6 +1503,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   floor and no 1 MiB placeholder files (upstream's #1122; `BuildRequest::production` sets `playgo_placeholders`
   off). A game asking PlayGo about a chunk id the package lacks waits forever. ponytail: files aren't put back in
   their original chunks (fix15's hash-table remap), the source's chunk labels aren't carried.
+  Vendor patch 0029 (issue #105): each empty file opens a layout record too, so a compressed image also starts
+  a fresh ublock after 24 files of any size (non-empty files: 16); not yet seen on a console.
   A source without `eboot.bin` is built, not refused (vendor patch 0019; its content class: above).
   Vendor patch 0025: `*/saved/config/*/*.ini` left out, past level 2 the size class is level 3 (`attributePub` 4 +
   `kernel.appSizeInGib` 256..320; ponytail: not yet seen installing), and `warning:` log lines for a content ID off
