@@ -65,8 +65,9 @@ fn ensure_writable(bundle: &Path) -> Result<PathBuf, String> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .ok_or_else(|| format!("{} has no parent folder", bundle.display()))?;
+    let seq = NEXT_WORK_ID.fetch_add(1, Ordering::Relaxed);
     let probe = parent.join(format!(
-        ".ps5-dump-forge.write-probe-{}",
+        ".ps5-dump-forge.write-probe-{}-{seq}",
         std::process::id()
     ));
     let _ = fs::remove_file(&probe);
@@ -128,6 +129,7 @@ fn detach_dmg(mnt: &Path) {
     let ok = Command::new("/usr/bin/hdiutil")
         .arg("detach")
         .arg(mnt)
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -136,6 +138,7 @@ fn detach_dmg(mnt: &Path) {
         let _ = Command::new("/usr/bin/hdiutil")
             .args(["detach", "-force"])
             .arg(mnt)
+            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
@@ -144,6 +147,7 @@ fn detach_dmg(mnt: &Path) {
 
 fn run_checked(cmd: &mut Command, what: &str) -> Result<String, String> {
     let out = cmd
+        .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("{what} couldn't start: {e}"))?;
     if !out.status.success() {
@@ -317,7 +321,8 @@ fn swap_bundle(target_app: &Path, staged: &Path, guard: &mut WorkGuard) -> Resul
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or(APP_NAME);
-    let backup = parent.join(format!(".{name}.backup-{}", std::process::id()));
+    let seq = NEXT_WORK_ID.fetch_add(1, Ordering::Relaxed);
+    let backup = parent.join(format!(".{name}.backup-{}-{seq}", std::process::id()));
     let _ = fs::remove_dir_all(&backup);
 
     fs::rename(target_app, &backup)
@@ -630,6 +635,69 @@ mod tests {
             .filter_map(|e| e.ok().map(|e| e.file_name()))
             .collect();
         assert_eq!(leftovers, [OsStr::new(APP_NAME)]);
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn failed_swap_rolls_back_the_original_bundle() {
+        let root = std::env::temp_dir().join(format!(
+            "forge-mac-rollback-{}-{}",
+            std::process::id(),
+            NEXT_WORK_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let install_dir = root.join("Applications");
+        fs::create_dir_all(&install_dir).unwrap();
+
+        let installed = make_bundle(&install_dir, BUNDLE_ID, "0.6.3");
+        let missing_staged = install_dir.join(".missing-staged.app");
+        let mut guard = WorkGuard {
+            work_dir: root.join("work"),
+            mount_dir: None,
+            staged_app: Some(missing_staged.clone()),
+        };
+
+        let err = swap_bundle(&installed, &missing_staged, &mut guard).unwrap_err();
+        assert!(err.contains("couldn't place new app"), "{err}");
+        assert_eq!(
+            plist_value(
+                &installed.join("Contents/Info.plist"),
+                "CFBundleShortVersionString"
+            )
+            .unwrap(),
+            "0.6.3"
+        );
+        verify_app_bundle(&installed, "0.6.3").unwrap();
+        let leftovers: Vec<_> = fs::read_dir(&install_dir)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.file_name()))
+            .collect();
+        assert_eq!(leftovers, [OsStr::new(APP_NAME)]);
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn bundle_verification_rejects_wrong_version_and_tampered_signature() {
+        let root = std::env::temp_dir().join(format!(
+            "forge-mac-verify-{}-{}",
+            std::process::id(),
+            NEXT_WORK_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let app = make_bundle(&root, BUNDLE_ID, "0.6.4");
+        assert!(verify_app_bundle(&app, "0.6.4").is_ok());
+
+        let err = verify_app_bundle(&app, "0.6.5").unwrap_err();
+        assert!(err.contains("version 0.6.4, expected 0.6.5"), "{err}");
+
+        // Tamper with a signed resource/file inside the bundle without re-signing.
+        fs::write(app.join("Contents/MacOS/extra"), b"tamper").unwrap();
+        let err = verify_app_bundle(&app, "0.6.4").unwrap_err();
+        assert!(err.contains("verifying downloaded app signature"), "{err}");
 
         fs::remove_dir_all(&root).unwrap();
     }
