@@ -9,14 +9,17 @@ import { checkUpdate, UPDATE_TIMEOUT } from "./update";
 
 // One check per start, StrictMode's second mount included; any failure is no toast.
 let check: Promise<string | null> | null = null;
-// The PS5's page: Update reloads it into the new version; elsewhere the download opens.
+// The PS5's page reloads into the new version; a macOS app updates and restarts in place;
+// elsewhere the download opens in the browser.
 let reloads = false;
+let installs = false;
 function newer(): Promise<string | null> {
   check ??= api
     .updateTarget()
     .then(async (t) => {
       if (!t) return null;
       reloads = web && (await runtimePlatform()) === "ps5";
+      installs = !web && t.selfUpdate === true;
       return checkUpdate(t);
     })
     .catch(() => null);
@@ -51,14 +54,14 @@ export function UpdateToast() {
     setState({ step: "updating" });
     try {
       await api.startUpdate(version);
-      // The PS5's page reloads by itself; until then it stays "Updating".
-      if (!reloads) setState({ step: "opened" });
+      // The PS5 reloads by itself and the macOS app restarts into the new bundle.
+      if (!reloads && !installs) setState({ step: "opened" });
     } catch (e) {
       setState({ step: "failed", reason: e === UPDATE_TIMEOUT ? t.timeout(version) : errorText(e) });
     }
   };
   // Opening the download answers at once: its buttons just wait, no spinner.
-  const spinning = state.step === "updating" && reloads;
+  const spinning = state.step === "updating" && (reloads || installs);
   const busy = state.step === "updating";
   const title = spinning ? t.updating : state.step === "failed" ? t.failed(version) : t.available(version);
 
@@ -76,7 +79,7 @@ export function UpdateToast() {
           )}
           <span className="update-title">{title}</span>
         </div>
-        {spinning && <p className="muted">{t.updatingNote}</p>}
+        {spinning && <p className="muted">{installs ? t.installingNote : t.updatingNote}</p>}
         {state.step === "opened" && <p className="muted">{web ? t.downloadingCli : t.downloading}</p>}
         {state.step === "failed" && <p className="muted backend">{state.reason}</p>}
         {!spinning && (

@@ -15,6 +15,9 @@ use ps5_dump_forge_server::connect::{self, Connect};
 use ps5_dump_forge_server::payload;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
+#[cfg(target_os = "macos")]
+mod macos_updater;
+
 /// Emitted when a close or quit was held back (payload `{"peer": bool}`); the UI asks, then calls `quit_app`.
 const CLOSE_REQUESTED: &str = "close-requested";
 
@@ -35,6 +38,8 @@ struct AppState {
     running: Arc<AtomicI64>,
     /// Held while a job is admitted, so admitting and deciding to quit never interleave.
     quitting: Mutex<bool>,
+    /// True while an in-app update is downloading or installing.
+    updating: AtomicBool,
     /// The only paths `reveal` will show.
     outputs: Arc<Mutex<HashMap<JobId, PathBuf>>>,
     /// Started at setup, shut down at exit; `Err` says why it isn't running.
@@ -85,7 +90,7 @@ impl AppState {
     fn try_quit(&self) -> Result<(), QuitHeld> {
         let mut quitting = self.quitting();
         let peer = (self.peers_active)();
-        if peer || self.running.load(Ordering::SeqCst) > 0 {
+        if peer || self.running.load(Ordering::SeqCst) > 0 || self.updating.load(Ordering::SeqCst) {
             return Err(QuitHeld { peer });
         }
         *quitting = true;
@@ -498,13 +503,26 @@ async fn open_repo() -> Result<(), String> {
     open_url("https://github.com/quer3q/ps5-dump-forge")
 }
 
-/// The version and this build's release asset name (`{v}` the version), for `app/src/update.ts`.
+/// The version, this build's release asset name (`{v}` the version), and whether this build
+/// supports in-place self-update, for `app/src/update.ts` and `UpdateToast.tsx`.
 #[tauri::command]
-fn update_target() -> HashMap<&'static str, String> {
-    HashMap::from([
-        ("version", env!("CARGO_PKG_VERSION").to_string()),
-        ("asset", release_asset().to_string()),
-    ])
+fn update_target() -> serde_json::Value {
+    serde_json::json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "asset": release_asset(),
+        "selfUpdate": can_self_update(),
+    })
+}
+
+fn can_self_update() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos_updater::is_bundled_app()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
 }
 
 /// Only a plain `X.Y.Z` makes it into the URL.
@@ -522,6 +540,22 @@ async fn open_update(version: String) -> Result<(), String> {
         "https://github.com/quer3q/ps5-dump-forge/releases/download/v{version}/{}",
         release_asset().replace("{v}", &version)
     ))
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle, version: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        blocking(app, move |app, state| {
+            macos_updater::install(app, state, &version)
+        })
+        .await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, version);
+        Err("in-app updates are only supported on macOS".to_string())
+    }
 }
 
 fn release_asset() -> &'static str {
@@ -1247,6 +1281,7 @@ fn main() {
                 jobs: OnceLock::new(),
                 running: Arc::default(),
                 quitting: Mutex::new(false),
+                updating: AtomicBool::new(false),
                 outputs: Arc::default(),
                 connect,
                 peers_active,
@@ -1302,6 +1337,7 @@ fn main() {
             open_repo,
             update_target,
             open_update,
+            install_update,
             quit_app,
             connect_state,
             connect_pair,
@@ -1361,6 +1397,7 @@ mod tests {
             jobs: OnceLock::new(),
             running: Arc::default(),
             quitting: Mutex::new(false),
+            updating: AtomicBool::new(false),
             outputs: Arc::default(),
             connect: Err("not started".into()),
             peers_active: Arc::new(move || hook.load(Ordering::SeqCst)),

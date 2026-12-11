@@ -742,6 +742,7 @@ const zh: Messages = {
     later: "稍后",
     updating: "正在更新…",
     updatingNote: "正在下载新版本。此页面将自动重新加载为新版本。",
+    installingNote: "正在下载并安装新版本。PS5 Dump Forge 将自动重启。",
     downloading: "正在浏览器中打开下载：用下载的文件替换当前这份程序（Mac 上请将 .dmg 中的应用拖到“应用程序”）。",
     downloadingCli: "下载将在浏览器中打开：用下载的文件替换 ps5-dump-forge 命令行工具，或在运行它的电脑上执行 ps5-dump-forge update --install。",
     failed: (v) => `无法更新到 v${v}`,
