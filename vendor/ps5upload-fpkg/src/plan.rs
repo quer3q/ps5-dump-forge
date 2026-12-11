@@ -113,6 +113,8 @@ pub struct PlannedFile {
     /// An executable (SELF or ELF): `eboot.bin`, the `.prx`/`.sprx` modules. Set by
     /// [`Plan::mark_modules`], which reads the file's header.
     pub module: bool,
+    /// PlayGo chunk; 0 unless the build keeps the dump's own chunks.
+    pub chunk: u16,
 }
 
 impl Plan {
@@ -339,6 +341,17 @@ pub fn build_with(input: &[SourceFile], spread: bool) -> Result<Plan> {
 /// Like [`build_with`], keeping `empty_dirs` (source-relative paths) as directories with
 /// nothing in them.
 pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> Result<Plan> {
+    build_tree_chunked(input, empty_dirs, spread, &|_| 0)
+}
+
+/// Like [`build_tree`], with each file in chunk `chunk_of(path)`: afid order then lays the
+/// files out chunk by chunk (stable), the keystone in chunk 0 and first.
+pub fn build_tree_chunked(
+    input: &[SourceFile],
+    empty_dirs: &[String],
+    spread: bool,
+    chunk_of: &dyn Fn(&str) -> u16,
+) -> Result<Plan> {
     let mut files: Vec<PlannedFile> = input
         .iter()
         .map(|f| PlannedFile {
@@ -353,6 +366,7 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
             sce_sys: f.path.starts_with("sce_sys/"),
             generated: false,
             module: false,
+            chunk: chunk_of(&f.path),
         })
         .collect();
     if !files.iter().any(|f| f.path == KEYSTONE) {
@@ -368,6 +382,7 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
             sce_sys: true,
             generated: true,
             module: false,
+            chunk: 0,
         });
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -495,6 +510,12 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
     if !held.is_empty() {
         held.sort_by_key(|&fi| crate::playgo::placeholder_index(&files[fi].path));
         afid_order = game.into_iter().chain(held).collect();
+    }
+    if files.iter().any(|f| f.chunk != 0) {
+        for f in files.iter_mut().filter(|f| f.path == KEYSTONE) {
+            f.chunk = 0;
+        }
+        afid_order.sort_by_key(|&fi| files[fi].chunk);
     }
     for (afid, &fi) in afid_order.iter().enumerate() {
         files[fi].afid = afid as u32;
@@ -1088,6 +1109,41 @@ mod tests {
 mod afid_tests {
     use super::*;
     use crate::source::SourceFile;
+
+    /// The dump's chunks group afid order (stably, the keystone first); no chunk is `build_tree`.
+    #[test]
+    fn files_group_by_chunk() {
+        let files: Vec<SourceFile> = [KEYSTONE, "a", "b", "c", "d"]
+            .iter()
+            .map(|p| SourceFile {
+                path: (*p).to_string(),
+                size: if *p == KEYSTONE { KEYSTONE_LEN } else { 70_000 },
+            })
+            .collect();
+        let chunk_of = |p: &str| match p {
+            "a" => 2,
+            "b" | "d" => 1,
+            _ => 0,
+        };
+        let plan = build_tree_chunked(&files, &[], true, &chunk_of).unwrap();
+        let order: Vec<&str> = plan
+            .afid_order
+            .iter()
+            .map(|&fi| plan.files[fi].path.as_str())
+            .collect();
+        assert_eq!(order, [KEYSTONE, "c", "b", "d", "a"]);
+        let placed = |p: &Plan| {
+            p.afid_order
+                .iter()
+                .map(|&fi| (fi, p.files[fi].logical_offset, p.files[fi].on_disk_offset))
+                .collect::<Vec<_>>()
+        };
+        for spread in [false, true] {
+            let plain = build_tree(&files, &[], spread).unwrap();
+            let zero = build_tree_chunked(&files, &[], spread, &|_| 0).unwrap();
+            assert_eq!(placed(&plain), placed(&zero));
+        }
+    }
 
     /// An empty source directory stays a directory: Minecraft ships an empty `data/shaders`,
     /// and PSVIETHOA's working package keeps it.

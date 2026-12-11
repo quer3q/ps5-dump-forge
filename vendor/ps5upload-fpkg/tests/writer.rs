@@ -312,6 +312,216 @@ fn a_package_declares_the_chunks_its_game_asks_about() {
     assert_eq!(packaged_chunk_count(own.path(), "chunks-own-out"), 6);
 }
 
+/// Pre-patch pins (Task 0, PlayGo own layout): a dump without usable PlayGo tables builds the
+/// same package as before, byte for byte. (b) is the same dump with the fixture's tables, one
+/// of them cut.
+#[test]
+fn a_dump_without_usable_tables_builds_as_before() {
+    use sha2::{Digest, Sha256};
+    const PIN_PLAIN: &str = "2f91f294f88b068ab699c3c8f86710e0096246ec9dce3e27e91df032814e346c";
+    const PIN_BAD_FICM: &str = "8154e6de6e6ad15adfc7bb251ed36feb74d93831d29e084270efb504fd4dfc0c";
+    let build_sha = |name: &str, source: &Path| -> (String, Vec<String>) {
+        let out = TempDir::new(name);
+        let mut request = BuildRequest::production(source, out.path());
+        request.time = Some((1_700_000_000, 0));
+        let mut log = Vec::new();
+        let report = build::build(&request, &mut |l| log.push(l.to_string())).unwrap();
+        assert!(report.verify.ok(), "{}", report.verify);
+        let bytes = std::fs::read(&report.path).unwrap();
+        let sha = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        (sha, log)
+    };
+
+    let plain = TempDir::new("pins-plain");
+    write_tree(plain.path());
+    std::fs::write(plain.path().join("data/noise.bin"), noise(0, 500 * 1024)).unwrap();
+    let (plain_sha, _) = build_sha("pins-plain-out", plain.path());
+    eprintln!("PIN_PLAIN = {plain_sha}");
+    assert_eq!(plain_sha, PIN_PLAIN);
+
+    // Fixture tables are not vendored (D1): the test runs only with PS5UPLOAD_PLAYGO_MULTI set.
+    let Some(fixture) = std::env::var_os("PS5UPLOAD_PLAYGO_MULTI") else {
+        return;
+    };
+    let fixture = PathBuf::from(fixture);
+    let bad = TempDir::new("pins-bad-ficm");
+    write_tree(bad.path());
+    std::fs::write(bad.path().join("data/noise.bin"), noise(0, 500 * 1024)).unwrap();
+    let sce = bad.path().join("sce_sys");
+    for name in [
+        "playgo-chunk.dat",
+        "playgo-hash-table.dat",
+        "playgo-ficm.dat",
+    ] {
+        let mut data = std::fs::read(fixture.join(name)).unwrap();
+        if name == "playgo-ficm.dat" {
+            data.truncate(data.len() - 2);
+        }
+        std::fs::write(sce.join(name), data).unwrap();
+    }
+    let (bad_sha, log) = build_sha("pins-bad-ficm-out", bad.path());
+    eprintln!("PIN_BAD_FICM = {bad_sha}");
+    assert_eq!(bad_sha, PIN_BAD_FICM);
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("PlayGo: the game's own layout is not kept")),
+        "{log:?}"
+    );
+}
+
+/// A dump with valid PlayGo tables (Publishing Tools' output for a 3-chunk, 2-scenario game)
+/// keeps its chunks, labels, scenarios and file map, with PT's install records and SI members.
+#[test]
+fn a_dump_with_its_playgo_tables_keeps_its_layout() {
+    use ps5upload_fpkg::playgo::{OwnLayout, Scenario};
+    // Fixture tables are not vendored (D1): the test runs only with PS5UPLOAD_PLAYGO_MULTI set.
+    let Some(fixture) = std::env::var_os("PS5UPLOAD_PLAYGO_MULTI") else {
+        return;
+    };
+    let fixture = PathBuf::from(fixture);
+    const SCENARIOS: &str = r#"{
+  "scenarioCount": 2,
+  "scenarioDefaultId": 0,
+  "scenarioDefaultLanguage": "en-US",
+  "scenarios": [
+    { "id": 0, "type": "playmode", "en-US": { "title": "Story" } },
+    { "id": 1, "type": "playmode", "en-US": { "title": "Extra" } }
+  ],
+  "chunkSupportedLanguages": ["ja-JP", "en-US", "fr-FR", "de-DE"],
+  "chunkDefaultLanguage": "en-US"
+}
+"#;
+    let src = TempDir::new("own-layout");
+    write_tree(src.path());
+    for name in [
+        "playgo-chunk.dat",
+        "playgo-hash-table.dat",
+        "playgo-ficm.dat",
+    ] {
+        let mut data = std::fs::read(fixture.join(name)).unwrap();
+        if name == "playgo-chunk.dat" {
+            // The fixture's table names PPSA99999: made this game's, as a dump's own is.
+            data[0x47..0x50].copy_from_slice(&CONTENT_ID.as_bytes()[7..16]);
+        }
+        std::fs::write(src.path().join("sce_sys").join(name), data).unwrap();
+    }
+    std::fs::write(src.path().join("sce_sys/playgo-scenario.json"), SCENARIOS).unwrap();
+    for i in 0..6u64 {
+        std::fs::write(
+            src.path().join(format!("data{i}.bin")),
+            noise(i << 20, 200_000),
+        )
+        .unwrap();
+    }
+    let out = TempDir::new("own-layout-out");
+    let mut request = BuildRequest::production(src.path(), out.path());
+    request.time = Some((1_700_000_000, 0));
+    let mut log = Vec::new();
+    let report = build::build(&request, &mut |l| log.push(l.to_string())).unwrap();
+    assert!(report.verify.ok(), "{}", report.verify);
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("PlayGo: keeping the game's own layout: 3 chunks, 2 scenarios")),
+        "{log:?}"
+    );
+
+    let mut pkg = PkgFile::open(&report.path).unwrap();
+    let head = pkg.read_at(0, fih::HEADER_LEN).unwrap();
+    let parsed = fih::parse(&head).unwrap();
+    let container = cnt::read(&mut pkg, parsed.cnt_offset).unwrap();
+    let payload = |id: u32| container.payload(container.entry(id).unwrap()).to_vec();
+    let chunk_dat = payload(cnt::ids::PLAYGO_CHUNK);
+    let json = payload(cnt::ids::PLAYGO_SCENARIO_JSON);
+    let own = OwnLayout::read(
+        &chunk_dat,
+        &payload(cnt::ids::PLAYGO_HASH_TABLE),
+        &payload(cnt::ids::PLAYGO_FICM),
+        &json,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(own.chunk_count(), 3);
+    let scenario = |initial: u16, chunks: Vec<u16>, label: &[u8]| Scenario {
+        kind: 0x21,
+        initial,
+        chunks,
+        label: label.to_vec(),
+    };
+    assert_eq!(
+        own.scenarios,
+        [
+            scenario(1, vec![0, 2, 1], b"Scenario #0"),
+            scenario(2, vec![0, 1, 2], b"Scenario #1"),
+        ]
+    );
+    // Chunk records at table 0, their labels at table 2 (offset at 0x1C of each record).
+    let le32 = |at: usize| u32::from_le_bytes(chunk_dat[at..at + 4].try_into().unwrap()) as usize;
+    let (records, labels) = (le32(0xC0), le32(0xD0));
+    let label = |k: usize| {
+        let at = labels + le32(records + k * 0x20 + 0x1C);
+        let end = chunk_dat[at..].iter().position(|&b| b == 0).unwrap();
+        String::from_utf8(chunk_dat[at..at + end].to_vec()).unwrap()
+    };
+    assert_eq!(
+        (0..3).map(label).collect::<Vec<_>>(),
+        ["Chunk #0", "Voice JP EN", "Voice FR"]
+    );
+    for (path, k) in [
+        ("data0.bin", 1),
+        ("data1.bin", 2),
+        ("data2.bin", 2),
+        ("data3.bin", 0),
+        ("data4.bin", 0),
+        ("data5.bin", 0),
+        ("eboot.bin", 0),
+    ] {
+        assert_eq!(own.chunk_of(path), Some(k), "{path}");
+    }
+
+    let si = ps5upload_fpkg::si::read(&mut pkg).unwrap().unwrap();
+    let names: Vec<&str> = si.members.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "common/etc/naps_meta_18.dat".to_string(),
+            "common/etc/naps_meta_300.dat".into(),
+            "common/etc/naps_meta_301.dat".into(),
+            "common/etc/naps_meta_302.dat".into(),
+            "common/etc/naps_meta_308.dat".into(),
+            "common/etc/playgo-chunk.dat".into(),
+            format!("config/{CONTENT_ID}/playgo-chunk.crc"),
+            format!("config/{CONTENT_ID}/playgo-scenario.json"),
+        ]
+    );
+    let member = &si.members[1];
+    let meta_300 = pkg.read_at(member.offset, member.size as usize).unwrap();
+    let q = |i: usize| u64::from_le_bytes(meta_300[i * 8..i * 8 + 8].try_into().unwrap());
+    let records: Vec<(u64, u64, u64)> = (1..meta_300.len() / 24)
+        .map(|r| (q(r * 3), q(r * 3 + 1), q(r * 3 + 2)))
+        .collect();
+    assert_eq!(
+        records.iter().map(|r| r.0).collect::<Vec<_>>(),
+        [1, 2, 0x3E9]
+    );
+    let stored = outer_file(&report.path, "pfs_image.dat").len() as u64;
+    let mut spans: Vec<(u64, u64)> = records.iter().map(|r| (r.1, r.1 + r.2)).collect();
+    spans.sort();
+    for (i, (at, end)) in spans.iter().enumerate() {
+        assert!(at % 0x10000 == 0 && end % 0x10000 == 0 && at < end && *end <= stored);
+        assert!(i == 0 || spans[i - 1].1 <= *at, "{records:x?}");
+    }
+
+    let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(json["scenarioCount"], 2);
+    assert_eq!(
+        json["chunkSupportedLanguages"],
+        serde_json::json!(["ja-JP", "en-US", "fr-FR", "de-DE"])
+    );
+}
+
 /// A libSceAmpr game whose own `ampr_emu.index` is stale: the check of the folder says so (it
 /// matters for the folder used as it is), but the package leaves it out, so the build reports no
 /// warning about it.

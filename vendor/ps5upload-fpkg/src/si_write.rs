@@ -34,6 +34,80 @@ pub fn naps_meta_300(inner_size: u64) -> Vec<u8> {
     d
 }
 
+/// One record of the PlayGo install descriptor `naps_meta_300/301/302/308` (and the
+/// `pgpl`/`pgil`/`pgpi`/`pgpu` records of `naps_meta_18`): a chunk id and the stored range of the
+/// inner image its data occupies, `(id, offset, length)`.
+pub type PgRecord = (u64, u64, u64);
+
+/// The id of the descriptor's last record: the zeros after the data to the end of the stored image.
+pub const META_CHUNK: u64 = 0x3E9;
+
+/// `naps_meta_300/301/302/308` with a record per range: three `u64` (zero, zero, the first
+/// record's offset) and `(id, offset, length)` per record, little-endian (Publishing Tools 2.79's).
+pub fn naps_meta_300_records(records: &[PgRecord]) -> Vec<u8> {
+    let mut d = Vec::with_capacity(24 + records.len() * 24);
+    d.extend_from_slice(&0u64.to_le_bytes());
+    d.extend_from_slice(&0u64.to_le_bytes());
+    d.extend_from_slice(&records.first().map_or(0, |r| r.1).to_le_bytes());
+    for (id, at, len) in records {
+        d.extend_from_slice(&id.to_le_bytes());
+        d.extend_from_slice(&at.to_le_bytes());
+        d.extend_from_slice(&len.to_le_bytes());
+    }
+    d
+}
+
+/// The descriptor's records: one per chunk span `(chunk, first stored byte, end)` widened to whole
+/// 64 KiB units, in chunk order, then [`META_CHUNK`] from `tail_at` (unit-rounded down) to `image_len`.
+pub fn pg_records(spans: &[(u16, u64, u64)], tail_at: u64, image_len: u64) -> Vec<PgRecord> {
+    let mut out: Vec<PgRecord> = spans
+        .iter()
+        .map(|&(k, at, end)| {
+            let at = at / BLOCK * BLOCK;
+            let end = end.max(at + 1).next_multiple_of(BLOCK);
+            (u64::from(k), at, end - at)
+        })
+        .collect();
+    out.sort_by_key(|r| r.0);
+    let tail = (tail_at / BLOCK * BLOCK).min(image_len.saturating_sub(BLOCK));
+    out.push((META_CHUNK, tail, image_len - tail));
+    out
+}
+
+/// [`pg_records`] for a compressed image: each chunk past 0's stored bytes, and the first block
+/// past the data (the zeros', else the metadata's).
+pub fn kraken_pg_records(
+    image: &crate::kraken_image::KrakenImage,
+    plan: &crate::plan::Plan,
+) -> Vec<PgRecord> {
+    use crate::kraken_image::Owner;
+    let mut spans: std::collections::BTreeMap<u16, (u64, u64)> = Default::default();
+    let mut tail_at = image.image_len;
+    for b in &image.blocks {
+        match b.owner {
+            Owner::File(afid) => {
+                let k = plan.files[plan.afid_order[afid]].chunk;
+                if k > 0 {
+                    let e = spans.entry(k).or_insert((u64::MAX, 0));
+                    e.0 = e.0.min(b.stored_at);
+                    e.1 = e.1.max(b.stored_at + b.stored_len());
+                }
+            }
+            _ => tail_at = tail_at.min(b.stored_at),
+        }
+    }
+    let spans: Vec<(u16, u64, u64)> = spans.into_iter().map(|(k, (a, e))| (k, a, e)).collect();
+    pg_records(&spans, tail_at, image.image_len)
+}
+
+/// The SI member Publishing Tools 2.79 adds after the CRC table: the container's scenario entry.
+pub fn scenario_member(content_id: &str, json: &[u8]) -> (String, Vec<u8>) {
+    (
+        format!("config/{content_id}/playgo-scenario.json"),
+        json.to_vec(),
+    )
+}
+
 /// One record of the `naps_meta_18` TLV stream: the tag bytes reversed, a version byte,
 /// three zero bytes, a little-endian u64 length and the payload.
 fn tlv(out: &mut Vec<u8>, tag: &[u8; 4], payload: &[u8]) {
@@ -117,6 +191,7 @@ impl InnerDigests {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn naps_meta_18(
     inner_size: u64,
     digests: &InnerDigests,
@@ -125,6 +200,7 @@ pub fn naps_meta_18(
     data_end: u64,
     meta_base: u64,
     game_digest: &[u8; 32],
+    descriptor: &[u8],
 ) -> Result<Vec<u8>> {
     // The block map: one entry per file, then the data-region holes, then the metadata.
     // co, cs, ps, c0, c1, flag, owner (afid index for file blocks, `None` otherwise).
@@ -155,6 +231,7 @@ pub fn naps_meta_18(
         &blocks,
         meta_base,
         game_digest,
+        descriptor,
     )
 }
 
@@ -170,6 +247,7 @@ pub fn naps_meta_18_blocks(
     blocks: &[Block],
     meta_base: u64,
     game_digest: &[u8; 32],
+    descriptor: &[u8],
 ) -> Result<Vec<u8>> {
     let inner_size = mount_size;
     let inner_blocks = stored_size.div_ceil(BLOCK) as u32;
@@ -304,9 +382,8 @@ pub fn naps_meta_18_blocks(
     tlv(&mut out, b"obdg", &obdg);
 
     // The four descriptor records, then the 16-byte pad.
-    let descriptor = naps_meta_300(inner_size);
     for tag in [b"pgpl", b"pgil", b"pgpi", b"pgpu"] {
-        tlv(&mut out, tag, &descriptor);
+        tlv(&mut out, tag, descriptor);
     }
     let pad = (16 - out.len() % 16) % 16;
     tlv(&mut out, b"zero", &vec![0u8; pad]);
@@ -408,6 +485,46 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn meta_300_carries_the_inner_geometry() {
+        let m = naps_meta_300(5 * BLOCK);
+        assert_eq!(m.len(), 48);
+        let q = |i: usize| u64::from_le_bytes(m[i * 8..i * 8 + 8].try_into().unwrap());
+        assert_eq!(
+            (q(2), q(3), q(4), q(5)),
+            (4 * BLOCK, 0x3E9, 4 * BLOCK, BLOCK)
+        );
+    }
+
+    #[test]
+    fn meta_300_names_each_chunks_stored_range() {
+        // It Takes Two as Publishing Tools 2.79 built it.
+        let spans: Vec<(u16, u64, u64)> = (1..100u16)
+            .map(|k| {
+                let at = 0xa_2c34_0000 + u64::from(k - 1) * BLOCK;
+                (k, at, at + 0x123)
+            })
+            .rev()
+            .collect();
+        let m = naps_meta_300_records(&pg_records(&spans, 0xa_2c97_0000, 0xa_2c9d_0000));
+        assert_eq!(m.len(), 2424);
+        let q = |i: usize| u64::from_le_bytes(m[i * 8..i * 8 + 8].try_into().unwrap());
+        assert_eq!((q(0), q(1), q(2)), (0, 0, 0xa_2c34_0000));
+        assert_eq!((q(3), q(4), q(5)), (1, 0xa_2c34_0000, BLOCK));
+        assert_eq!((q(297), q(298), q(299)), (99, 0xa_2c96_0000, BLOCK));
+        assert_eq!(
+            (q(300), q(301), q(302)),
+            (META_CHUNK, 0xa_2c97_0000, 0x6_0000)
+        );
+        let m = naps_meta_300_records(&pg_records(&[], 0x5_0123, 0x9_0000));
+        assert_eq!(m.len(), 48);
+        let q = |i: usize| u64::from_le_bytes(m[i * 8..i * 8 + 8].try_into().unwrap());
+        assert_eq!(
+            (q(2), q(3), q(4), q(5)),
+            (0x5_0000, 0x3E9, 0x5_0000, 0x4_0000)
+        );
+    }
 
     #[test]
     fn zip_round_trips_through_a_member_scan() {

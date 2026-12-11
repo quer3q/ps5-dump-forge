@@ -495,6 +495,8 @@ pub struct Prepared {
     /// The PlayGo placeholders, served as zeros.
     placeholders: std::collections::HashSet<String>,
     playgo_chunks: u16,
+    /// The game's own PlayGo layout, kept (see [`crate::playgo::OwnLayout`]).
+    own_layout: Option<crate::playgo::OwnLayout>,
     param_sizes: package_limit::ParamSizes,
     required_fw: Option<package_limit::Firmware>,
     icon_png: Vec<u8>,
@@ -656,6 +658,54 @@ fn read_whole(path: &str) -> bool {
         || path == "sce_sys/icon0.dds"
         || cnt_write::PRESENTATION.iter().any(|(_, p, _)| *p == path)
         || cnt_write::PROTECTED.iter().any(|(_, p, _, _)| *p == path)
+}
+
+/// The own layout's placement lines, and a 1 MiB placeholder for each chunk past 0 no file with
+/// bytes maps to: the console treats a chunk with no data as not installed.
+fn own_placement(
+    own: &crate::playgo::OwnLayout,
+    files: &mut Vec<SourceFile>,
+    placeholder_paths: &mut std::collections::HashSet<String>,
+    progress: &mut dyn FnMut(&str),
+) {
+    let n = own.chunk_count();
+    let mut has_data = vec![false; usize::from(n)];
+    has_data[0] = true;
+    let mut unmapped = Vec::new();
+    for f in files.iter() {
+        match own.chunk_of(&f.path) {
+            Some(k) => has_data[usize::from(k)] |= f.size > 0,
+            None => unmapped.push(f.path.as_str()),
+        }
+    }
+    progress(&format!(
+        "PlayGo: keeping the game's own layout: {n} chunks, {} scenarios; {} of {} files placed from playgo-ficm.dat",
+        own.scenarios.len(),
+        files.len() - unmapped.len(),
+        files.len()
+    ));
+    if !unmapped.is_empty() {
+        let more = if unmapped.len() > 5 { ", ..." } else { "" };
+        progress(&format!(
+            "PlayGo: {} file(s) not in the game's file map went to chunk 0: {}{more}",
+            unmapped.len(),
+            unmapped[..unmapped.len().min(5)].join(", ")
+        ));
+    }
+    for path in crate::playgo::placeholders(n, &[]) {
+        let k = crate::playgo::placeholder_index(&path).unwrap_or(0);
+        if has_data[usize::from(k)] {
+            continue;
+        }
+        progress(&format!(
+            "PlayGo: chunk {k} has no data in this dump; it holds a 1 MiB placeholder"
+        ));
+        files.push(SourceFile {
+            path: path.clone(),
+            size: crate::playgo::PLACEHOLDER_LEN,
+        });
+        placeholder_paths.insert(path);
+    }
 }
 
 /// Work out a build from `tree` without writing anything: readiness, the effective
@@ -1050,22 +1100,13 @@ fn prepare_with(
     };
     let own_scenario = own("sce_sys/playgo-scenario.json");
     let own_chunks = own("sce_sys/playgo-chunk.dat");
+    let own_hashes = own("sce_sys/playgo-hash-table.dat");
+    let own_ficm = own("sce_sys/playgo-ficm.dat");
     let game_languages = cnt_write::game_languages(&own_scenario, &own_chunks, &param_json);
     progress(&languages_line(
         request.language.as_deref(),
         &game_languages,
     ));
-    extras.push(cnt_write::playgo_scenario_extra(
-        request.language.as_deref(),
-        &game_languages,
-    ));
-    // Every PlayGo chunk the game may ask about has to exist (see `playgo::chunks_for_game`), and
-    // a game declares at least `playgo::GAME_MIN_CHUNKS` (#1122).
-    let mut playgo_chunks = crate::playgo::chunks_for_request(
-        request.playgo_chunks,
-        &own_chunks,
-        files.iter().map(|f| f.path.as_str()),
-    );
     // Games ask PlayGo about the chunk ids their chunkdefs/titlechunks name (#87); one past the
     // highest is a floor too, in sce_sys/ or at the root, by dump.
     let mut named_file = |name: &str| {
@@ -1086,7 +1127,59 @@ fn prepare_with(
         &named_file("playgo-chunkdefs.xml"),
         &named_file("titlechunks.json"),
     );
-    if let Some(named) = named {
+    // The game's own layout (production's Kraken path only); anything unusable falls back whole.
+    let own_layout =
+        crate::playgo::OwnLayout::read(&own_chunks, &own_hashes, &own_ficm, &own_scenario)
+            .and_then(|own| {
+                let Some(own) = own else { return Ok(None) };
+                let n = own.chunk_count();
+                let pak =
+                    crate::playgo::unreal_pak_chunk_max(files.iter().map(|f| f.path.as_str()));
+                // Another game's tables would map none of this game's files.
+                let title = |id: &str| id.get(7..16).map(str::to_string);
+                if !request.kraken {
+                    Err("the build is not Kraken-compressed".to_string())
+                } else if title(&own.content_id).is_none()
+                    || title(&own.content_id) != title(&content_id)
+                {
+                    Err(format!("its playgo-chunk.dat is for {}", own.content_id))
+                } else if !files.iter().any(|f| own.chunk_of(&f.path).is_some()) {
+                    // Tables of another build of this game.
+                    Err("none of the game's files is in its file map".to_string())
+                } else if let Some(k) = pak.filter(|&k| k >= n) {
+                    Err(format!("an Unreal pak names chunk {k} of {n}"))
+                } else if let Some(k) = named.filter(|&k| k > u32::from(n)) {
+                    Err(format!("the game's files name {k} chunks of {n}"))
+                } else {
+                    Ok(Some(own))
+                }
+            })
+            .unwrap_or_else(|why| {
+                progress(&format!(
+                "PlayGo: the game's own layout is not kept ({why}); building the generated layout"
+            ));
+                None
+            });
+    extras.push(
+        match own_layout.as_ref().and_then(|o| o.scenario_json.clone()) {
+            Some(data) => cnt_write::ExtraEntry {
+                data,
+                ..cnt_write::playgo_scenario_extra(request.language.as_deref(), &game_languages)
+            },
+            None => cnt_write::playgo_scenario_extra(request.language.as_deref(), &game_languages),
+        },
+    );
+    // Every PlayGo chunk the game may ask about has to exist (see `playgo::chunks_for_game`), and
+    // a game declares at least `playgo::GAME_MIN_CHUNKS` (#1122).
+    let mut playgo_chunks = match &own_layout {
+        Some(own) => own.chunk_count(),
+        None => crate::playgo::chunks_for_request(
+            request.playgo_chunks,
+            &own_chunks,
+            files.iter().map(|f| f.path.as_str()),
+        ),
+    };
+    if let (Some(named), None) = (named, &own_layout) {
         let used = named.min(u32::from(crate::playgo::MAX_CHUNKS)) as u16;
         if used > playgo_chunks {
             playgo_chunks = used;
@@ -1100,7 +1193,7 @@ fn prepare_with(
             ));
         }
     }
-    if !request.playgo_placeholders {
+    if !request.playgo_placeholders && own_layout.is_none() {
         // `playgo::build` holds no more chunks than the data's 64 KiB units.
         let units = (files.iter().map(|f| f.size).sum::<u64>() / BLOCK).max(1);
         if u64::from(playgo_chunks) > units {
@@ -1114,8 +1207,8 @@ fn prepare_with(
     // the source; a source's own files of those names (an earlier build's) give way to them,
     // and are left out of a build without placeholders, which never lays them out as such.
     let mut placeholder_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let placeholders = playgo_chunks > 1 && request.playgo_placeholders;
-    if !request.playgo_placeholders || playgo_chunks > 1 {
+    let placeholders = playgo_chunks > 1 && request.playgo_placeholders && own_layout.is_none();
+    if !request.playgo_placeholders || playgo_chunks > 1 || own_layout.is_some() {
         let before = files.len();
         files.retain(|f| !crate::playgo::is_placeholder(&f.path));
         if files.len() != before {
@@ -1212,7 +1305,17 @@ fn prepare_with(
     enter(control, Stage::Plan);
     check_cancel(control)?;
     progress(&format!("planning {}", tree.describe()));
-    let mut plan = plan::build_tree(&files, &empty_dirs, request.kraken)?;
+    let mut plan = match &own_layout {
+        Some(own) => {
+            own_placement(own, &mut files, &mut placeholder_paths, &mut progress);
+            plan::build_tree_chunked(&files, &empty_dirs, request.kraken, &|p| {
+                own.chunk_of(p)
+                    .or(crate::playgo::placeholder_index(p))
+                    .unwrap_or(0)
+            })?
+        }
+        None => plan::build_tree(&files, &empty_dirs, request.kraken)?,
+    };
     // Another read per file, the files `Plan::mark_modules` would ask about (see
     // `PlannedFile::may_be_module`); every file counts as visited.
     let total = plan.files.len() as u64;
@@ -1316,6 +1419,7 @@ fn prepare_with(
         generated,
         placeholders: placeholder_paths,
         playgo_chunks,
+        own_layout,
         param_sizes,
         required_fw,
         icon_png,
@@ -1646,6 +1750,7 @@ fn write_mode(
                 icon_dds: prepared.icon_dds.clone(),
                 extras: &prepared.extras,
                 playgo_chunks: prepared.playgo_chunks,
+                playgo_own: prepared.own_layout.as_ref(),
                 kraken_spool: request
                     .kraken
                     .then(|| spool_for(out_path, request.env_overrides)),
@@ -1784,6 +1889,7 @@ fn write_mode(
                 plan.data_end,
                 plan.meta_base,
                 &game_digest,
+                &si_write::naps_meta_300(inner_size),
             )?;
             let meta_300 = si_write::naps_meta_300(inner_size);
             let outer_layout = outer_write::layout(inner_blocks, naps.len() as u64)?;
