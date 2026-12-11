@@ -376,13 +376,11 @@ pub fn download_asset_to_file(version: &str, asset: &str, dest: &Path) -> io::Re
     download_asset_to_file_from(RELEASES, version, asset, dest)
 }
 
-#[doc(hidden)]
-pub fn download_asset_to_file_from(
+fn prepare_release_asset(
     base: &str,
     version: &str,
     asset: &str,
-    dest: &Path,
-) -> io::Result<()> {
+) -> io::Result<(String, String, String)> {
     if !plain_version(version) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -390,13 +388,23 @@ pub fn download_asset_to_file_from(
         ));
     }
     let name = asset.replace("{v}", version);
-    let why = format!("couldn't download {name}");
     let sums_bytes = get(&format!("{base}/v{version}/SHA256SUMS"), MAX_JSON)
         .map_err(|e| context(&format!("couldn't download v{version}'s SHA256SUMS"), e))?;
     let sums = String::from_utf8_lossy(&sums_bytes);
-    let listed = expected_sum(&sums, &name)?;
-
+    let listed = expected_sum(&sums, &name)?.to_string();
     let url = format!("{base}/v{version}/{name}");
+    Ok((name, listed, url))
+}
+
+#[doc(hidden)]
+pub fn download_asset_to_file_from(
+    base: &str,
+    version: &str,
+    asset: &str,
+    dest: &Path,
+) -> io::Result<()> {
+    let (name, listed, url) = prepare_release_asset(base, version, asset)?;
+    let why = format!("couldn't download {name}");
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(APP_TIME))
         .https_only(url.starts_with("https://"))
@@ -472,7 +480,7 @@ pub fn download_asset_to_file_from(
         }
         file.sync_all()?;
         let digest = ctx.finish();
-        verify_digest(listed, &name, digest.as_ref())
+        verify_digest(&listed, &name, digest.as_ref())
     })();
     drop(file);
     if write_res.is_err() {
@@ -482,18 +490,11 @@ pub fn download_asset_to_file_from(
 }
 
 fn download_cli_from(base: &str, version: &str, asset: &str) -> io::Result<Vec<u8>> {
-    if !plain_version(version) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("{version:?} is not a release version (X.Y.Z)"),
-        ));
-    }
-    let name = asset.replace("{v}", version);
+    let (name, listed, url) = prepare_release_asset(base, version, asset)?;
     let why = format!("couldn't download {name}");
-    let sums = get(&format!("{base}/v{version}/SHA256SUMS"), MAX_JSON)
-        .map_err(|e| context(&format!("couldn't download v{version}'s SHA256SUMS"), e))?;
-    let bytes = get(&format!("{base}/v{version}/{name}"), MAX_CLI).map_err(|e| context(&why, e))?;
-    check_sum(&String::from_utf8_lossy(&sums), &name, &bytes)?;
+    let bytes = get(&url, MAX_CLI).map_err(|e| context(&why, e))?;
+    let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
+    verify_digest(&listed, &name, digest.as_ref())?;
     Ok(bytes)
 }
 
@@ -511,6 +512,7 @@ fn expected_sum<'a>(sums: &'a str, name: &str) -> io::Result<&'a str> {
     })
 }
 
+#[cfg(test)]
 fn check_sum(sums: &str, name: &str, bytes: &[u8]) -> io::Result<()> {
     let listed = expected_sum(sums, name)?;
     let digest = ring::digest::digest(&ring::digest::SHA256, bytes);
