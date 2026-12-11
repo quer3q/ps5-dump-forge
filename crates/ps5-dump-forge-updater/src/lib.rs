@@ -290,7 +290,9 @@ fn install_from(
 const LATEST: &str = "https://api.github.com/repos/quer3q/ps5-dump-forge/releases/latest";
 const MAX_JSON: u64 = 4 << 20;
 const MAX_CLI: u64 = 64 << 20;
+const MAX_APP: u64 = 256 << 20;
 const CLI_TIME: Duration = Duration::from_secs(120);
+const APP_TIME: Duration = Duration::from_secs(300);
 
 /// This build's CLI release asset (`{v}` the version); `None` where no release carries one.
 pub fn cli_asset() -> Option<&'static str> {
@@ -368,6 +370,117 @@ pub fn download_cli(version: &str, asset: &str) -> io::Result<Vec<u8>> {
     download_cli_from(RELEASES, version, asset)
 }
 
+/// Download a release asset (`asset` with `{v}` replaced by `version`) to `dest` and verify it
+/// against the release's SHA256SUMS.
+pub fn download_asset_to_file(version: &str, asset: &str, dest: &Path) -> io::Result<()> {
+    download_asset_to_file_from(RELEASES, version, asset, dest)
+}
+
+#[doc(hidden)]
+pub fn download_asset_to_file_from(
+    base: &str,
+    version: &str,
+    asset: &str,
+    dest: &Path,
+) -> io::Result<()> {
+    if !plain_version(version) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{version:?} is not a release version (X.Y.Z)"),
+        ));
+    }
+    let name = asset.replace("{v}", version);
+    let why = format!("couldn't download {name}");
+    let sums_bytes = get(&format!("{base}/v{version}/SHA256SUMS"), MAX_JSON)
+        .map_err(|e| context(&format!("couldn't download v{version}'s SHA256SUMS"), e))?;
+    let sums = String::from_utf8_lossy(&sums_bytes);
+    let listed = expected_sum(&sums, &name)?;
+
+    let url = format!("{base}/v{version}/{name}");
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(APP_TIME))
+        .https_only(url.starts_with("https://"))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let other = |e: &dyn std::fmt::Display| io::Error::other(e.to_string());
+    let reply = agent
+        .get(&url)
+        .header("Accept", "application/octet-stream, */*")
+        .call()
+        .map_err(|e| context(&why, other(&e)))?;
+    if reply.status() != 200 {
+        return Err(context(
+            &why,
+            other(&format!("the server answered {}", reply.status())),
+        ));
+    }
+    let content_len = reply
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    if let Some(len) = content_len
+        && len > MAX_APP
+    {
+        return Err(context(
+            &why,
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{len} bytes, over 256 MiB"),
+            ),
+        ));
+    }
+
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = no_follow(&mut options).open(dest)?;
+    let write_res = (|| -> io::Result<()> {
+        let mut body = reply.into_body().into_reader();
+        let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+        let mut buf = vec![0u8; 64 << 10];
+        let mut got = 0u64;
+        loop {
+            let n = match body.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(context(&why, e)),
+            };
+            got += n as u64;
+            if got > MAX_APP {
+                return Err(context(
+                    &why,
+                    io::Error::new(io::ErrorKind::InvalidData, "download exceeds 256 MiB"),
+                ));
+            }
+            ctx.update(&buf[..n]);
+            file.write_all(&buf[..n])?;
+        }
+        if let Some(expected_len) = content_len
+            && got != expected_len
+        {
+            return Err(context(
+                &why,
+                io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    format!("the download ended after {got} of {expected_len} bytes"),
+                ),
+            ));
+        }
+        file.sync_all()?;
+        let digest = ctx.finish();
+        verify_digest(listed, &name, digest.as_ref())
+    })();
+    drop(file);
+    if write_res.is_err() {
+        let _ = fs::remove_file(dest);
+    }
+    write_res
+}
+
 fn download_cli_from(base: &str, version: &str, asset: &str) -> io::Result<Vec<u8>> {
     if !plain_version(version) {
         return Err(io::Error::new(
@@ -384,20 +497,28 @@ fn download_cli_from(base: &str, version: &str, asset: &str) -> io::Result<Vec<u
     Ok(bytes)
 }
 
-fn check_sum(sums: &str, name: &str, bytes: &[u8]) -> io::Result<()> {
+fn expected_sum<'a>(sums: &'a str, name: &str) -> io::Result<&'a str> {
     let listed = sums.lines().find_map(|line| {
         let mut parts = line.split_whitespace();
         let hash = parts.next()?;
         (parts.next()?.trim_start_matches('*') == name && parts.next().is_none()).then_some(hash)
     });
-    let Some(listed) = listed else {
-        return Err(io::Error::new(
+    listed.ok_or_else(|| {
+        io::Error::new(
             io::ErrorKind::InvalidData,
             format!("SHA256SUMS doesn't list {name}"),
-        ));
-    };
+        )
+    })
+}
+
+fn check_sum(sums: &str, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let listed = expected_sum(sums, name)?;
     let digest = ring::digest::digest(&ring::digest::SHA256, bytes);
-    let hex: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    verify_digest(listed, name, digest.as_ref())
+}
+
+fn verify_digest(listed: &str, name: &str, digest: &[u8]) -> io::Result<()> {
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     if !listed.eq_ignore_ascii_case(&hex) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -683,5 +804,60 @@ mod tests {
             "no SHA256SUMS"
         );
         assert!(check_sum(&format!("{hex} *a.exe"), "a.exe", &cli).is_ok());
+    }
+
+    #[test]
+    fn an_asset_file_is_saved_only_when_complete_and_sha256_matches() {
+        let payload = b"DMG payload bytes".repeat(4096);
+        let hex: String = ring::digest::digest(&ring::digest::SHA256, &payload)
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let sums = format!(
+            "{hex}  ps5-dump-forge-1.2.3-macos-arm64.dmg\n{}  ps5-dump-forge-1.2.4-macos-arm64.dmg\n{hex}  ps5-dump-forge-1.2.5-macos-arm64.dmg\n",
+            "0".repeat(64)
+        );
+        let body_ok = payload.clone();
+        let body_cut = payload[..100].to_vec();
+        let full_len = payload.len();
+        let (base, _) = serve(move |path| {
+            match path {
+            "/releases/v1.2.3/SHA256SUMS"
+            | "/releases/v1.2.4/SHA256SUMS"
+            | "/releases/v1.2.5/SHA256SUMS" => ok(sums.as_bytes(), sums.len()),
+            "/releases/v1.2.3/ps5-dump-forge-1.2.3-macos-arm64.dmg" => {
+                b"HTTP/1.1 302 Found\r\nLocation: /assets/dmg\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+            }
+            "/assets/dmg" => ok(&body_ok, full_len),
+            "/releases/v1.2.4/ps5-dump-forge-1.2.4-macos-arm64.dmg" => ok(&body_ok, full_len),
+            "/releases/v1.2.5/ps5-dump-forge-1.2.5-macos-arm64.dmg" => ok(&body_cut, full_len),
+            _ => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+        }
+        });
+
+        let dir = temp_dir("file-asset");
+        let asset = "ps5-dump-forge-{v}-macos-arm64.dmg";
+        let ok_dest = dir.join("ok.dmg");
+        download_asset_to_file_from(&base, "1.2.3", asset, &ok_dest).unwrap();
+        assert_eq!(fs::read(&ok_dest).unwrap(), payload);
+
+        let bad_sum = dir.join("bad-sum.dmg");
+        let e = download_asset_to_file_from(&base, "1.2.4", asset, &bad_sum).unwrap_err();
+        assert!(e.to_string().contains("doesn't match"), "{e}");
+        assert!(!bad_sum.exists(), "partial/bad file must be removed");
+
+        let cut = dir.join("cut.dmg");
+        let e = download_asset_to_file_from(&base, "1.2.5", asset, &cut).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::UnexpectedEof, "{e}");
+        assert!(!cut.exists(), "truncated file must be removed");
+
+        let unlisted = dir.join("unlisted.dmg");
+        let e =
+            download_asset_to_file_from(&base, "1.2.3", "other-{v}.dmg", &unlisted).unwrap_err();
+        assert!(e.to_string().contains("doesn't list"), "{e}");
+        assert!(!unlisted.exists());
+
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

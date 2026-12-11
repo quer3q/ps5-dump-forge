@@ -790,6 +790,7 @@ const it: Messages = {
     later: "Più tardi",
     updating: "Aggiornamento…",
     updatingNote: "La nuova versione è in download. Questa pagina si ricaricherà da sola con la nuova versione.",
+    installingNote: "La nuova versione è in download e installazione. PS5 Dump Forge si riavvierà da solo.",
     downloading: "Il download si apre nel browser: sostituisci questa copia con il file scaricato (su Mac, trascina l'app dal .dmg in Applicazioni).",
     downloadingCli: "Il download si apre nel browser: sostituisci la CLI di ps5-dump-forge con il file scaricato oppure esegui ps5-dump-forge update --install sul computer su cui è in esecuzione.",
     failed: (v) => `Impossibile aggiornare alla v${v}`,

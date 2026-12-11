@@ -800,6 +800,7 @@ const en = {
     later: "Later",
     updating: "Updating…",
     updatingNote: "The new version is downloading. This page reloads into it by itself.",
+    installingNote: "The new version is downloading and installing. PS5 Dump Forge will restart by itself.",
     downloading: "The download is opening in your browser: replace this copy with the downloaded file (on a Mac, drag the app from the .dmg to Applications).",
     downloadingCli: "The download is opening in your browser: replace the ps5-dump-forge CLI with the downloaded file, or run ps5-dump-forge update --install on the computer running it.",
     failed: (v: string) => `Couldn't update to v${v}`,

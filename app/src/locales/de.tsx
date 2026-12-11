@@ -785,6 +785,7 @@ const de: Messages = {
     later: "Später",
     updating: "Wird aktualisiert…",
     updatingNote: "Die neue Version wird heruntergeladen. Diese Seite lädt sie danach von selbst neu.",
+    installingNote: "Die neue Version wird heruntergeladen und installiert. PS5 Dump Forge startet anschließend selbst neu.",
     downloading: "Der Download öffnet sich im Browser: Ersetzen Sie diese Kopie durch die heruntergeladene Datei (auf dem Mac ziehen Sie die App aus der .dmg in „Programme“).",
     downloadingCli: "Der Download öffnet sich im Browser: Ersetzen Sie die ps5-dump-forge-CLI durch die heruntergeladene Datei oder führen Sie ps5-dump-forge update --install auf dem Computer aus, auf dem sie läuft.",
     failed: (v) => `Aktualisierung auf v${v} fehlgeschlagen`,

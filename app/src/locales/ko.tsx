@@ -757,6 +757,7 @@ const ko: Messages = {
     later: "나중에",
     updating: "업데이트 중…",
     updatingNote: "새 버전을 다운로드하는 중입니다. 이 페이지가 자동으로 새 버전으로 다시 로드됩니다.",
+    installingNote: "새 버전을 다운로드하여 설치하는 중입니다. PS5 Dump Forge가 자동으로 다시 시작됩니다.",
     downloading: "브라우저에서 다운로드가 열리면 받은 파일로 이 사본을 교체하세요(Mac에서는 .dmg의 앱을 응용 프로그램 폴더로 드래그하세요).",
     downloadingCli: "브라우저에서 다운로드가 열립니다. ps5-dump-forge CLI를 받은 파일로 바꾸거나, 실행 중인 컴퓨터에서 ps5-dump-forge update --install을 실행하세요.",
     failed: (v) => `v${v}(으)로 업데이트하지 못했습니다`,

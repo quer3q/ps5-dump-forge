@@ -73,8 +73,8 @@ export interface Transport {
   notifications(): Promise<boolean | null>;
   setNotifications(on: boolean): Promise<boolean | null>;
   /** Null when this build gets no updates. */
-  updateTarget(): Promise<{ version: string; asset: string } | null>;
-  /** PS5: elfldr loads it and the page reloads once the new server answers; the app opens the download in the browser. */
+  updateTarget(): Promise<{ version: string; asset: string; selfUpdate?: boolean } | null>;
+  /** PS5: elfldr loads it and the page reloads once the new server answers; macOS app: downloads, installs, and restarts; elsewhere opens the download in the browser. */
   startUpdate(version: string): Promise<void>;
   /** `over`: the pointer (CSS pixels) while dragged over, null when they leave or drop. */
   onDrop(f: (d: DropEvent) => void, over?: (at: { x: number; y: number } | null) => void): Unlisten;

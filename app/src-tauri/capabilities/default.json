@@ -28,6 +28,7 @@
     "allow-open-repo",
     "allow-update-target",
     "allow-open-update",
+    "allow-install-update",
     "allow-quit-app",
     "allow-connect-state",
     "allow-connect-pair",

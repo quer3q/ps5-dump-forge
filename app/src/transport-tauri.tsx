@@ -49,6 +49,8 @@ function onDrop(f: (d: DropEvent) => void, over?: (at: { x: number; y: number } 
   };
 }
 
+let selfUpdates = false;
+
 export const transport: Transport = {
   web: false,
   call: (cmd, args) => invoke(cmd, args),
@@ -64,8 +66,12 @@ export const transport: Transport = {
   platform: () => Promise.resolve("host"),
   notifications: () => Promise.resolve(null),
   setNotifications: () => Promise.resolve(null),
-  updateTarget: () => invoke("update_target"),
-  startUpdate: (version) => invoke("open_update", { version }),
+  updateTarget: async () => {
+    const t = await invoke<{ version: string; asset: string; selfUpdate?: boolean }>("update_target");
+    selfUpdates = t.selfUpdate === true;
+    return t;
+  },
+  startUpdate: (version) => invoke(selfUpdates ? "install_update" : "open_update", { version }),
   onDrop,
   // A drop here is a host path: an `add` takes it as it is.
   stage: () => Promise.reject("Uploads are for the web page only."),
