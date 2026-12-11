@@ -140,9 +140,12 @@ fn fetch(
     }
 }
 
-/// The path of `url` without its query, lower-cased.
+/// The path of `url` without its query, lower-cased; a file's path as it is (`#` is a name there).
 fn url_path(url: &str) -> String {
-    let path = url.split(['?', '#']).next().unwrap_or("");
+    let path = match url.contains("://") {
+        true => url.split(['?', '#']).next().unwrap_or(""),
+        false => url,
+    };
     path.to_ascii_lowercase()
 }
 
@@ -227,7 +230,7 @@ fn manifest_for(xml: &str, content_id: &str, version: &str) -> anyhow::Result<St
         None if found.is_some() => bail!("the version XML names no manifest_url for {version}"),
         None => bail!(
             "Sony's version XML offers {} but not this game's version {version}: give the \
-             manifest's or the _sc.pkg's URL for {version}",
+             manifest's or the _sc.pkg's URL or file for {version}",
             if offered.is_empty() {
                 "no version".to_string()
             } else {
@@ -273,9 +276,46 @@ fn piece_of(manifest: &[u8]) -> anyhow::Result<(String, u64, String)> {
     Ok((url, size, hash))
 }
 
+/// Fetched for http(s); else, only for the user's own value (`file_ok`), a file on this device.
+fn read_given(
+    given: &str,
+    file_ok: bool,
+    max: u64,
+    ctx: &Ctx,
+    progress: &mut dyn FnMut(u64, u64),
+) -> anyhow::Result<Vec<u8>> {
+    let lower = given.to_ascii_lowercase();
+    // A game's own versionFileUri never names a file here.
+    if !file_ok || lower.starts_with("http://") || lower.starts_with("https://") {
+        return fetch(given, max, ctx, progress);
+    }
+    let path = std::path::Path::new(given);
+    if crate::remote::is_remote(path) {
+        bail!("{given}: the metadata file must be on this device");
+    }
+    let meta = std::fs::metadata(path).with_context(|| format!("couldn't read {given}"))?;
+    if !meta.is_file() {
+        bail!("{given} is not a file");
+    }
+    if meta.len() > max {
+        bail!("{given} is {} bytes, over the {max} taken", meta.len());
+    }
+    // Bounded as read: the file may grow after the check above.
+    let mut body = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, max + 1), &mut body))
+        .with_context(|| format!("couldn't read {given}"))?;
+    if body.len() as u64 > max {
+        bail!("{given} is over the {max} bytes taken");
+    }
+    progress(body.len() as u64, body.len() as u64);
+    Ok(body)
+}
+
 /// The metadata piece for `url`: a piece itself, or found through a version XML or a manifest.
 fn download(
     url: &str,
+    file_ok: bool,
     content_id: &str,
     version: &str,
     ctx: &Ctx,
@@ -286,7 +326,7 @@ fn download(
     let mut expected: Option<(u64, String)> = None;
     if !url_path(&url).ends_with("_sc.pkg") {
         ctx.log(format!("metadata: reading {url}"));
-        let mut doc = fetch(&url, MAX_DOC, ctx, &mut quiet)?;
+        let mut doc = read_given(&url, file_ok, MAX_DOC, ctx, &mut quiet)?;
         let text = String::from_utf8_lossy(&doc);
         if text
             .trim_start_matches('\u{feff}')
@@ -301,13 +341,17 @@ fn download(
         url = piece;
         expected = Some((size, hash));
     }
-    ctx.log(format!(
-        "metadata: downloading the metadata piece only: {url}"
-    ));
     ctx.progress(stage, 0, expected.as_ref().map_or(1, |e| e.0));
-    let body = fetch(&url, MAX_PIECE, ctx, &mut |got, total| {
-        ctx.progress(stage, got, total.max(got));
-    })?;
+    let mut report = |got: u64, total: u64| ctx.progress(stage, got, total.max(got));
+    let body = if expected.is_none() {
+        ctx.log(format!("metadata: reading the metadata piece: {url}"));
+        read_given(&url, file_ok, MAX_PIECE, ctx, &mut report)?
+    } else {
+        ctx.log(format!(
+            "metadata: downloading the metadata piece only: {url}"
+        ));
+        fetch(&url, MAX_PIECE, ctx, &mut report)?
+    };
     if let Some((size, hash)) = expected {
         let got = Sha256::digest(&body);
         let got: String = got.iter().map(|b| format!("{b:02x}")).collect();
@@ -335,7 +379,7 @@ struct Record {
 fn records(piece: Vec<u8>, content_id: &str) -> anyhow::Result<(Vec<Record>, Vec<String>)> {
     use ps5upload_fpkg::cnt::{Cnt, ids};
     if !piece.starts_with(b"\x7FCNT") || piece.len() < 0x14 {
-        bail!("the downloaded _sc.pkg does not start with a CNT header");
+        bail!("the _sc.pkg does not start with a CNT header");
     }
     // The parser holds every entry the header declares: bounded as a package's container is.
     let count = u32::from_be_bytes(piece[0x10..0x14].try_into().unwrap_or_default()) as usize;
@@ -482,16 +526,16 @@ fn changes(
     let bytes = tree.read(PARAM_JSON)?;
     let json = parse_object(&bytes).with_context(|| format!("{PARAM_JSON} does not read"))?;
     let local = Local { json };
-    let url = match options
+    let given = options
         .url
         .as_deref()
         .map(str::trim)
-        .filter(|u| !u.is_empty())
-    {
+        .filter(|u| !u.is_empty());
+    let url = match given {
         Some(url) => url.to_string(),
         None => match local.text("versionFileUri") {
             "" => bail!(
-                "param.json names no versionFileUri: give the URL of the game's version XML, \
+                "param.json names no versionFileUri: give the URL or file of the game's version XML, \
                  manifest or _sc.pkg"
             ),
             uri => uri.to_string(),
@@ -503,7 +547,14 @@ fn changes(
         local.text("titleId"),
         local.text("contentId")
     ));
-    let piece = download(&url, local.text("contentId"), &version, ctx, stage)?;
+    let piece = download(
+        &url,
+        given.is_some(),
+        local.text("contentId"),
+        &version,
+        ctx,
+        stage,
+    )?;
     let (mut restore, left) = records(piece, local.text("contentId"))?;
     let Some(param) = restore.iter_mut().find(|r| r.name == "param.json") else {
         bail!("the metadata piece has no param.json, so it can't be checked against this game");

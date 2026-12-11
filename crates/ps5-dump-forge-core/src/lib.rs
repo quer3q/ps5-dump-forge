@@ -178,7 +178,8 @@ impl std::fmt::Debug for ArchivePassword {
 /// A metadata recovery's options ([`ConvertRequest::recover_metadata`]).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MetadataRecovery {
-    /// The game's version XML, its manifest or the `_sc.pkg` piece itself; `None` (or empty):
+    /// The game's version XML, its manifest or the `_sc.pkg` piece itself, as a URL or a file on
+    /// this device; `None` (or empty):
     /// `param.json`'s `versionFileUri`.
     #[serde(default)]
     pub url: Option<String>,

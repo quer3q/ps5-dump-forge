@@ -720,8 +720,6 @@ function Log({ lines, name }: { lines: string[]; name: string }) {
   }, [said]);
   const copy = async () => setSaid((await copyText(visible.join("\n"))) ? L.copied : L.copyFailed);
   const save = () => {
-    // The Tauri webview doesn't download a link: copy there instead.
-    if (!web) return void copy();
     const url = URL.createObjectURL(new Blob([visible.join("\n") + "\n"], { type: "text/plain" }));
     const a = document.createElement("a");
     a.href = url;
@@ -756,10 +754,13 @@ function Log({ lines, name }: { lines: string[]; name: string }) {
           <Icon name="file" />
           {L.copy}
         </button>
-        <button type="button" className="small" onClick={save} disabled={visible.length === 0} title={web ? undefined : L.copy}>
-          <Icon name="download" />
-          {L.save}
-        </button>
+        {/* The Tauri webview can't download a link. */}
+        {web && (
+          <button type="button" className="small" onClick={save} disabled={visible.length === 0}>
+            <Icon name="download" />
+            {L.save}
+          </button>
+        )}
         <button type="button" className="small" onClick={clear} disabled={shown.length === 0}>
           <Icon name="x" />
           {L.clear}

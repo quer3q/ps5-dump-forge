@@ -101,8 +101,11 @@ pub(crate) fn source_findings(
     // ponytail: readiness scans eboot.bin for libSceAmpr (up to ~80 MiB, not cancellable); `prepare` reuses the answer.
     let readiness = source::readiness(tree);
     for c in &readiness.checks {
-        let mark = if c.ok { "ok" } else { "warning" };
-        notes.push(format!("readiness [{mark}] {}: {}", c.name, c.detail));
+        notes.push(if c.ok {
+            format!("readiness [ok] {}: {}", c.name, c.detail)
+        } else {
+            format!("readiness [warning] not met: {} ({})", c.name, c.detail)
+        });
     }
     if let Some(c) = readiness
         .checks

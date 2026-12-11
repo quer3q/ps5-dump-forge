@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { prettyBytes, type MetadataFile } from "../api";
+import { pick, prettyBytes, type MetadataFile } from "../api";
 import type { SummaryLine } from "../build/steps";
-import { isNas, isPeer, Modal, openOverlay } from "../common";
+import { dirname, isNas, isPeer, Modal, openOverlay } from "../common";
 import { editRequest } from "../EditApply";
 import { useMessages } from "../i18n";
 import { Icon } from "../icons";
@@ -17,6 +17,7 @@ export function Metadata(p: ToolProps) {
   const source = p.source;
   const [files, setFiles] = useState<MetadataFile[] | null>(null);
   const [chosen, setChosen] = useState<string[]>([]);
+  const [url, setUrl] = useState("");
   const [keepRuntime, setKeepRuntime] = useState(true);
   const [restored, setRestored] = useState(false);
   const run = useToolJob(p.dispatch, (report) => {
@@ -45,12 +46,19 @@ export function Metadata(p: ToolProps) {
     kind &&
     run.start({
       ...(more.preview ? readRequest(source, p.password, { output: source }) : editRequest(source, kind, [], false)),
-      recover_metadata: { url: null, original_runtime: !keepRuntime, ...more },
+      recover_metadata: { url: url.trim() || null, original_runtime: !keepRuntime, ...more },
     });
   const restore = async () => {
     const was = revision;
     if ((await confirmRestore(picked.length, kind === "folder")) && was === latest.current) request({ only: picked.map((f) => f.path) });
   };
+  // The old preview is for another link.
+  const change = (v: string) => {
+    setUrl(v);
+    setFiles(null);
+  };
+  const link = url.trim();
+  const localPkg = /_sc\.pkg$/i.test(link) && !/^https?:\/\//i.test(link);
   const bytes = (n: number | null) => (n === null ? "—" : prettyBytes(n));
   const reason = !source
     ? t.pickFirst
@@ -124,6 +132,30 @@ export function Metadata(p: ToolProps) {
             </ul>
           )}
           <div className="field">
+            <label htmlFor="wb-meta-link">{t.link}</label>
+            <div className="row">
+              <input
+                type="text"
+                id="wb-meta-link"
+                className="grow"
+                value={url}
+                placeholder={t.linkPlaceholder}
+                disabled={run.running}
+                onChange={(e) => change(e.target.value)}
+              />
+              <button
+                type="button"
+                className="small"
+                disabled={run.running}
+                onClick={async () => {
+                  const path = await pick({ directory: false, title: t.pickTitle, extensions: ["xml", "json", "pkg"], start: dirname(source) });
+                  if (path !== null) change(path);
+                }}
+              >
+                <Icon name="file" />
+                {messages.common.pickButton}
+              </button>
+            </div>
             <label className="wb-check">
               <input
                 type="checkbox"
@@ -146,7 +178,7 @@ export function Metadata(p: ToolProps) {
       )}
       <ClosingCard
         lines={lines}
-        space={source ? t.needsInternet : undefined}
+        space={source && !localPkg ? t.needsInternet : undefined}
         reason={reason}
         run={{ ...run, label: t.running, failed: t.failed }}
         left={

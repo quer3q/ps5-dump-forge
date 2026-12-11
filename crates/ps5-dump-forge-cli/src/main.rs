@@ -32,7 +32,7 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
        ps5-dump-forge edit <image> [--add <from>:<to>]... [--delete <path>]...
                          [--rename <from>:<to>]... [--mkdir <path>]... [--rebuild] [--check]
                          [--kraken fast|balanced|smallest|stored]
-                         [--restore-metadata [--metadata-url <url>] [--original-runtime]]
+                         [--restore-metadata [--metadata-url <url|file>] [--original-runtime]]
        ps5-dump-forge serve [--port N] --root <dir> [--root <dir>]...
        ps5-dump-forge update [--install]
 
@@ -140,8 +140,9 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
             trophy and UDS containers) are left alone. With convert: the output gets Sony's
             files instead, the source is not changed, and a failure is a warning
   --metadata-url
-            with edit --restore-metadata: the version XML, manifest or _sc.pkg URL (default:
-            param.json's versionFileUri, which may offer only a newer version)
+            with edit --restore-metadata: the version XML, manifest or _sc.pkg, a URL or a
+            file on this computer (default: param.json's versionFileUri, which may offer only
+            a newer version)
   --original-runtime
             with edit --restore-metadata: take Sony's sdkVersion, requiredSystemSoftwareVersion
             and applicationDrmType too (by default the game's own stay: a backport lowers them)

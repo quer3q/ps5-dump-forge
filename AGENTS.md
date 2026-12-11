@@ -594,7 +594,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   content id, `applicationCategoryType` or `applicationDrmType` (the builder's game classes) is refused.
   ponytail: a DLC folder inside the game's LZ4 or zstd packs isn't seen (the raw listing is read).
 - Metadata recovery (by user request; the one online lookup besides the update check; core `metadata.rs`,
-  GETs through `ps5_dump_forge_updater::psn`): `param.json`'s `versionFileUri` (or a given URL: a version XML,
+  GETs through `ps5_dump_forge_updater::psn`): `param.json`'s `versionFileUri` (or a given URL or file on this device (the user's value only,
+  never on a peer or NAS; the URLs inside it fetched online): a version XML,
   a manifest or the `_sc.pkg` itself) → the version XML's `<package content_ver>` equal to the game's
   `contentVersion`, in the `app_tag`/`ac_tag` of the game's content ID (the whole XML when none names it: a
   title's XML lists its DLC too, issue #99) (else "offers X but not this game's version": give the manifest's
@@ -1471,7 +1472,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   the size ratio (`JobReport.source_bytes`) and the time (`started_at_ms`/`ended_at_ms`) (`ResultMore`), then
   the Verified fold, the source-deleted line and the log fold; **Copy details** in the job's head
   (`CopyDetails`). The log panel (`Log`): line count (of the 500-line tail the page keeps), filter, auto-scroll,
-  Copy, Save (the app copies instead) and Clear (hides lines up to the last one shown, by its text; ponytail: a
+  Copy, Save (the web build only: the app's webview can't download) and Clear (hides lines up to the last one shown, by its text; ponytail: a
   repeated line hides too much). A failed job's row has **Retry** (by user request; `JobList.tsx`
   `canRetry`): it starts the same request again as a new job; not for a cancelled one, a peer's mirrored job
   or an edit that adds a browser's uploads (their staging folder goes when the job ends; Edit resets once its job
