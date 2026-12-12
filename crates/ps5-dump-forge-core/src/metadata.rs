@@ -23,8 +23,11 @@ const PARAM_JSON: &str = "sce_sys/param.json";
 pub(crate) const STAGES: [&str; 1] = ["download"];
 /// A version XML or a manifest is a few KiB.
 const MAX_DOC: u64 = 4 << 20;
-/// The metadata piece (70 MB measured), held whole while records are copied out: twice this fits a job's 512 MiB.
-const MAX_PIECE: u64 = 160 << 20;
+/// The metadata piece (70 to 200 MB measured), held whole while records are copied out: its
+/// buffer's last doubling peaks at 1.5 times this, within a job's 512 MiB.
+const MAX_PIECE: u64 = 256 << 20;
+/// The records copied out of the piece while it is held: the two stay within a job's 512 MiB.
+const MAX_RESTORED: u64 = 128 << 20;
 /// `sce_sys` files taken from the piece.
 const RESTORED: &[&str] = &[
     "param.json",
@@ -399,6 +402,7 @@ fn records(piece: Vec<u8>, content_id: &str) -> anyhow::Result<(Vec<Record>, Vec
         .unwrap_or(&[]);
     let mut restore: Vec<Record> = Vec::new();
     let mut left = Vec::new();
+    let mut copied = 0u64;
     for e in &cnt.entries {
         let at = e.name_off as usize;
         if at == 0 || at >= names.len() {
@@ -423,6 +427,10 @@ fn records(piece: Vec<u8>, content_id: &str) -> anyhow::Result<(Vec<Record>, Vec
         }
         if restore.iter().any(|r| r.name == name) {
             bail!("the metadata piece holds {name} twice");
+        }
+        copied += u64::from(e.size);
+        if copied > MAX_RESTORED {
+            bail!("the metadata piece's files to restore are over the {MAX_RESTORED} bytes taken");
         }
         restore.push(Record {
             name,
