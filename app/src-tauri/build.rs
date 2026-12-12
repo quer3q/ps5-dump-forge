@@ -25,6 +25,7 @@ const COMMANDS: &[&str] = &[
     "open_repo",
     "update_target",
     "open_update",
+    "install_update",
     "quit_app",
     "connect_state",
     "connect_pair",

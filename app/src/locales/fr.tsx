@@ -789,6 +789,7 @@ const fr: Messages = {
     later: "Plus tard",
     updating: "Mise à jour…",
     updatingNote: "La nouvelle version est en cours de téléchargement. Cette page se rechargera d’elle-même avec elle.",
+    installingNote: "La nouvelle version est en cours de téléchargement et d’installation. PS5 Dump Forge redémarrera de lui-même.",
     downloading: "Le téléchargement s’ouvre dans votre navigateur : remplacez cette copie par le fichier téléchargé (sur Mac, faites glisser l’app du .dmg vers Applications).",
     downloadingCli: "Le téléchargement s'ouvre dans le navigateur : remplacez la CLI ps5-dump-forge par le fichier téléchargé, ou lancez ps5-dump-forge update --install sur l'ordinateur où elle tourne.",
     failed: (v) => `Impossible de mettre à jour vers la v${v}`,

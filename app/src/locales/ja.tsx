@@ -764,6 +764,7 @@ const ja: Messages = {
     later: "後で",
     updating: "アップデート中…",
     updatingNote: "新しいバージョンをダウンロードしています。このページは自動で新しいバージョンに再読み込みされます。",
+    installingNote: "新しいバージョンをダウンロードしてインストールしています。PS5 Dump Forge は自動で再起動します。",
     downloading: "ブラウザーでダウンロードが始まるので、ダウンロードしたファイルでこのコピーを置き換えてください（Mac では .dmg 内のアプリを「アプリケーション」へドラッグします）。",
     downloadingCli: "ブラウザでダウンロードが始まります。ps5-dump-forge の CLI をダウンロードしたファイルに置き換えるか、実行中のコンピューターで ps5-dump-forge update --install を実行してください。",
     failed: (v) => `v${v} にアップデートできませんでした`,
