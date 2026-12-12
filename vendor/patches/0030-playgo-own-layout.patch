@@ -1,5 +1,5 @@
 diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
-index d5dbafc6f0d5b57db7050f0248916a0f5165d396..b4a3e2a344b8b0f4cfb53855eb7c9319a7c6f7d1 100644
+index d5dbafc6f0d5b57db7050f0248916a0f5165d396..aded648e2f5d663dec12f52715813f8af42e1124 100644
 --- a/ps5upload-fpkg/src/build.rs
 +++ b/ps5upload-fpkg/src/build.rs
 @@ -495,6 +495,8 @@ pub struct Prepared {
@@ -91,7 +91,7 @@ index d5dbafc6f0d5b57db7050f0248916a0f5165d396..b4a3e2a344b8b0f4cfb53855eb7c9319
      // Games ask PlayGo about the chunk ids their chunkdefs/titlechunks name (#87); one past the
      // highest is a floor too, in sce_sys/ or at the root, by dump.
      let mut named_file = |name: &str| {
-@@ -1086,7 +1127,59 @@ fn prepare_with(
+@@ -1086,7 +1127,64 @@ fn prepare_with(
          &named_file("playgo-chunkdefs.xml"),
          &named_file("titlechunks.json"),
      );
@@ -100,7 +100,12 @@ index d5dbafc6f0d5b57db7050f0248916a0f5165d396..b4a3e2a344b8b0f4cfb53855eb7c9319
 +    let own_layout =
 +        crate::playgo::OwnLayout::read(&own_chunks, &own_hashes, &own_ficm, &own_scenario)
 +            .and_then(|own| {
-+                let Some(own) = own else { return Ok(None) };
++                let Some(own) = own else {
++                    return Err(
++                        "sce_sys has no playgo-chunk.dat, playgo-hash-table.dat or playgo-ficm.dat"
++                            .to_string(),
++                    );
++                };
 +                let n = own.chunk_count();
 +                let pak =
 +                    crate::playgo::unreal_pak_chunk_max(files.iter().map(|f| f.path.as_str()));
@@ -152,7 +157,7 @@ index d5dbafc6f0d5b57db7050f0248916a0f5165d396..b4a3e2a344b8b0f4cfb53855eb7c9319
          let used = named.min(u32::from(crate::playgo::MAX_CHUNKS)) as u16;
          if used > playgo_chunks {
              playgo_chunks = used;
-@@ -1100,7 +1193,7 @@ fn prepare_with(
+@@ -1100,7 +1198,7 @@ fn prepare_with(
              ));
          }
      }
@@ -161,7 +166,7 @@ index d5dbafc6f0d5b57db7050f0248916a0f5165d396..b4a3e2a344b8b0f4cfb53855eb7c9319
          // `playgo::build` holds no more chunks than the data's 64 KiB units.
          let units = (files.iter().map(|f| f.size).sum::<u64>() / BLOCK).max(1);
          if u64::from(playgo_chunks) > units {
-@@ -1114,8 +1207,8 @@ fn prepare_with(
+@@ -1114,8 +1212,8 @@ fn prepare_with(
      // the source; a source's own files of those names (an earlier build's) give way to them,
      // and are left out of a build without placeholders, which never lays them out as such.
      let mut placeholder_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -172,7 +177,7 @@ index d5dbafc6f0d5b57db7050f0248916a0f5165d396..b4a3e2a344b8b0f4cfb53855eb7c9319
          let before = files.len();
          files.retain(|f| !crate::playgo::is_placeholder(&f.path));
          if files.len() != before {
-@@ -1212,7 +1305,17 @@ fn prepare_with(
+@@ -1212,7 +1310,17 @@ fn prepare_with(
      enter(control, Stage::Plan);
      check_cancel(control)?;
      progress(&format!("planning {}", tree.describe()));
@@ -191,7 +196,7 @@ index d5dbafc6f0d5b57db7050f0248916a0f5165d396..b4a3e2a344b8b0f4cfb53855eb7c9319
      // Another read per file, the files `Plan::mark_modules` would ask about (see
      // `PlannedFile::may_be_module`); every file counts as visited.
      let total = plan.files.len() as u64;
-@@ -1316,6 +1419,7 @@ fn prepare_with(
+@@ -1316,6 +1424,7 @@ fn prepare_with(
          generated,
          placeholders: placeholder_paths,
          playgo_chunks,
@@ -199,7 +204,7 @@ index d5dbafc6f0d5b57db7050f0248916a0f5165d396..b4a3e2a344b8b0f4cfb53855eb7c9319
          param_sizes,
          required_fw,
          icon_png,
-@@ -1646,6 +1750,7 @@ fn write_mode(
+@@ -1646,6 +1755,7 @@ fn write_mode(
                  icon_dds: prepared.icon_dds.clone(),
                  extras: &prepared.extras,
                  playgo_chunks: prepared.playgo_chunks,
@@ -207,7 +212,7 @@ index d5dbafc6f0d5b57db7050f0248916a0f5165d396..b4a3e2a344b8b0f4cfb53855eb7c9319
                  kraken_spool: request
                      .kraken
                      .then(|| spool_for(out_path, request.env_overrides)),
-@@ -1784,6 +1889,7 @@ fn write_mode(
+@@ -1784,6 +1894,7 @@ fn write_mode(
                  plan.data_end,
                  plan.meta_base,
                  &game_digest,

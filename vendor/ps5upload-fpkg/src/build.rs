@@ -1131,7 +1131,12 @@ fn prepare_with(
     let own_layout =
         crate::playgo::OwnLayout::read(&own_chunks, &own_hashes, &own_ficm, &own_scenario)
             .and_then(|own| {
-                let Some(own) = own else { return Ok(None) };
+                let Some(own) = own else {
+                    return Err(
+                        "sce_sys has no playgo-chunk.dat, playgo-hash-table.dat or playgo-ficm.dat"
+                            .to_string(),
+                    );
+                };
                 let n = own.chunk_count();
                 let pak =
                     crate::playgo::unreal_pak_chunk_max(files.iter().map(|f| f.path.as_str()));
