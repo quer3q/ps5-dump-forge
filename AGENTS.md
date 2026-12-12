@@ -1491,6 +1491,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   source is never touched; edits and edit rebuilds never rename.
 - `.pkg` is built with `BuildRequest::production` only (plaintext `PPRPLAIN-NOAUTH!`, Kraken);
   installing needs kstuff + fpkg-enable + ppr-patch. Debug keys are embedded.
+  `param.json`'s `versionFileUri` is kept (vendor patch 0031, issue #113: Restore metadata reads it), the patch-version fields and share ids rewritten as upstream does.
   A `.pkg` carries no `ampr_emu.index` (ampr-emu-ng builds its own; the builder drops the source's, log `leaving
   out ampr_emu.index: ampr-emu-ng builds its own`), except a packed source's, kept byte for byte: LZ4's runtime
   checks each record against the pack manifest by file id, and a zstd-packed source's index lists files that are
