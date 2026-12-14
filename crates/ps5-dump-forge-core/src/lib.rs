@@ -44,6 +44,7 @@ pub mod net;
 mod nfs;
 mod package;
 mod portable;
+pub use portable::running_appimage;
 mod prefetch;
 mod preflight;
 pub mod remote;

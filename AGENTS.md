@@ -205,6 +205,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `send` / `send_bytes` (an ELF file or bytes streamed, at most 64 MiB, 120 s). One dependency, `ureq` with
   rustls (ring, webpki roots; + `libc` on unix for `O_NOFOLLOW`), by user decision: elfldr can't follow GitHub's
   302, so it is never handed a URL. ponytail: TLS authenticates GitHub; no signature or version check.
+  `download_asset_to_file` (a release asset to a new file, SHA-256-checked against `SHA256SUMS`), `put_in_place`
+  and `old_path` (the CLI's and the app's self-update swap; Updates below).
   `psn.rs` (metadata recovery's GETs, by user request): `get(url, max, cancel, progress)`, http/https only, no
   credentials in the URL, at most 5 redirects followed by hand (never HTTPS to HTTP), Content-Length and `max`
   enforced, 15 s connect and 60 s per read; a `*.playstation.net` host is verified against "SCEI DNAS Root 05"
@@ -1608,8 +1610,25 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   the browser opens the download, says so with Close). Transport `updateTarget()` (`{version, asset}`, null = no
   updates) and `startUpdate(v)`. Desktop: Tauri `update_target` (`asset` the full release file name by OS/arch, `{v}`
   for the version: `ps5-dump-forge-{v}-macos-arm64.dmg`, `-windows-x86-64.exe`, `-linux-x86-64.AppImage`, ...;
-  `assetName` fills it in) and `open_update {version}` (plain `X.Y.Z`; opens that exact file's URL in the
-  browser via `open_url`, no self-replace; CSP `connect-src` has `https://api.github.com`). PS5 (`ps5.elf`, only
+  `assetName` fills it in) and `selfUpdate` (true where the app can replace itself: a macOS `.app` bundle, the
+  running Linux `.AppImage` (`core::running_appimage`), a Windows release `.exe`). Then **Update** is Tauri
+  `install_update {version}` (`installingNote`; plain `X.Y.Z`, newer only), else `open_update {version}` opens
+  that exact file's URL in the browser via `open_url` (a dev run, a distro package); CSP `connect-src` has
+  `https://api.github.com`. Self-update (`self_update.rs`, shared): refused while a job runs or a paired device
+  reads or writes here, and again under `quitting` right before the swap, which it holds; the asset downloaded
+  beside the target (`download_asset_to_file`: `create_new`, SHA-256 against the release's `SHA256SUMS`,
+  removed on any failure), swapped, then the app exits and a detached helper starts the new one once this
+  process is gone (Connect's ports). macOS (`macos_updater.rs`): the `.dmg` mounted read-only, the bundle's id,
+  version, executable, arch and `codesign --verify --deep --strict` checked in the image and again once staged
+  beside it, the bundle swapped with the old one put back on failure, `/usr/bin/open` after a `sh` wait. Windows
+  and Linux (`file_updater.rs`): the one file swapped by `ps5_dump_forge_updater::put_in_place` (the CLI's
+  `update --install` uses it too; Windows parks the running exe as `<exe>.old`, removed at the next start),
+  so `data/` beside it stays and the file keeps its name (ponytail: the old version's); Linux restarts through
+  `sh` with the old mount's `APPIMAGE`/`APPDIR`/`ARGV0`/`OWD` and `APPDIR` path entries dropped (`env_changes`),
+  Windows through a hidden `powershell` `Wait-Process` + `Start-Process` (the path in `FORGE_RELAUNCH`, never in
+  the script). An unwritable folder (Program Files) is refused, the browser download stays. ponytail: trust is
+  TLS to GitHub + `SHA256SUMS` (ad-hoc signing proves nothing); a file `ureq` writes has no quarantine or Mark of
+  the Web, so Gatekeeper and SmartScreen don't ask again. PS5 (`ps5.elf`, only
   while `GET /api/elfldr` says `{"up": true}`: a 1 s connect to elfldr, closed at once): `POST
   /api/self_update {version}` has the server download that release's ELF over HTTPS
   (`ps5_dump_forge_updater::install`; HTTPS for this download only, by user decision: elfldr can't follow GitHub's

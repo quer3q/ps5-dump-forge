@@ -376,6 +376,37 @@ pub fn download_asset_to_file(version: &str, asset: &str, dest: &Path) -> io::Re
     download_asset_to_file_from(RELEASES, version, asset, dest)
 }
 
+/// `<exe>.old`: where Windows' swap parks the running file.
+pub fn old_path(exe: &Path) -> PathBuf {
+    let mut old = exe.as_os_str().to_owned();
+    old.push(".old");
+    PathBuf::from(old)
+}
+
+/// Put `new` over `target`, the running file: unix renames over it.
+#[cfg(not(windows))]
+pub fn put_in_place(new: &Path, target: &Path) -> io::Result<()> {
+    fs::rename(new, target)
+}
+
+/// Windows can't replace a running exe: it is renamed to `<exe>.old` first.
+#[cfg(windows)]
+pub fn put_in_place(new: &Path, target: &Path) -> io::Result<()> {
+    let old = old_path(target);
+    let _ = fs::remove_file(&old);
+    fs::rename(target, &old)?;
+    // shortcut: two renames, not one atomic swap; a crash between them leaves only `<exe>.old`,
+    // which the error below names (a separate updater process would close that window).
+    fs::rename(new, target).map_err(|e| match fs::rename(&old, target) {
+        Ok(()) => e,
+        Err(back) => io::Error::other(format!(
+            "{e}; putting the old file back failed too ({back}): rename {} to {} by hand",
+            old.display(),
+            target.display()
+        )),
+    })
+}
+
 fn prepare_release_asset(
     base: &str,
     version: &str,
@@ -577,6 +608,18 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn put_in_place_replaces_the_target_and_leaves_no_temp() {
+        let dir = temp_dir("swap");
+        let (target, new) = (dir.join("app"), dir.join("new"));
+        fs::write(&target, b"old").unwrap();
+        fs::write(&new, b"new").unwrap();
+        put_in_place(&new, &target).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        assert!(!new.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// An HTTP server on its own thread for the rest of the test process: each request answered

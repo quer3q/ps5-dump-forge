@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use tauri::AppHandle;
 
-use crate::{AppState, release_asset};
+use crate::{AppState, release_asset, self_update};
 
 const BUNDLE_ID: &str = "io.github.quer3q.ps5-dump-forge";
 const APP_NAME: &str = "PS5 Dump Forge.app";
@@ -86,14 +86,6 @@ fn ensure_writable(bundle: &Path) -> Result<PathBuf, String> {
             parent.display()
         )),
         Err(e) => Err(format!("couldn't write to {}: {e}", parent.display())),
-    }
-}
-
-struct UpdatingFlag<'a>(&'a std::sync::atomic::AtomicBool);
-
-impl Drop for UpdatingFlag<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
     }
 }
 
@@ -360,50 +352,26 @@ fn spawn_relaunch(target_app: &Path) -> Result<(), String> {
 }
 
 pub(crate) fn install(app: &AppHandle, state: &AppState, version: &str) -> Result<(), String> {
-    let current = env!("CARGO_PKG_VERSION");
-    if !ps5_dump_forge_updater::plain_version(version)
-        || !ps5_dump_forge_updater::is_newer(version, current)
-    {
-        return Err(format!("version must be X.Y.Z, newer than {current}"));
-    }
-    if state.updating.swap(true, Ordering::SeqCst) {
-        return Err("an update is already in progress".to_string());
-    }
-    let _updating = UpdatingFlag(&state.updating);
+    let _updating = self_update::begin(state, version)?;
 
     let target_app = current_app_bundle().ok_or_else(|| {
         "PS5 Dump Forge can only update itself when run from its .app bundle.".to_string()
     })?;
     let target_parent = ensure_writable(&target_app)?;
 
-    if (state.peers_active)() || state.running.load(Ordering::SeqCst) > 0 || *state.quitting() {
-        return Err(
-            "Can't update while jobs are running or a paired device is connected.".to_string(),
-        );
-    }
-
     let (mut guard, staged) =
         stage_update(None, version, release_asset(), &target_app, &target_parent)?;
 
-    // Re-check idleness and lock out new jobs / peer writes right before swapping.
-    {
-        let mut quitting = state.quitting();
-        if *quitting || (state.peers_active)() || state.running.load(Ordering::SeqCst) > 0 {
-            return Err(
-                "Can't update while jobs are running or a paired device is connected.".to_string(),
-            );
-        }
-        *quitting = true;
-    }
+    self_update::lock_for_swap(state)?;
 
     if let Err(e) = swap_bundle(&target_app, &staged, &mut guard) {
-        *state.quitting() = false;
+        self_update::unlock(state);
         return Err(e);
     }
     drop(guard);
 
     if let Err(e) = spawn_relaunch(&target_app) {
-        *state.quitting() = false;
+        self_update::unlock(state);
         return Err(e);
     }
     app.exit(0);

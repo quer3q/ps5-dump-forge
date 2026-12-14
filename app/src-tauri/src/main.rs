@@ -15,8 +15,12 @@ use ps5_dump_forge_server::connect::{self, Connect};
 use ps5_dump_forge_server::payload;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
+#[cfg(any(windows, target_os = "linux", test))]
+mod file_updater;
 #[cfg(target_os = "macos")]
 mod macos_updater;
+#[cfg(any(target_os = "macos", windows, target_os = "linux", test))]
+mod self_update;
 
 /// Emitted when a close or quit was held back (payload `{"peer": bool}`); the UI asks, then calls `quit_app`.
 const CLOSE_REQUESTED: &str = "close-requested";
@@ -519,7 +523,11 @@ fn can_self_update() -> bool {
     {
         macos_updater::is_bundled_app()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        file_updater::target().is_some()
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         false
     }
@@ -551,10 +559,17 @@ async fn install_update(app: AppHandle, version: String) -> Result<(), String> {
         })
         .await
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        blocking(app, move |app, state| {
+            file_updater::install(app, state, &version)
+        })
+        .await
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         let _ = (app, version);
-        Err("in-app updates are only supported on macOS".to_string())
+        Err("in-app updates aren't supported on this platform".to_string())
     }
 }
 
@@ -1191,6 +1206,11 @@ fn main() {
     appimage_start();
     #[cfg(windows)]
     webview2::prepare();
+    // What an earlier in-app update moved aside: Windows can't remove a running exe.
+    #[cfg(windows)]
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::fs::remove_file(ps5_dump_forge_updater::old_path(&exe));
+    }
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.menu(macos_menu).on_menu_event(|app, event| {

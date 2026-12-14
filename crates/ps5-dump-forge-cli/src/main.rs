@@ -702,7 +702,7 @@ fn main() -> ExitCode {
     // What an earlier `update --install` moved aside: Windows can't remove a running exe.
     #[cfg(windows)]
     if let Ok(exe) = std::env::current_exe() {
-        let _ = std::fs::remove_file(old_exe(&exe));
+        let _ = std::fs::remove_file(ps5_dump_forge_updater::old_path(&exe));
     }
     let cli = match parse_args(std::env::args_os().skip(1)) {
         Ok(cli) => cli,
@@ -793,13 +793,6 @@ fn update(install: bool) -> ExitCode {
     }
 }
 
-#[cfg(windows)]
-fn old_exe(exe: &Path) -> PathBuf {
-    let mut old = exe.as_os_str().to_owned();
-    old.push(".old");
-    PathBuf::from(old)
-}
-
 fn replace_exe(bytes: &[u8]) -> std::io::Result<()> {
     // unix: resolve a link (e.g. one in /usr/local/bin) so the file it names is replaced; Windows'
     // current_exe is already absolute and canonicalize fails on some volumes (RAM disks, SUBST).
@@ -820,7 +813,7 @@ fn replace_exe(bytes: &[u8]) -> std::io::Result<()> {
         f.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
         f.sync_all()
     });
-    if let Err(e) = written.and_then(|()| put_in_place(&tmp, &exe)) {
+    if let Err(e) = written.and_then(|()| ps5_dump_forge_updater::put_in_place(&tmp, &exe)) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
@@ -828,28 +821,6 @@ fn replace_exe(bytes: &[u8]) -> std::io::Result<()> {
     #[cfg(unix)]
     let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
     Ok(())
-}
-
-#[cfg(not(windows))]
-fn put_in_place(tmp: &Path, exe: &Path) -> std::io::Result<()> {
-    std::fs::rename(tmp, exe)
-}
-
-#[cfg(windows)]
-fn put_in_place(tmp: &Path, exe: &Path) -> std::io::Result<()> {
-    let old = old_exe(exe);
-    let _ = std::fs::remove_file(&old);
-    std::fs::rename(exe, &old)?;
-    // shortcut: two renames, not one atomic swap; a crash between them leaves only `<exe>.old`,
-    // which the error below names (a separate updater process would close that window).
-    std::fs::rename(tmp, exe).map_err(|e| match std::fs::rename(&old, exe) {
-        Ok(()) => e,
-        Err(back) => std::io::Error::other(format!(
-            "{e}; putting the old CLI back failed too ({back}): rename {} to {} by hand",
-            old.display(),
-            exe.display()
-        )),
-    })
 }
 
 fn usage_error(e: &str) -> ExitCode {
