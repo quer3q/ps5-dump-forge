@@ -88,7 +88,12 @@ to FW < 11 without ShellCore's authid) is asked once more as ShellCore (`0x38000
 user's console (2026-10-29): Sony's pre-flight asks for the URL with a query of its own
 (`?product=0287&serverIpAddr=127.0.0.1&r=00000000`); `install.rs` matches the path without it (a 404 there was
 the 0x80B22404). With that, a DLC unlocker installed (accepted, fetched whole, finished by the console itself). The 0x70-byte MetaInfo and all of
-PlayGoInfo, including its 6480-byte tail, start zeroed; only the URL and name hint are set. A return
+PlayGoInfo, including its 6480-byte tail, start zeroed; only the URL and name hint are set. A refusal of
+0x80B21104 is free space, and not the free space `statfs` reports: measured in `/dev/klog` on the user's
+console (FW 13.60, 2026-12-14), Sony's pre-allocation asks for
+`required([1]<package> + [op]<a fifth of it> + [m]2000000000)` against the free space its storage service
+reports, which leaves the SSD's overprovisioning (`nsid1_op`) out - 30.8 GB where `statvfs` said 116.6 GB,
+so a 31.6 GB PS4 package was refused and went in once 34.7 GB were moved off the drive. A return
 of 0 means Sony accepted the request and will fetch the package over HTTP Range requests (core's
 `install.rs` serves it: at most 16 connections, HEAD and a `.crc` sidecar answered, done once every byte was
 served and 2 s pass quiet, failed after 5 min with no request; the job never sees the install itself finish). Otherwise

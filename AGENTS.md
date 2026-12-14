@@ -1088,8 +1088,9 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `package.pkg`; at most 16 connections, a fixed past `Last-Modified`) and hands that URL to
   `forge_pkg_install` (`sceAppInstUtilInstallByPackage`, the name hint the file's name without `.pkg`). Sony
   refuses at once with a code (`0x80A3...`/`0x80B2...`, a hint where known: base game missing, wrong version,
-  close the game, no space (`0x80B21104`, CE-107872-5: the install drive needs room for the package twice
-  over), ...) or fetches; the bar is the bytes served at least once, and the job is done once every
+  close the game, no space (`0x80B21104`, CE-107872-5: the drive the title installs on needs the package's size,
+  a fifth of it again and 2 GB more, against the free space Sony's storage service reports - which leaves the
+  SSD's overprovisioning out and is far below the file system's), ...) or fetches; the bar is the bytes served at least once, and the job is done once every
   byte was served and 2 s pass with no request; 5 min with no request fails it, a cancel says the PS5 may still
   list the download. Nothing is written here. ponytail: done means every byte was fetched once; whether the PS5
   finishes the install is not seen. It runs in the transfer slot (an install waits behind a transfer and the

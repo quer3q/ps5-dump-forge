@@ -63,10 +63,15 @@ fn hint(code: u32) -> Option<&'static str> {
         0x80A3_000C => "close the game before installing",
         0x80A3_0002 => "not enough free space",
         0x80A3_0008 | 0x80A3_0009 => "the package is broken or the wrong type",
-        // CE-107872-5. An install keeps a second copy while it works, so the drive chosen in
-        // Settings > Storage > Installation location needs room for the package twice over.
+        // CE-107872-5. Sony's own check, measured in the console log on FW 13.60:
+        // `required([1]<package> + [op]<a fifth of it> + [m]2000000000)` against the free space
+        // its storage service reports, which leaves out the SSD's overprovisioning and is far
+        // less than the file system's (30.8 GB where statvfs said 116.6 GB).
         0x80B2_1104 => {
-            "not enough free space on the install drive (it needs about twice the package)"
+            "not enough free space on the drive the title installs on: the PS5 asks for the \
+             package's size, a fifth of it again and 2 GB more, and it counts less free space \
+             there than the file system shows (Settings > Storage > Installation location \
+             picks the drive)"
         }
         _ => return None,
     })
