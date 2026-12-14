@@ -2,14 +2,14 @@
 
 import { useEffect, useState } from "react";
 
-import { api, errorText, runtimePlatform, web } from "./api";
+import { api, errorText, events, prettyBytes, runtimePlatform, web, type UpdateProgress } from "./api";
 import { useMessages } from "./i18n";
 import { Icon } from "./icons";
 import { checkUpdate, UPDATE_TIMEOUT } from "./update";
 
 // One check per start, StrictMode's second mount included; any failure is no toast.
 let check: Promise<string | null> | null = null;
-// The PS5's page reloads into the new version; a macOS app updates and restarts in place;
+// The PS5's page reloads into the new version; a desktop app updates and restarts in place;
 // elsewhere the download opens in the browser.
 let reloads = false;
 let installs = false;
@@ -32,6 +32,7 @@ export function UpdateToast() {
   const t = useMessages().update;
   const [version, setVersion] = useState<string | null>(null);
   const [state, setState] = useState<State>({ step: "offer" });
+  const [progress, setProgress] = useState<UpdateProgress | null>(null);
   useEffect(() => {
     let live = true;
     void newer().then((v) => live && setVersion(v));
@@ -39,6 +40,17 @@ export function UpdateToast() {
       live = false;
     };
   }, []);
+  useEffect(() => {
+    if (!version || !installs) return;
+    let live = true;
+    const sub = events.updateProgress((u) => {
+      if (live) setProgress(u);
+    });
+    return () => {
+      live = false;
+      void sub.then((unlisten) => unlisten());
+    };
+  }, [version]);
   // An always-mounted status region holds the title, so screen readers announce the offer and
   // each change of it (a region that mounts already filled is often not read).
   const announce = (text: string) => (
@@ -51,12 +63,14 @@ export function UpdateToast() {
 
   const close = () => setVersion(null);
   const update = async () => {
+    setProgress(null);
     setState({ step: "updating" });
     try {
       await api.startUpdate(version);
-      // The PS5 reloads by itself and the macOS app restarts into the new bundle.
+      // The PS5 reloads by itself and the desktop app restarts into the updated copy.
       if (!reloads && !installs) setState({ step: "opened" });
     } catch (e) {
+      setProgress(null);
       setState({ step: "failed", reason: e === UPDATE_TIMEOUT ? t.timeout(version) : errorText(e) });
     }
   };
@@ -64,6 +78,9 @@ export function UpdateToast() {
   const spinning = state.step === "updating" && (reloads || installs);
   const busy = state.step === "updating";
   const title = spinning ? t.updating : state.step === "failed" ? t.failed(version) : t.available(version);
+  const total = progress?.total ?? null;
+  const done = progress?.done ?? 0;
+  const pct = total !== null && total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null;
 
   return (
     <>
@@ -79,7 +96,34 @@ export function UpdateToast() {
           )}
           <span className="update-title">{title}</span>
         </div>
-        {spinning && <p className="muted">{installs ? t.installingNote : t.updatingNote}</p>}
+        {spinning && installs ? (
+          <div className="update-progress">
+            {progress?.stage === "installing" ? (
+              <>
+                <div className="update-bar installing" role="progressbar" aria-label={t.installingStage}>
+                  <div className="update-bar-fill" />
+                </div>
+                <p className="muted">{t.installingStage}</p>
+              </>
+            ) : total !== null && total > 0 ? (
+              <>
+                <progress value={done} max={total} aria-label={t.updating} />
+                <p className="muted meta">
+                  {prettyBytes(done)} / {prettyBytes(total)} ({pct}%)
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="update-bar indeterminate" role="progressbar" aria-label={t.updating}>
+                  <div className="update-bar-fill" />
+                </div>
+                <p className="muted meta">{done > 0 ? prettyBytes(done) : t.installingNote}</p>
+              </>
+            )}
+          </div>
+        ) : (
+          spinning && <p className="muted">{t.updatingNote}</p>
+        )}
         {state.step === "opened" && <p className="muted">{web ? t.downloadingCli : t.downloading}</p>}
         {state.step === "failed" && <p className="muted backend">{state.reason}</p>}
         {!spinning && (

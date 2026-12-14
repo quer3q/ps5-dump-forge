@@ -697,6 +697,12 @@ export const api = {
   startUpdate: (version: string) => transport.startUpdate(version),
 };
 
+export interface UpdateProgress {
+  stage: "downloading" | "installing";
+  done: number | null;
+  total: number | null;
+}
+
 export const events = {
   progress: (f: (e: ProgressEvent) => void): Promise<UnlistenFn> =>
     listen<ProgressEvent>("job://progress", f),
@@ -712,6 +718,9 @@ export const events = {
   /** http build only. */
   restore: (f: (e: JobsRestore) => void): Promise<UnlistenFn> =>
     listen<JobsRestore>("jobs://restore", f),
+  /** Desktop in-app updates only. */
+  updateProgress: (f: (e: UpdateProgress) => void): Promise<UnlistenFn> =>
+    listen<UpdateProgress>("update://progress", f),
 };
 
 /** `over`: the pointer while dragging (CSS pixels), null once gone. */

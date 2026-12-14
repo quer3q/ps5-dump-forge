@@ -237,6 +237,8 @@ fn stage_update(
     asset: &str,
     target_app: &Path,
     target_parent: &Path,
+    on_progress: impl FnMut(u64, Option<u64>),
+    on_installing: impl FnOnce(),
 ) -> Result<(WorkGuard, PathBuf), String> {
     let seq = NEXT_WORK_ID.fetch_add(1, Ordering::Relaxed);
     let work_dir = std::env::temp_dir().join(format!(
@@ -256,10 +258,23 @@ fn stage_update(
 
     let dmg = work_dir.join("update.dmg");
     match base {
-        Some(b) => ps5_dump_forge_updater::download_asset_to_file_from(b, version, asset, &dmg),
-        None => ps5_dump_forge_updater::download_asset_to_file(version, asset, &dmg),
+        Some(b) => ps5_dump_forge_updater::download_asset_to_file_from_with_progress(
+            b,
+            version,
+            asset,
+            &dmg,
+            on_progress,
+        ),
+        None => ps5_dump_forge_updater::download_asset_to_file_with_progress(
+            version,
+            asset,
+            &dmg,
+            on_progress,
+        ),
     }
     .map_err(|e| e.to_string())?;
+
+    on_installing();
 
     let mnt = work_dir.join("mnt");
     fs::DirBuilder::new()
@@ -359,8 +374,17 @@ pub(crate) fn install(app: &AppHandle, state: &AppState, version: &str) -> Resul
     })?;
     let target_parent = ensure_writable(&target_app)?;
 
-    let (mut guard, staged) =
-        stage_update(None, version, release_asset(), &target_app, &target_parent)?;
+    self_update::emit_downloading(app, 0, None);
+
+    let (mut guard, staged) = stage_update(
+        None,
+        version,
+        release_asset(),
+        &target_app,
+        &target_parent,
+        |done, total| self_update::emit_downloading(app, done, total),
+        || self_update::emit_installing(app),
+    )?;
 
     self_update::lock_for_swap(state)?;
 
@@ -530,6 +554,7 @@ mod tests {
         let asset = release_asset();
         let asset_name = asset.replace("{v}", "99.0.0");
         let dmg_bytes = fs::read(&dmg).unwrap();
+        let dmg_len = dmg_bytes.len() as u64;
         let sums = format!("{}  {asset_name}\n", sha256_hex(&dmg));
         let base = serve_files(vec![
             ("/releases/v99.0.0/SHA256SUMS".into(), sums.into_bytes()),
@@ -537,8 +562,21 @@ mod tests {
         ]);
 
         let parent = ensure_writable(&installed).unwrap();
-        let (mut guard, staged) =
-            stage_update(Some(&base), "99.0.0", asset, &installed, &parent).unwrap();
+        let mut seen = Vec::new();
+        let mut installing = false;
+        let (mut guard, staged) = stage_update(
+            Some(&base),
+            "99.0.0",
+            asset,
+            &installed,
+            &parent,
+            |done, total| seen.push((done, total)),
+            || installing = true,
+        )
+        .unwrap();
+        assert!(installing);
+        assert_eq!(seen.first(), Some(&(0, Some(dmg_len))));
+        assert_eq!(seen.last(), Some(&(dmg_len, Some(dmg_len))));
         swap_bundle(&installed, &staged, &mut guard).unwrap();
         drop(guard);
 
@@ -585,7 +623,15 @@ mod tests {
         ]);
 
         let parent = ensure_writable(&installed).unwrap();
-        let err = match stage_update(Some(&base), "99.0.0", asset, &installed, &parent) {
+        let err = match stage_update(
+            Some(&base),
+            "99.0.0",
+            asset,
+            &installed,
+            &parent,
+            |_, _| {},
+            || {},
+        ) {
             Ok(_) => panic!("expected wrong bundle id to fail"),
             Err(e) => e,
         };
