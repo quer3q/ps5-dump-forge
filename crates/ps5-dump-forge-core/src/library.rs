@@ -405,7 +405,10 @@ fn probe_package(path: &Path) -> Result<Option<PackageEntry>, String> {
     }
     // A PS4 package's version is its `param.sfo`'s, read with the rest of its container.
     entry.version = peek.version.or(entry.version);
-    entry.title_id = info.title_id;
+    // An untitled package makes no `param.json`; its content ID still names the title.
+    entry.title_id = info.title_id.or_else(|| {
+        (entry.content_id.as_deref()).and_then(crate::preflight::title_from_content_id)
+    });
     Ok(Some(entry))
 }
 
@@ -756,9 +759,8 @@ mod tests {
 
         let roots = [root.to_path_buf()];
         let scan = packages(&roots, &LIMITS, &|_| Ok(()));
-        // Sorted by title, untitled last: the game first, the add-on with no TITLE after it.
-        let game = &scan.entries[0];
-        let addon = &scan.entries[1];
+        let by_name = |n: &str| scan.entries.iter().find(|e| e.path.ends_with(n)).unwrap();
+        let (game, addon) = (by_name("game.pkg"), by_name("addon.pkg"));
         assert_eq!(
             (game.platform, game.content, game.version.as_deref()),
             (PackagePlatform::Ps4, PackageContent::Game, Some("01.02"))
@@ -771,13 +773,19 @@ mod tests {
             game.content_id.as_deref(),
             Some("EP0000-CUSA01234_00-TESTGAME00000000")
         );
-        // No TITLE in its `param.sfo`: no made-up name, as for a package no reader opens.
+        // No TITLE in its `param.sfo`: no made-up name, its title ID from the content ID.
         assert_eq!(
-            (addon.platform, addon.content, addon.title_name.as_deref()),
+            (
+                addon.platform,
+                addon.content,
+                addon.title_name.as_deref(),
+                addon.title_id.as_deref()
+            ),
             (
                 PackagePlatform::Ps4,
                 PackageContent::AdditionalContent,
-                None
+                None,
+                Some("CUSA01234")
             )
         );
     }
