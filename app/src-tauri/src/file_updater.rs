@@ -62,9 +62,16 @@ pub(crate) fn install(app: &AppHandle, state: &AppState, version: &str) -> Resul
     let tmp = dir.join(format!(".{name}.update-{}.tmp", std::process::id()));
     let _ = fs::remove_file(&tmp);
 
+    self_update::emit_downloading(app, 0, None);
     // Removes `tmp` itself when the download or its check fails.
-    ps5_dump_forge_updater::download_asset_to_file(version, release_asset(), &tmp)
-        .map_err(|e| e.to_string())?;
+    ps5_dump_forge_updater::download_asset_to_file_with_progress(
+        version,
+        release_asset(),
+        &tmp,
+        |done, total| self_update::emit_downloading(app, done, total),
+    )
+    .map_err(|e| e.to_string())?;
+    self_update::emit_installing(app);
     let staged = make_runnable(&tmp).map_err(|e| format!("couldn't prepare the update: {e}"));
     let locked = staged.and_then(|()| self_update::lock_for_swap(state));
     if let Err(e) = locked {

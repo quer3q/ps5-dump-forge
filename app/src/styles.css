@@ -1055,6 +1055,34 @@ pre.code { padding: 14px 16px; }
 .update-title { font-size: 14px; font-weight: 600; overflow-wrap: break-word; overflow-wrap: anywhere; min-width: 0; }
 .update-toast p { margin: 8px 0 0; font-size: 12.5px; overflow-wrap: break-word; overflow-wrap: anywhere; }
 .update-toast .row { margin-top: 14px; }
+.update-progress { margin-top: 10px; }
+.update-progress progress { width: 100%; display: block; }
+.update-bar {
+  position: relative; height: 8px; border-radius: 999px;
+  background: var(--bar-track); overflow: hidden;
+}
+.update-bar-fill {
+  position: absolute; inset: 0; border-radius: 999px;
+  background: linear-gradient(90deg, var(--bar-lo), var(--accent) 70%, var(--bar-hi));
+}
+[dir="rtl"] .update-bar-fill {
+  background: linear-gradient(270deg, var(--bar-lo), var(--accent) 70%, var(--bar-hi));
+}
+.update-bar.indeterminate .update-bar-fill {
+  width: 40%;
+  animation: update-slide 1.2s ease-in-out infinite;
+}
+.update-bar.installing .update-bar-fill::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  transform: translateX(-100%); animation: update-sheen 1.8s ease-in-out infinite;
+}
+[dir="rtl"] .update-bar.installing .update-bar-fill::after { animation-direction: reverse; }
+@keyframes update-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+@keyframes update-sheen { to { transform: translateX(100%); } }
 @media (max-width: 599px) {
   .update-toast, [dir="rtl"] .update-toast { right: 12px; left: 12px; bottom: 80px; width: auto; max-width: none; }
   .app:has(> .update-toast) main { padding-bottom: 160px; }

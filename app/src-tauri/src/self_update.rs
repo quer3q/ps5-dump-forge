@@ -3,7 +3,33 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use tauri::{AppHandle, Emitter};
+
 use crate::AppState;
+
+const PROGRESS_EVENT: &str = "update://progress";
+
+pub(crate) fn emit_downloading(app: &AppHandle, done: u64, total: Option<u64>) {
+    let _ = app.emit(
+        PROGRESS_EVENT,
+        serde_json::json!({
+            "stage": "downloading",
+            "done": done,
+            "total": total,
+        }),
+    );
+}
+
+pub(crate) fn emit_installing(app: &AppHandle) {
+    let _ = app.emit(
+        PROGRESS_EVENT,
+        serde_json::json!({
+            "stage": "installing",
+            "done": serde_json::Value::Null,
+            "total": serde_json::Value::Null,
+        }),
+    );
+}
 
 pub(crate) struct UpdatingFlag<'a>(&'a AtomicBool);
 

@@ -373,7 +373,17 @@ pub fn download_cli(version: &str, asset: &str) -> io::Result<Vec<u8>> {
 /// Download a release asset (`asset` with `{v}` replaced by `version`) to `dest` and verify it
 /// against the release's SHA256SUMS.
 pub fn download_asset_to_file(version: &str, asset: &str, dest: &Path) -> io::Result<()> {
-    download_asset_to_file_from(RELEASES, version, asset, dest)
+    download_asset_to_file_from_with_progress(RELEASES, version, asset, dest, |_, _| {})
+}
+
+/// Like `download_asset_to_file`, reporting `(bytes_received, total_bytes)` while downloading.
+pub fn download_asset_to_file_with_progress(
+    version: &str,
+    asset: &str,
+    dest: &Path,
+    on_progress: impl FnMut(u64, Option<u64>),
+) -> io::Result<()> {
+    download_asset_to_file_from_with_progress(RELEASES, version, asset, dest, on_progress)
 }
 
 /// `<exe>.old`: where Windows' swap parks the running file.
@@ -434,6 +444,17 @@ pub fn download_asset_to_file_from(
     asset: &str,
     dest: &Path,
 ) -> io::Result<()> {
+    download_asset_to_file_from_with_progress(base, version, asset, dest, |_, _| {})
+}
+
+#[doc(hidden)]
+pub fn download_asset_to_file_from_with_progress(
+    base: &str,
+    version: &str,
+    asset: &str,
+    dest: &Path,
+    mut on_progress: impl FnMut(u64, Option<u64>),
+) -> io::Result<()> {
     let (name, listed, url) = prepare_release_asset(base, version, asset)?;
     let why = format!("couldn't download {name}");
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -477,10 +498,12 @@ pub fn download_asset_to_file_from(
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = no_follow(&mut options).open(dest)?;
     let write_res = (|| -> io::Result<()> {
+        on_progress(0, content_len);
         let mut body = reply.into_body().into_reader();
         let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
         let mut buf = vec![0u8; 64 << 10];
         let mut got = 0u64;
+        let mut last_report = Instant::now();
         loop {
             let n = match body.read(&mut buf) {
                 Ok(0) => break,
@@ -497,7 +520,13 @@ pub fn download_asset_to_file_from(
             }
             ctx.update(&buf[..n]);
             file.write_all(&buf[..n])?;
+            let done = content_len.is_some_and(|len| got >= len);
+            if done || last_report.elapsed() >= Duration::from_millis(60) {
+                on_progress(got, content_len);
+                last_report = Instant::now();
+            }
         }
+        on_progress(got, content_len);
         if let Some(expected_len) = content_len
             && got != expected_len
         {
@@ -884,8 +913,23 @@ mod tests {
         let dir = temp_dir("file-asset");
         let asset = "ps5-dump-forge-{v}-macos-arm64.dmg";
         let ok_dest = dir.join("ok.dmg");
-        download_asset_to_file_from(&base, "1.2.3", asset, &ok_dest).unwrap();
+        let mut progress = Vec::new();
+        download_asset_to_file_from_with_progress(
+            &base,
+            "1.2.3",
+            asset,
+            &ok_dest,
+            |done, total| {
+                progress.push((done, total));
+            },
+        )
+        .unwrap();
         assert_eq!(fs::read(&ok_dest).unwrap(), payload);
+        assert_eq!(progress.first(), Some(&(0, Some(full_len as u64))));
+        assert_eq!(
+            progress.last(),
+            Some(&(full_len as u64, Some(full_len as u64)))
+        );
 
         let bad_sum = dir.join("bad-sum.dmg");
         let e = download_asset_to_file_from(&base, "1.2.4", asset, &bad_sum).unwrap_err();

@@ -11,7 +11,8 @@ export type EventName =
   | "job://log"
   | "job://done"
   | "close-requested"
-  | "jobs://restore";
+  | "jobs://restore"
+  | "update://progress";
 
 export interface PickOptions {
   directory: boolean;
