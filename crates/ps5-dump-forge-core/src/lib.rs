@@ -66,7 +66,7 @@ pub fn dlc_outputs(req: &ConvertRequest) -> Vec<PathBuf> {
 pub use extract::extraction_findings;
 pub use finalize::rename_no_replace;
 pub use host_tree::{HostFile, HostKind, HostTree, host_tree};
-pub use library::{PackageContent, PackageEntry, PackageScan};
+pub use library::{PackageContent, PackageEntry, PackagePlatform, PackageScan};
 pub use listing::{ListEntry, Listing, list_dir, list_explorer};
 pub use ps5_dump_forge_archive::{
     ARCHIVE_PASSWORD_REQUIRED, ARCHIVE_PASSWORD_WRONG, ArchiveFormat,

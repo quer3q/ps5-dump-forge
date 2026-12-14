@@ -63,6 +63,11 @@ fn hint(code: u32) -> Option<&'static str> {
         0x80A3_000C => "close the game before installing",
         0x80A3_0002 => "not enough free space",
         0x80A3_0008 | 0x80A3_0009 => "the package is broken or the wrong type",
+        // CE-107872-5. An install keeps a second copy while it works, so the drive chosen in
+        // Settings > Storage > Installation location needs room for the package twice over.
+        0x80B2_1104 => {
+            "not enough free space on the install drive (it needs about twice the package)"
+        }
         _ => return None,
     })
 }

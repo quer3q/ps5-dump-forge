@@ -182,6 +182,8 @@ pub(crate) struct Entry {
 pub(crate) struct Container {
     pub content_id: String,
     pub content_type: u32,
+    /// A PS4 package says it is an update with a patch bit in here.
+    pub content_flags: u32,
     pub entries: Vec<Entry>,
 }
 
@@ -241,6 +243,7 @@ pub(crate) fn container(pkg: &mut Pkg, cnt_offset: u64) -> Result<Container> {
     Ok(Container {
         content_id,
         content_type: be32(&head, 0x74),
+        content_flags: be32(&head, 0x78),
         entries,
     })
 }

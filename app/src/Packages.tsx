@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { api, errorText, prettyBytes, type PackageContent, type PackageEntry, type PackageScan } from "./api";
+import { api, errorText, prettyBytes, type PackageContent, type PackageEntry, type PackagePlatform, type PackageScan } from "./api";
 import { basename, Dots, FreeSpace, notifyDeleted, PathLine } from "./common";
 import { confirmDelete } from "./delete";
 import { gameTitle, useMessages } from "./i18n";
@@ -13,6 +13,9 @@ import type { Action } from "./jobs";
 const name = (e: PackageEntry) => gameTitle(e.title_names, e.title_name) || e.title_id || basename(e.path);
 
 const TONE: Record<PackageContent, string> = { game: "", patch: " orange", additional_content: " violet", unknown: "" };
+
+/** The console a package installs on, as its header names it; nothing when neither magic is there. */
+const PLATFORM: Record<PackagePlatform, string | null> = { ps4: "PS4", ps5: "PS5", unknown: null };
 
 export function Packages(props: { visible: boolean; dispatch: (a: Action) => void; switcher?: ReactNode }) {
   const t = useMessages().install;
@@ -208,7 +211,13 @@ function Row(props: {
       <bdi>{prettyBytes(e.size)}</bdi>
     </div>
   );
-  const kind = <span className={`tag${TONE[e.content]}`}>{t.content[e.content]}</span>;
+  const platform = PLATFORM[e.platform];
+  const tags = (
+    <>
+      {platform && <span className="tag blue">{platform}</span>}
+      <span className={`tag${TONE[e.content]}`}>{t.content[e.content]}</span>
+    </>
+  );
   const actions = (
     <span className="library-actions">
       <button type="button" className="small" disabled={props.locked} aria-label={t.installName(n)} title={t.installName(n)} onClick={props.onInstall}>
@@ -236,7 +245,7 @@ function Row(props: {
         <div className="library-name">{n}</div>
         {sub}
       </div>
-      <div className="library-kind">{kind}</div>
+      <div className="library-kind">{tags}</div>
       <div className="library-path">
         <PathLine path={e.path} />
       </div>
@@ -251,7 +260,7 @@ function Row(props: {
         <PathLine path={e.path} />
       </div>
       <div className="library-foot">
-        <span className="library-tags">{kind}</span>
+        <span className="library-tags">{tags}</span>
         {actions}
       </div>
     </li>
