@@ -1210,7 +1210,7 @@ button.kind-chip.lz4 { --h: var(--lz4-ink); --h-bg: var(--lz4-tint); --h-line: v
 .library-row .library-cover { grid-area: cover; width: 48px; height: 48px; border-radius: 8px; }
 .library-row .library-cover.none .icon { width: 22px; height: 22px; }
 .library-row .library-text { grid-area: text; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.library-row .library-kind { grid-area: kind; display: flex; }
+.library-row .library-kind { grid-area: kind; display: flex; flex-wrap: wrap; gap: 4px; }
 .library-row .library-path { grid-area: path; min-width: 0; }
 .library-row .library-path .pathline { margin: 0; }
 .library-row .library-actions { grid-area: acts; }

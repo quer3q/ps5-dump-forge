@@ -20,6 +20,8 @@ use ps5upload_fpkg::crypto::{
     DEFAULT_PASSCODE, derive_ekpfs, derive_pfs_key, derive_xts_keys, sha3,
 };
 use ps5upload_fpkg::outer::{Dinode, OuterImage, parse_dinodes};
+use ps5upload_fpkg::ps4_param;
+use ps5upload_fpkg::ps4_pkg::Ps4Kind;
 use ps5upload_fpkg::source::{SourceFile, SourceTree};
 use ps5upload_fpkg::xts::Xts;
 use ps5upload_fpkg::{BLOCK, Error, ReadSeek, Result, naps};
@@ -516,15 +518,25 @@ pub fn is_patch(path: &Path) -> bool {
 /// What a package says from its header and container alone (a few KiB; the image is never opened).
 #[derive(Debug, Clone)]
 pub struct Peek {
-    /// A patch package (`\x7FLIH`); its container is the patched package's.
+    /// A patch package: a `\x7FLIH` one, whose container is the patched package's, or a PS4
+    /// update, which says so in its own container.
     pub patch: bool,
     pub content_id: String,
-    /// `0x20`/`0x26` a game, `0x21` additional content.
+    /// `0x20`/`0x26` a game, `0x21` additional content; a PS4 package's are `0x1A`..`0x1E`.
     pub content_type: u32,
-    /// The plaintext `param.json`, when at most `max_param` bytes.
+    /// A PS4 package (a bare `\x7FCNT` at offset 0): what its header and `param.sfo` say it is.
+    pub ps4_kind: Option<Ps4Kind>,
+    /// A PS4 package's `param.sfo` version; a PS5 one carries its version in `param.json`.
+    pub version: Option<String>,
+    /// The plaintext `param.json`, when at most `max_param` bytes. A PS4 package has none, so
+    /// its titles are read into one (`ps4_param::param_json`) - but only when its `param.sfo`
+    /// names a title, since that function would otherwise invent "Unknown Game".
     pub param_json: Option<Vec<u8>>,
     pub icon0_size: Option<u64>,
 }
+
+/// A PS4 package's `param.sfo`, the one container entry its title and version come from.
+const PARAM_SFO: u32 = 0x1000;
 
 /// [`Peek`] at the package `path`.
 pub fn peek(path: &Path, max_param: u64) -> Result<Peek> {
@@ -532,6 +544,11 @@ pub fn peek(path: &Path, max_param: u64) -> Result<Peek> {
     let len = file.metadata()?.len();
     let mut pkg = Pkg::new(Box::new(file), len);
     let patch = lih::is_lih_at(&mut pkg)?;
+    // A PS4 package is a bare container, read here as the PS5 one's is: the same header and
+    // entry table (`param.sfo` where a PS5 package has `param.json`), its image never opened.
+    if !patch && is_ps4(&mut pkg)? {
+        return peek_ps4(&mut pkg, max_param);
+    }
     let cnt_offset = if patch {
         lih::container_at(&mut pkg)?
     } else {
@@ -554,7 +571,52 @@ pub fn peek(path: &Path, max_param: u64) -> Result<Peek> {
     Ok(Peek {
         patch,
         content_type: cnt.content_type,
+        ps4_kind: None,
+        version: None,
         icon0_size: plain(ids::ICON0_PNG).map(|e| e.size),
+        content_id: cnt.content_id,
+        param_json,
+    })
+}
+
+/// The package starts with a PS4 package's magic.
+fn is_ps4(pkg: &mut Pkg) -> Result<bool> {
+    let mut magic = [0u8; 4];
+    pkg.read_at(0, &mut magic)?;
+    Ok(&magic == b"\x7FCNT")
+}
+
+/// [`Peek`] at a PS4 package: its container's header, its `param.sfo`, and the kind the two
+/// name together (`ps5upload_pkg::kind::classify`, the rules `ps4_pkg` reads them by).
+fn peek_ps4(pkg: &mut Pkg, max_param: u64) -> Result<Peek> {
+    let cnt = pfs::container(pkg, 0)?;
+    let entry = (cnt.entry(PARAM_SFO))
+        .filter(|e| e.size > 0 && e.size <= max_param && e.flags1 & protected::FLAG == 0);
+    let mut sfo = vec![0u8; entry.map_or(0, |e| e.size as usize)];
+    if let Some(e) = entry {
+        pkg.read_at(e.at, &mut sfo)?;
+    }
+    let params = ps5upload_pkg::sfo_params(&sfo).unwrap_or_default();
+    let text = |key| ps5upload_fpkg::ps4_pkg::sfo_text(&params, key);
+    let category = text("CATEGORY").unwrap_or_default();
+    let kind = match ps5upload_pkg::kind::classify(cnt.content_type, cnt.content_flags, &category).0
+    {
+        ps5upload_pkg::kind::Kind::Base => Ps4Kind::Game,
+        ps5upload_pkg::kind::Kind::Patch => Ps4Kind::Patch,
+        ps5upload_pkg::kind::Kind::Dlc => Ps4Kind::Addon,
+    };
+    let title_id = text("TITLE_ID")
+        .unwrap_or_else(|| ps5upload_pkg::kind::title_id_of_content_id(&cnt.content_id));
+    let titled = text("TITLE").is_some() || text("TITLE_01").is_some();
+    let param_json = titled.then(|| ps4_param::param_json(&params, &title_id).into_bytes());
+    Ok(Peek {
+        patch: kind == Ps4Kind::Patch,
+        content_type: cnt.content_type,
+        ps4_kind: Some(kind),
+        version: text("APP_VER").or_else(|| text("VERSION")),
+        icon0_size: (cnt.entry(ids::ICON0_PNG))
+            .filter(|e| e.size > 0 && e.flags1 & protected::FLAG == 0)
+            .map(|e| e.size),
         content_id: cnt.content_id,
         param_json,
     })

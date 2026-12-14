@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use ps5upload_fpkg::ps4_pkg::Ps4Kind;
 use serde::Serialize;
 
 use crate::finalize::{FileId, path_id};
@@ -306,6 +307,18 @@ fn walk<'a>(roots: &[PathBuf], limits: &'a Limits, classify: Classify<'a>) -> Wa
     walk
 }
 
+/// Which console a package is for, by the magic its header carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackagePlatform {
+    /// A bare `\x7FCNT` container at offset 0.
+    Ps4,
+    /// A finalized image (`\x7FFIH`) or a patch package (`\x7FLIH`).
+    Ps5,
+    /// Neither magic: the console judges it.
+    Unknown,
+}
+
 /// What a package installs, by its container.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -313,7 +326,7 @@ pub enum PackageContent {
     Game,
     /// A patch package (`\x7FLIH`).
     Patch,
-    /// A DLC or another add-on (content type `0x21`).
+    /// A DLC or another add-on (PS5 content type `0x21`, PS4 `0x1B`/`0x1C`).
     AdditionalContent,
     /// Unreadable, or a content type Forge doesn't know: the console judges it.
     Unknown,
@@ -324,6 +337,7 @@ pub enum PackageContent {
 pub struct PackageEntry {
     pub path: PathBuf,
     pub size: u64,
+    pub platform: PackagePlatform,
     pub content_id: Option<String>,
     pub title_id: Option<String>,
     pub title_name: Option<String>,
@@ -341,12 +355,26 @@ pub struct PackageScan {
     pub truncated: bool,
 }
 
+/// Which console the package's first four bytes name, read on its own so even a package no
+/// reader opens is labelled.
+fn platform_of(path: &Path) -> PackagePlatform {
+    use std::io::Read;
+    let mut magic = [0u8; 4];
+    let read = fs::File::open(path).and_then(|mut f| f.read_exact(&mut magic));
+    match (read.is_ok(), &magic) {
+        (true, b"\x7FCNT") => PackagePlatform::Ps4,
+        (true, b"\x7FFIH" | b"\x7FLIH") => PackagePlatform::Ps5,
+        _ => PackagePlatform::Unknown,
+    }
+}
+
 /// A package's entry from its header and container alone (`fpkg::peek`, a few KiB read).
 fn probe_package(path: &Path) -> Result<Option<PackageEntry>, String> {
     let size = fs::metadata(path).map_err(|e| e.to_string())?.len();
     let mut entry = PackageEntry {
         path: path.to_path_buf(),
         size,
+        platform: platform_of(path),
         content_id: None,
         title_id: None,
         title_name: None,
@@ -359,10 +387,10 @@ fn probe_package(path: &Path) -> Result<Option<PackageEntry>, String> {
     let Ok(peek) = ps5_dump_forge_fpkg::peek(path, MAX_PARAM_JSON) else {
         return Ok(Some(entry));
     };
-    entry.content = match peek.content_type {
+    entry.content = match (peek.ps4_kind, peek.content_type) {
         _ if peek.patch => PackageContent::Patch,
-        0x20 | 0x26 => PackageContent::Game,
-        0x21 => PackageContent::AdditionalContent,
+        (Some(Ps4Kind::Game), _) | (None, 0x20 | 0x26) => PackageContent::Game,
+        (Some(Ps4Kind::Addon), _) | (None, 0x21) => PackageContent::AdditionalContent,
         _ => PackageContent::Unknown,
     };
     entry.content_id = Some(peek.content_id).filter(|id| !id.is_empty());
@@ -375,6 +403,8 @@ fn probe_package(path: &Path) -> Result<Option<PackageEntry>, String> {
         entry.title_names = crate::inspect::title_names(json);
         entry.version = (json.get("contentVersion").and_then(|v| v.as_str())).map(str::to_string);
     }
+    // A PS4 package's version is its `param.sfo`'s, read with the rest of its container.
+    entry.version = peek.version.or(entry.version);
     entry.title_id = info.title_id;
     Ok(Some(entry))
 }
@@ -667,6 +697,88 @@ mod tests {
         assert_eq!(
             (junk.size, junk.title_id.as_deref(), junk.has_cover),
             (13, None, false)
+        );
+        assert!(
+            scan.entries
+                .iter()
+                .all(|e| e.platform != PackagePlatform::Ps4)
+        );
+    }
+
+    /// A PS4 package: a bare `\x7FCNT` container holding `param.sfo`, the entry table at
+    /// 0x2A80 as LibOrbisPkg writes it.
+    fn ps4_package(content_id: &str, content_type: u32, fields: &[(&str, SfoField)]) -> Vec<u8> {
+        let sfo = ps5upload_fpkg::ps4_pkg_write::param_sfo(fields).unwrap();
+        let (table, data) = (0x2A80usize, 0x7900usize);
+        let mut bytes = vec![0u8; data + sfo.len()];
+        bytes[..4].copy_from_slice(b"\x7FCNT");
+        bytes[0x10..0x14].copy_from_slice(&1u32.to_be_bytes());
+        bytes[0x18..0x1C].copy_from_slice(&(table as u32).to_be_bytes());
+        bytes[0x40..0x40 + content_id.len()].copy_from_slice(content_id.as_bytes());
+        bytes[0x74..0x78].copy_from_slice(&content_type.to_be_bytes());
+        bytes[table..table + 4].copy_from_slice(&0x1000u32.to_be_bytes());
+        bytes[table + 16..table + 20].copy_from_slice(&(data as u32).to_be_bytes());
+        bytes[table + 20..table + 24].copy_from_slice(&(sfo.len() as u32).to_be_bytes());
+        bytes[data..].copy_from_slice(&sfo);
+        bytes
+    }
+
+    use ps5upload_fpkg::ps4_pkg_write::SfoField;
+
+    /// A PS4 package is read from its own container: platform, kind, title and version.
+    #[test]
+    fn scan_packages_reads_a_ps4_package() {
+        let root = tmp("ps4-root");
+        put(
+            &root,
+            "game.pkg",
+            &ps4_package(
+                "EP0000-CUSA01234_00-TESTGAME00000000",
+                0x1A,
+                &[
+                    ("APP_VER", SfoField::Text("01.02", 8)),
+                    ("CATEGORY", SfoField::Text("gd", 4)),
+                    ("TITLE", SfoField::Text("Ps4 Game", 128)),
+                    ("TITLE_ID", SfoField::Text("CUSA01234", 12)),
+                ],
+            ),
+        );
+        // An add-on (type AC), which the console installs beside the game.
+        put(
+            &root,
+            "addon.pkg",
+            &ps4_package(
+                "EP0000-CUSA01234_00-ADDON00000000000",
+                0x1B,
+                &[("CATEGORY", SfoField::Text("ac", 4))],
+            ),
+        );
+
+        let roots = [root.to_path_buf()];
+        let scan = packages(&roots, &LIMITS, &|_| Ok(()));
+        // Sorted by title, untitled last: the game first, the add-on with no TITLE after it.
+        let game = &scan.entries[0];
+        let addon = &scan.entries[1];
+        assert_eq!(
+            (game.platform, game.content, game.version.as_deref()),
+            (PackagePlatform::Ps4, PackageContent::Game, Some("01.02"))
+        );
+        assert_eq!(
+            (game.title_id.as_deref(), game.title_name.as_deref()),
+            (Some("CUSA01234"), Some("Ps4 Game"))
+        );
+        assert_eq!(
+            game.content_id.as_deref(),
+            Some("EP0000-CUSA01234_00-TESTGAME00000000")
+        );
+        // No TITLE in its `param.sfo`: no made-up name, as for a package no reader opens.
+        assert_eq!(
+            (addon.platform, addon.content, addon.title_name.as_deref()),
+            (
+                PackagePlatform::Ps4,
+                PackageContent::AdditionalContent,
+                None
+            )
         );
     }
 }

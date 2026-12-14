@@ -88,7 +88,13 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
 - `crates/ps5-dump-forge-fpkg`: streaming `.pkg` reader (`FpkgSource`), CNT entries merged with the
   inner filesystem; Kraken blocks decoded by the vendored `kraken_image` (PFSv3 byte shuffles undone,
   `SHUFFLES`, upstream's since v12.6.30); `peek` (header and container only, a few KiB: patch, content ID and type,
-  plaintext `param.json`, `icon0.png` size; the package scan's); `protected.rs` decrypts a protected container
+  plaintext `param.json`, `icon0.png` size; the package scan's). A **PS4 package** (a bare `\x7FCNT` at offset 0,
+  which the reader itself refuses) is peeked as well, from the same header and entry table: `ps4_kind` from
+  `content_type`/`content_flags` and `param.sfo`'s CATEGORY (`ps5upload_pkg::kind::classify`, the rules the
+  vendored `ps4_pkg` reads them by), `version` from `APP_VER` (else `VERSION`), the `icon0.png` entry, and -
+  where its `param.sfo` names a TITLE - the `param.json` `ps4_param::param_json` makes of its `TITLE_NN`, so a
+  PS4 package's titles read like every other package's (without a TITLE that function would invent "Unknown
+  Game", and the row is better off showing its file name); `protected.rs` decrypts a protected container
   entry (`flags1` bit 31: `nptitle.dat`, the `npbind.dat` files a package keeps only in its container; issue #45),
   the inverse of the builder's `crypto::encrypt_entry`, once at open and served from memory (`Where::Held`), after
   `key_check` passes the passcode against the entry-keys slot (else it is left out, a details line says why; the
@@ -1057,11 +1063,14 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   server's current roots (any case), scanned on the first visit and on Refresh, nothing kept; core
   `scan_packages(roots)` (`library.rs`: the package walk's limits above, game folders entered too; each
   package read only by `fpkg::peek`, its header and container, a few KiB, a patch's blocks not placed) →
-  `PackageScan {entries: [PackageEntry {path, size, content_id, title_id, title_name, title_names, version,
+  `PackageScan {entries: [PackageEntry {path, size, platform, content_id, title_id, title_name, title_names, version,
   content, has_cover}], truncated}`, `content` `game`/`patch`/`additional_content`/`unknown` (unreadable, or a
-  content type Forge doesn't know: listed untitled, the console judges it), sorted by title, untitled last;
+  content type Forge doesn't know: listed untitled, the console judges it), `platform` `ps4`/`ps5`/`unknown` from
+  the first four bytes alone (`\x7FCNT` a PS4 package, `\x7FFIH`/`\x7FLIH` a PS5 one), so even a package no
+  reader opens is labelled; sorted by title, untitled last;
   server `POST /api/package_scan {}` (the 2-read cap, 409 once stopping, 400 on a computer; the app has none).
   Rows (a package icon, no cover read): title (else title ID, else file name), title ID, version, size, a
+  platform tag (**PS4**/**PS5**, blue, `PLATFORM` in `Packages.tsx`; none where neither magic is there) and a
   content tag (Patch orange, Additional content violet), the path, **Install** and right of it a trash button
   (by user request: `confirmDelete`'s file variant and `delete_path`; the row leaves the list, no rescan);
   the head shows the free space, Refresh and a Cards / List toggle (List the default, memory only).
@@ -1069,14 +1078,18 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
 - Install (user request; core `install.rs`, `ps5/installer.c`): `ConvertRequest.install` (a `.pkg` here, on a
   peer or a NAS; `source`, `output` and `format` ignored) is an install job, stages `preflight`, `install`; off
   the PS5, with any edit, extract, transfer, LZ4, zstd, backport or replace option, or for a file that isn't a
-  `\x7FCNT`/`\x7FLIH` package (a link, empty, not a file) a preflight finding. Sony's installer takes a URL
+  `\x7FCNT`/`\x7FLIH` package (a link, empty, not a file) a preflight finding. A PS4 package (a bare `\x7FCNT`
+  container) installs the same way and needs nothing of its own: Sony's installer reads the platform out of the
+  package (verified on a console, FW 13.60: a 247 MB PS4 game accepted, fetched whole and registered under
+  `/user/app/CUSA.....`). Sony's installer takes a URL
   (at most 127 bytes) and pulls the package over HTTP Range requests (several connections, HEAD, keep-alive,
   sometimes a `<package>.crc` sidecar), so the job serves it on a `127.0.0.1` port of its own
   (`http://127.0.0.1:<port>/<16 hex>/<name>`: the file's name when plain ASCII, else `<content id>.pkg`, else
   `package.pkg`; at most 16 connections, a fixed past `Last-Modified`) and hands that URL to
   `forge_pkg_install` (`sceAppInstUtilInstallByPackage`, the name hint the file's name without `.pkg`). Sony
-  refuses at once with a code (`0x80A3...`, a hint where known: base game missing, wrong version, close the
-  game, no space, ...) or fetches; the bar is the bytes served at least once, and the job is done once every
+  refuses at once with a code (`0x80A3...`/`0x80B2...`, a hint where known: base game missing, wrong version,
+  close the game, no space (`0x80B21104`, CE-107872-5: the install drive needs room for the package twice
+  over), ...) or fetches; the bar is the bytes served at least once, and the job is done once every
   byte was served and 2 s pass with no request; 5 min with no request fails it, a cancel says the PS5 may still
   list the download. Nothing is written here. ponytail: done means every byte was fetched once; whether the PS5
   finishes the install is not seen. It runs in the transfer slot (an install waits behind a transfer and the

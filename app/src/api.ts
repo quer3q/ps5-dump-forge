@@ -416,10 +416,14 @@ export type RuntimePlatform = "host" | "ps5";
 
 export type PackageContent = "game" | "patch" | "additional_content" | "unknown";
 
+/** Which console the package is for, by the magic its header carries. */
+export type PackagePlatform = "ps4" | "ps5" | "unknown";
+
 /** The title fields are null when its container can't be read. */
 export interface PackageEntry {
   path: string;
   size: number;
+  platform: PackagePlatform;
   content_id: string | null;
   title_id: string | null;
   title_name: string | null;

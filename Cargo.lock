@@ -2640,6 +2640,7 @@ version = "0.6.4"
 dependencies = [
  "aes",
  "ps5upload-fpkg",
+ "ps5upload-pkg",
 ]
 
 [[package]]
