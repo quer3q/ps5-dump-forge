@@ -75,6 +75,7 @@ export const transport: Transport = {
   onDrop,
   // A drop here is a host path: an `add` takes it as it is.
   stage: () => Promise.reject("Uploads are for the web page only."),
+  forgetJobs: () => Promise.resolve(),
   discardStaged: () => Promise.resolve(),
   connect: (cmd, args) => invoke(`connect_${cmd}`, args),
   connectUpload: () => Promise.reject("uploads come from the http build only"),

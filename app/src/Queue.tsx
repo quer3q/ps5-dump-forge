@@ -3,7 +3,7 @@
 
 import { useRef, useState } from "react";
 
-import { errorText } from "./api";
+import { api, errorText } from "./api";
 import { useMessages } from "./i18n";
 import { Icon } from "./icons";
 import { JobsCard, retriedJobs, retryJob } from "./JobList";
@@ -90,7 +90,11 @@ export function Queue(props: { jobs: Job[]; dispatch: (a: Action) => void }) {
           <button
             type="button"
             className="small"
-            onClick={() => finished && dispatch({ type: "clearFinished" })}
+            onClick={() => {
+              if (!finished) return;
+              void api.forgetJobs(jobs.filter((j) => j.result && !j.remote).map((j) => j.id));
+              dispatch({ type: "clearFinished" });
+            }}
             aria-disabled={!finished || undefined}
           >
             <Icon name="trash" />

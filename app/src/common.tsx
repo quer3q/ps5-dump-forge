@@ -24,7 +24,7 @@ import { nasName, nasPath } from "./peers";
 import { useCoverGlow } from "./glow";
 import { Icon, type IconName } from "./icons";
 import { useSavedNames } from "./useConnectState";
-import { getPrefs, setPrefs } from "./prefs";
+import { getPrefs, setPrefs, usePrefs } from "./prefs";
 import "./source-card.css";
 
 // Format names stay as they are in every language; only "Folder" is translated (kindLabel).
@@ -1214,8 +1214,9 @@ export function usePlatform(): RuntimePlatform | null {
   return p;
 }
 
-/** `level` or the device's default; mirrors core's `KrakenLevel::default` (Smallest on a computer, Fast on the PS5). */
+/** `level`, else the last one picked, else the device's default (core's `KrakenLevel::default`: Smallest on a computer, Fast on the PS5). */
 export function useKrakenLevel(level: KrakenLevel | null): KrakenLevel {
   const platform = usePlatform(); // every render: hooks can't sit behind `??`
-  return level ?? (platform === "ps5" ? "fast" : "smallest");
+  const saved = usePrefs().krakenLevel;
+  return level ?? saved ?? (platform === "ps5" ? "fast" : "smallest");
 }

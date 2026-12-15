@@ -5,6 +5,7 @@ import type { InnerFormat, KrakenLevel } from "../api";
 import { basename, FormatPicker, PathLine } from "../common";
 import { pick } from "../api";
 import { useMessages } from "../i18n";
+import { setPrefs } from "../prefs";
 import { Icon, type IconName } from "../icons";
 import { type Engine, type PackLevel } from "./formats";
 
@@ -136,7 +137,7 @@ export function KrakenLevelField(props: { value: KrakenLevel; onChange: (l: Krak
       groupLabel={t.compressionLevel}
       options={KRAKEN_LEVELS}
       value={props.value}
-      onChange={props.onChange}
+      onChange={(l) => (setPrefs({ krakenLevel: l }), props.onChange(l))}
       icon={(l) => KRAKEN_ICON[l]}
       text={(l) => t.kraken[l].label}
       hint={(l) => t.kraken[l].note.text}

@@ -118,6 +118,7 @@ export const transport: Transport = {
   },
   onDrop,
   stage: upload,
+  forgetJobs: (ids) => call<null>("forget_jobs", { ids }).then(() => undefined, () => undefined),
   discardStaged: (source) => call<null>("edit_discard", { source }).then(() => undefined),
   connect: connectCall,
   connectUpload,

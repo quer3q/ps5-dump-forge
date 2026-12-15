@@ -349,7 +349,7 @@ export const packsStep = defineStep<PacksState>({
             ...r,
             format,
             inner: format === "ffpfsc" ? s.inner : null,
-            ...(s.krakenLevel && { kraken_level: s.krakenLevel }),
+            kraken_level: s.krakenLevel ?? getPrefs().krakenLevel,
             ffpfsc_level: s.ffpfscLevel,
           };
     const choice = c.packs;

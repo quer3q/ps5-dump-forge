@@ -4,6 +4,7 @@
 
 import { useSyncExternalStore, type ReactNode } from "react";
 
+import type { KrakenLevel } from "./api";
 import { useMessages } from "./i18n";
 
 export type Theme = "dark" | "light";
@@ -23,6 +24,8 @@ export type Prefs = {
   defaultOutputDir: string;
   /** The folder of the last game opened, so a source picker starts there; empty starts at the drives. */
   lastSourceDir: string;
+  /** The last FPKG Kraken level picked: the default next time (unset: the platform's). */
+  krakenLevel?: KrakenLevel;
 };
 
 const KEY = "forge.ui";
@@ -40,6 +43,7 @@ function load(): Prefs {
       installedGames: v.installedGames === true,
       defaultOutputDir: typeof v.defaultOutputDir === "string" ? v.defaultOutputDir : "",
       lastSourceDir: typeof v.lastSourceDir === "string" ? v.lastSourceDir : "",
+      krakenLevel: ["fast", "balanced", "smallest", "stored"].includes(v.krakenLevel) ? v.krakenLevel : undefined,
     };
   } catch {
     return DEFAULTS;

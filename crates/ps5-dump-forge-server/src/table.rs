@@ -72,6 +72,13 @@ impl Table {
         None
     }
 
+    /// Drops finished jobs from the list; an unfinished id stays.
+    pub fn forget(&mut self, ids: &[JobId]) {
+        self.jobs
+            .retain(|id, e| e.done.is_none() || !ids.contains(id));
+        self.finished.retain(|id| self.jobs.contains_key(id));
+    }
+
     /// A job whose `Done` came first gives its end notice here, if any.
     // ponytail: an entry already dropped from history would come back here, but that needs 32
     // jobs to finish while `start` runs, and admission (held across it) caps them at 8.
@@ -215,6 +222,17 @@ mod tests {
                 })
                 .map_err(str::to_string),
         }
+    }
+
+    #[test]
+    fn forget_drops_finished_only() {
+        let mut t = Table::default();
+        t.admit(1, request("/o/a"));
+        t.admit(2, request("/o/b"));
+        t.record(&done(2, Ok("/o/b")));
+        t.forget(&[1, 2]);
+        assert_eq!(t.snapshot().len(), 1);
+        assert!(t.finished.is_empty());
     }
 
     /// The end notice comes once, from whichever of `admit` and `Done` is last.

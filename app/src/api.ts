@@ -663,6 +663,7 @@ export const api = {
     onProgress?: (sent: number, total: number) => void,
     signal?: AbortSignal,
   ) => transport.stage(source, gamePath, file, onProgress, signal),
+  forgetJobs: (ids: number[]) => transport.forgetJobs(ids),
   discardStaged: (source: string) => transport.discardStaged(source),
   cancelJob: (id: JobId) => invoke<void>("cancel_job", { id }),
   /** The page asks first; core refuses links, roots and anything a job uses. */

@@ -88,6 +88,8 @@ export interface Transport {
     signal?: AbortSignal,
   ): Promise<string>;
   discardStaged(source: string): Promise<void>;
+  /** http build: drops these finished jobs from the server's list so a reload does not restore them; the app keeps none. */
+  forgetJobs(ids: number[]): Promise<void>;
   /** Tauri `connect_<cmd>` or `/api/connect/<cmd>` (`state` a GET), snake_case keys both ways; `nas_save` resolves with its bare id. */
   connect<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
   /** http build: Connect's phone upload; `replace`: a file at that name is replaced. The app rejects. */

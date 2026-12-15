@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { KrakenLevelField } from "./build/fields";
 import { api, errorText, prettyBytes, prettyDuration, type ConvertRequest, type RuntimePlatform, type KrakenLevel, type EditCheck, type Format, type Inspection } from "./api";
 import type { SummaryLine } from "./build/steps";
+import { getPrefs } from "./prefs";
 import { Modal, openOverlay, usePlatform, useKrakenLevel } from "./common";
 import type { AddSource, Pending } from "./EditChanges";
 import { checkable, toEdits, type CoreEdit } from "./explorer";
@@ -39,7 +40,7 @@ export function editRequest(source: string, kind: string, edits: CoreEdit[], reb
     edits,
     edit_rebuild: kind !== "folder" && rebuild,
     // A .pkg rebuild only; null: core's default for the device.
-    ...(kind === "pkg" && rebuild && kraken && { kraken_level: kraken }),
+    ...(kind === "pkg" && rebuild && { kraken_level: kraken ?? getPrefs().krakenLevel }),
   };
 }
 

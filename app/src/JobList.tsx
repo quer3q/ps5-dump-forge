@@ -253,6 +253,7 @@ const JobCard = memo(function JobCard(props: { job: Job; fresh: boolean; dispatc
       const other = row?.nextElementSibling ?? row?.previousElementSibling;
       other?.querySelector<HTMLElement>("button")?.focus();
     }
+    if (job.result && !job.remote) void api.forgetJobs([job.id]);
     dispatch({ type: "dismiss", id: job.id });
   };
 

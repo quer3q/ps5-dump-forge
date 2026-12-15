@@ -99,7 +99,7 @@ export function Patch(p: ToolProps) {
         patch_base: base!.path,
         inner: format === "ffpfsc" ? "exfat" : null,
         replace_ampr_emu: getPrefs().replaceAmprEmu,
-        ...(format === "pkg" && level && { kraken_level: level }),
+        ...(format === "pkg" && { kraken_level: level ?? getPrefs().krakenLevel }),
       }),
     );
   return (

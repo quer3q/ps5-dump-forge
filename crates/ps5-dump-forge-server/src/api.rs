@@ -370,6 +370,11 @@ struct VersionArg {
 }
 
 #[derive(Deserialize)]
+struct IdsArg {
+    ids: Vec<JobId>,
+}
+
+#[derive(Deserialize)]
 struct IdArg {
     id: JobId,
 }
@@ -538,6 +543,10 @@ impl Server {
             (true, "start_job") => self.start_job(body),
             (true, "cancel_job") => {
                 self.jobs.cancel(parse::<IdArg>(body)?.id);
+                Ok(Response::json(&()))
+            }
+            (true, "forget_jobs") => {
+                lock(&self.table).forget(&parse::<IdsArg>(body)?.ids);
                 Ok(Response::json(&()))
             }
             (true, "stale_parts") => self.stale_parts(body),

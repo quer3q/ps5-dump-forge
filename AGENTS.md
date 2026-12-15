@@ -241,7 +241,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   replaces `transport-tauri.tsx`, `main-http.tsx` runs `launcher.ts`
   (start the payload via elfldr) and `appcache.ts` first.
   Shell: `App.tsx` (the side rail of screens (Build, Queue, Transfer, Workbench, Storage, Connect, Settings, About), its foot; L2/R2), `prefs.tsx` (`forge.ui`: theme, scheme, rail,
-  advanced folds, the replace switch, the default output folder, the last source folder).
+  advanced folds, the replace switch, the default output folder, the last source folder, the last FPKG Kraken level picked).
   Build screen (`app/src/build/`; Convert and Pack merged): `Build.tsx` (folds `STEPS`, the summary, the space
   line, Build / Add to queue), `steps.ts` (the step contract), `packs.tsx` (the Target step: packs and format,
   levels, the result panel, output), `backport.tsx` (the Backport step), `options.tsx` (Restore metadata,
@@ -1470,7 +1470,9 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   jobs, and only Queue's rail item counts the unfinished (queued + running) ones (`.count`, hidden from screen
   readers, which read "N active"). Head: running, queued and failed counts; **Retry failed** (each failed row
   started again one after another, the old rows kept as the per-job Retry keeps its row, D4; a row it retried
-  isn't retried twice); **Clear finished** (this device's only); filters All / Running / Failed / Done. No reorder
+  isn't retried twice); **Clear finished** (this device's only); it and a row's Dismiss also drop those
+  finished jobs from the server's job table (`POST /api/forget_jobs {ids}` → `null`, `Table::forget`, unfinished ids
+  ignored; Tauri a no-op), so a reload doesn't restore them (another open page keeps them until its reload); filters All / Running / Failed / Done. No reorder
   (D6). By type (`jobType`: install, transfer, check (Dump check), compare, metadata (a preview), edit for edits, a metadata restore and Extract, pack for any LZ4 or zstd pack or unpack
   (`packJob`), else convert; check, compare and metadata rows show the game, no format pill) a row is a tile in the app's black (`--inset`, by user decision; no edge ring) with its
   type's tag: Edit blue (`.tag.edit`), Dump check, Compare and Metadata tags, Pack (`.tag.lz4`), Transfer and Install green (`.tag.transfer`,
@@ -1587,10 +1589,10 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `localStorage`, the old shortcuts' key, issue #18; unreadable storage is none), the output naming (`forge.naming`, issue #33; unreadable or invalid is the default), the UI
   preferences (`forge.ui`, `prefs.tsx`, by user decision, D1: theme, scheme, collapsed rail, "Always show advanced
   options", "Replace ampr_emu with ampr-emu-ng", sent per request as `replace_ampr_emu`, "Show installed games", Settings' default output folder (`defaultOutputDir`) and the last game's folder
-  (`lastSourceDir`); unreadable storage is the defaults) and the PS5 Settings notification switch (kept by the server on the console as `notifications.off`; by
+  (`lastSourceDir`), the last FPKG Kraken level picked (`krakenLevel`, the default next time in Build, Edit's `.pkg` rebuild and Apply patch); unreadable storage is the defaults) and the PS5 Settings notification switch (kept by the server on the console as `notifications.off`; by
   user decision). Defaults: Build's None + fpkg (`.pkg`) for every source (D8: a packed game is decoded unless its
   own kind is picked; picker order Folder, fpkg, then under More exfat, ffpkg, ffpfsc, ffpfs), exfat inside a `.ffpfsc` in the UI (by user decision; core and CLI keep ffpkg; Build's Advanced fold), at zlib
-  level 6, all cores for compression (`serve`: cores − 1; PS5: its 5 CPUs − 2), `.pkg` Kraken level `smallest` on a computer, `fast` on the PS5 (core `KrakenLevel::default` by `cfg(target_os = "freebsd")`, the UI by platform; `smallest` is the closest to Sony's level 7, Oodle Optimal3; also `balanced`, `fast`, and `stored`: every block raw, the fallback for a console that won't start a compressed
+  level 6, all cores for compression (`serve`: cores − 1; PS5: its 5 CPUs − 2), `.pkg` Kraken level `smallest` on a computer, `fast` on the PS5 (core `KrakenLevel::default` by `cfg(target_os = "freebsd")`, the UI by platform until a level is picked, then the last one picked; `smallest` is the closest to Sony's level 7, Oodle Optimal3; also `balanced`, `fast`, and `stored`: every block raw, the fallback for a console that won't start a compressed
   package; tests use `fast` only), no extra free space beyond each format's built-in spare, output next
   to the source unless Settings sets a default output folder (an empty output `dir` is the source's folder, never the process's working directory).
 - Progress is one bar per job: `Event::Progress` `done`/`total` span every pass (write, verify,
@@ -1626,11 +1628,14 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   for the version: `ps5-dump-forge-{v}-macos-arm64.dmg`, `-windows-x86-64.exe`, `-linux-x86-64.AppImage`, ...;
   `assetName` fills it in) and `selfUpdate` (true where the app can replace itself: a macOS `.app` bundle, the
   running Linux `.AppImage` (`core::running_appimage`), a Windows release `.exe`). Then **Update** is Tauri
-  `install_update {version}` (`installingNote`; plain `X.Y.Z`, newer only), else `open_update {version}` opens
+  `install_update {version}` (the toast's bar follows Tauri `update://progress` `{stage: downloading|installing,
+  done, total}`: bytes as they arrive, at most every 60 ms, a moving bar while the size is unknown, then
+  `installingStage` while the file is checked and swapped; `installingNote` before the first event; plain
+  `X.Y.Z`, newer only), else `open_update {version}` opens
   that exact file's URL in the browser via `open_url` (a dev run, a distro package); CSP `connect-src` has
   `https://api.github.com`. Self-update (`self_update.rs`, shared): refused while a job runs or a paired device
   reads or writes here, and again under `quitting` right before the swap, which it holds; the asset downloaded
-  beside the target (`download_asset_to_file`: `create_new`, SHA-256 against the release's `SHA256SUMS`,
+  beside the target (`download_asset_to_file[_with_progress]`: `create_new`, SHA-256 against the release's `SHA256SUMS`,
   removed on any failure), swapped, then the app exits and a detached helper starts the new one once this
   process is gone (Connect's ports). macOS (`macos_updater.rs`): the `.dmg` mounted read-only, the bundle's id,
   version, executable, arch and `codesign --verify --deep --strict` checked in the image and again once staged
