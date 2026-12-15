@@ -67,9 +67,14 @@ pub fn hash_path(path: &str) -> u64 {
 
 /// The raw three-lane sponge over exact bytes.
 pub fn hash_bytes(bytes: &[u8]) -> u64 {
-    let mut s0 = SEED0;
-    let mut s1 = SEED0.rotate_left(11);
-    let mut s2 = SEED0.rotate_left(23);
+    hash_seeded(bytes, SEED0, SEED1)
+}
+
+/// [`hash_bytes`] under a table's own seeds (its header's `seed` and `key`).
+pub fn hash_seeded(bytes: &[u8], seed: u64, key: u64) -> u64 {
+    let mut s0 = seed;
+    let mut s1 = seed.rotate_left(11);
+    let mut s2 = seed.rotate_left(23);
     let mut tail = 0u64;
     if !bytes.is_empty() {
         let words = (bytes.len() - 1) >> 3;
@@ -94,7 +99,7 @@ pub fn hash_bytes(bytes: &[u8]) -> u64 {
     }
     let u16 = s1;
     let u11 = s2;
-    let u6 = tail ^ s0 ^ SEED1;
+    let u6 = tail ^ s0 ^ key;
     let u17 = (u11 ^ u16).rotate_left(5) ^ u6;
     let u18 = (u11 ^ u6).rotate_left(17) ^ u16;
     let u11 = (u16 ^ u6).rotate_left(1) ^ u11;

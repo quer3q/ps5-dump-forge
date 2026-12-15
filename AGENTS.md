@@ -599,7 +599,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `contentVersion`, in the `app_tag`/`ac_tag` of the game's content ID (the whole XML when none names it: a
   title's XML lists its DLC too, issue #99) (else "offers X but not this game's version": give the manifest's
   or `_sc.pkg`'s URL) → its
-  manifest's one `_sc.pkg` piece (a `\x7FCNT` container, 70 MB measured, at most 160 MiB, in memory, its
+  manifest's one `_sc.pkg` piece (a `\x7FCNT` container, 70 to 200 MB measured, at most 256 MiB, in memory, its
   entry count bounded as a package's), size and
   SHA-256 checked; its content ID and its `param.json`'s title ID, content ID and content version must be the
   game's. Taken where they differ from the game's (`metadata::changes`, compared through the source tree):
@@ -1505,8 +1505,12 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `titlechunks.json` name + 1, at most 255 and no more than the image's 64 KiB units, as equal slices; a
   `warning:` line when the package gets fewer than the game uses; every chunk initial in the scenario. No 100-chunk
   floor and no 1 MiB placeholder files (upstream's #1122; `BuildRequest::production` sets `playgo_placeholders`
-  off). A game asking PlayGo about a chunk id the package lacks waits forever. ponytail: files aren't put back in
-  their original chunks (fix15's hash-table remap), the source's chunk labels aren't carried.
+  off). A game asking PlayGo about a chunk id the package lacks waits forever. A dump whose `sce_sys` holds valid
+  `playgo-chunk.dat` + `-hash-table.dat` + `-ficm.dat` (patch 0030, issue #103) keeps its chunks, labels, language
+  masks, scenarios (own lists and initial counts) and file map, laid out chunk by chunk, with Publishing Tools'
+  per-chunk install records and SI members (no `pfsimage.xml`); else the build is as above, with one `PlayGo:` log
+  line when a table is there but isn't used. A chunk with no data stays empty (no mchunk), as in Sony's packages and
+  fix15's. ponytail: non-ASCII paths may miss the map, Kraken builds only, not yet seen on a console.
   Vendor patch 0029 (issue #105): each empty file opens a layout record too, so a compressed image also starts
   a fresh ublock after 24 files of any size (non-empty files: 16); not yet seen on a console.
   A source without `eboot.bin` is built, not refused (vendor patch 0019; its content class: above).

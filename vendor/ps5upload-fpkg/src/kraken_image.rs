@@ -423,6 +423,9 @@ pub fn compress(
     let mut done = 0u64;
     // Whether the last block stored was a PlayGo placeholder's.
     let mut in_placeholder = false;
+    // The dump's own PlayGo chunks: each chunk, the gap and the metadata start a stored unit.
+    let chunked = plan.files.iter().any(|f| f.chunk != 0);
+    let chunk_of = |afid: usize| plan.files[plan.afid_order[afid]].chunk;
     // Each file's SHA3 runs on a thread of its own, fed its blocks in order, so the thread that
     // reads the source and keeps the pool fed does not also take it (~40% of its time). A panic
     // drops the sender, which ends the hasher too.
@@ -509,7 +512,16 @@ pub fn compress(
             // there, which the descriptor marks with an anchor.
             let placeholder = is_placeholder(&t);
             let opens = matches!(&t.source, Some((_, 0)));
-            if (placeholder && opens) || (in_placeholder && !placeholder) {
+            // A chunk owns whole units, as in Publishing Tools 2.79's packages; the zeros and the
+            // metadata do too (the install records' tail names the range from the zeros' unit).
+            let region_opens = chunked
+                && blocks
+                    .last()
+                    .is_some_and(|b: &StoredBlock| match (b.owner, t.owner) {
+                        (Owner::File(a), Owner::File(b)) => opens && chunk_of(a) != chunk_of(b),
+                        (a, b) => std::mem::discriminant(&a) != std::mem::discriminant(&b),
+                    });
+            if (placeholder && opens) || (in_placeholder && !placeholder) || region_opens {
                 let pad = cursor.next_multiple_of(crate::BLOCK) - cursor;
                 let pad = vec![0u8; pad as usize];
                 out.write_all(&pad)?;
@@ -2776,5 +2788,101 @@ mod tests {
                 f.path
             );
         }
+    }
+
+    /// With the dump's own chunks, each chunk's first block, the gap's and the metadata's open
+    /// a stored 64 KiB unit, and the descriptor still walks back to the blocks.
+    #[test]
+    fn each_chunk_starts_its_own_stored_unit() {
+        let sizes = [
+            ("eboot.bin", 70_000u64),
+            ("c1/a.bin", 300_000),
+            ("c2/b.bin", 5_000),
+            ("c1/c.bin", 90_000),
+            ("c2/d.bin", 600_000),
+            ("z.bin", 12_345),
+        ];
+        let files: Vec<crate::source::SourceFile> = sizes
+            .iter()
+            .map(|(p, s)| crate::source::SourceFile {
+                path: (*p).to_string(),
+                size: *s,
+            })
+            .collect();
+        let chunk_of = |p: &str| match p.split('/').next() {
+            Some("c1") => 1,
+            Some("c2") => 2,
+            _ => 0,
+        };
+        let plan = plan::build_tree_chunked(&files, &[], true, &chunk_of).unwrap();
+        let noise = |path: &str, off: u64, len: usize| -> Vec<u8> {
+            let salt = path.len() as u64;
+            (off..off + len as u64)
+                .map(|i| {
+                    let x = (i ^ salt << 40).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                    ((x ^ x >> 29).wrapping_mul(0xBF58_476D_1CE4_E5B9) >> 56) as u8
+                })
+                .collect()
+        };
+        let keystone: Vec<u8> = (0..plan::KEYSTONE_LEN).map(|i| i as u8).collect();
+        let metadata = vec![0u8; (plan.ndblock * crate::BLOCK - plan.meta_base) as usize];
+        let mut read =
+            |p: &str, off: u64, len: usize| -> Result<Vec<u8>> { Ok(noise(p, off, len)) };
+        let image = compress(
+            &plan,
+            &metadata,
+            &keystone,
+            &mut read,
+            std::io::Cursor::new(Vec::new()),
+            0,
+            false,
+            3,
+            kraken::Level::Fast,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+        )
+        .unwrap();
+        let chunk = |o: Owner| match o {
+            Owner::File(afid) => Some(plan.files[plan.afid_order[afid]].chunk),
+            _ => None,
+        };
+        let mut opened = Vec::new();
+        for (i, b) in image.blocks.iter().enumerate() {
+            let prev = i.checked_sub(1).map(|i| image.blocks[i].owner);
+            let first = match prev {
+                None => true,
+                Some(p) => {
+                    std::mem::discriminant(&p) != std::mem::discriminant(&b.owner)
+                        || chunk(p) != chunk(b.owner)
+                }
+            };
+            if first {
+                assert_eq!(
+                    b.stored_at % crate::BLOCK,
+                    0,
+                    "{:?} at {:#x}",
+                    b.owner,
+                    b.logical
+                );
+                opened.push((std::mem::discriminant(&b.owner), chunk(b.owner)));
+            }
+        }
+        let file = std::mem::discriminant(&Owner::File(0));
+        let meta = std::mem::discriminant(&Owner::Meta);
+        assert_eq!(
+            opened
+                .iter()
+                .filter(|o| o.0 == file)
+                .map(|o| o.1)
+                .collect::<Vec<_>>(),
+            [Some(0), Some(1), Some(2)]
+        );
+        assert_eq!(opened.last().unwrap().0, meta);
+        let starts: Vec<u64> = plan
+            .afid_order
+            .iter()
+            .map(|&fi| plan.files[fi].logical_offset)
+            .collect();
+        layout(&image, &starts).unwrap();
     }
 }

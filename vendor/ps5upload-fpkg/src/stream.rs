@@ -23,7 +23,7 @@ use crate::pfsimage;
 use crate::plan::Plan;
 use crate::si_write;
 use crate::xts::{Xts, SIGNED_SECTOR_FLAG};
-use crate::{Result, BLOCK};
+use crate::{format_err, Result, BLOCK};
 
 /// What a streaming build needs beyond the plan.
 pub struct StreamRequest<'a> {
@@ -44,6 +44,8 @@ pub struct StreamRequest<'a> {
     pub extras: &'a [cnt_write::ExtraEntry],
     /// PlayGo chunks; see [`crate::playgo`].
     pub playgo_chunks: u16,
+    /// The game's own PlayGo layout: its tables, install records and SI members (Kraken only).
+    pub playgo_own: Option<&'a crate::playgo::OwnLayout>,
     /// Compress the inner image with Kraken (see [`crate::kraken_image`]), spooling it where
     /// this says. `None` stores it uncompressed.
     pub kraken_spool: Option<KrakenSpool>,
@@ -532,12 +534,26 @@ pub fn write_package(
         }
         None => plan.mount_files(),
     };
-    let playgo = crate::playgo::build(
-        request.content_id,
-        &mount_files,
-        cnt_offset,
-        request.playgo_chunks,
-    )?;
+    let own = match (request.playgo_own, &kraken) {
+        (Some(own), Some(image)) => Some((own, image)),
+        (Some(_), None) => return format_err("PlayGo: the game's own layout needs a Kraken image"),
+        (None, _) => None,
+    };
+    let playgo = match own {
+        Some((own, _)) => {
+            // Afid order, as `mount_files` is with a Kraken image (the only own-layout case).
+            let chunk_of: Vec<u16> = (plan.afid_order.iter())
+                .map(|&fi| plan.files[fi].chunk)
+                .collect();
+            crate::playgo::build_own(request.content_id, &mount_files, &chunk_of, cnt_offset, own)?
+        }
+        None => crate::playgo::build(
+            request.content_id,
+            &mount_files,
+            cnt_offset,
+            request.playgo_chunks,
+        )?,
+    };
     let cnt = cnt_write::write(&CntParams {
         content_id: request.content_id,
         param_json: &request.param_json,
@@ -575,6 +591,12 @@ pub fn write_package(
         blocks: block_digests,
         files: file_digests,
     };
+    let meta_300 = match own {
+        Some((_, image)) => {
+            si_write::naps_meta_300_records(&si_write::kraken_pg_records(image, plan))
+        }
+        None => si_write::naps_meta_300(inner_size),
+    };
     let meta_18 = match &kraken {
         Some(image) => si_write::naps_meta_18_blocks(
             image.image_len,
@@ -585,6 +607,7 @@ pub fn write_package(
             &si_write::kraken_blocks(image),
             plan.meta_base,
             &game_digest,
+            &meta_300,
         )?,
         None => si_write::naps_meta_18(
             inner_size,
@@ -594,34 +617,36 @@ pub fn write_package(
             plan.data_end,
             plan.meta_base,
             &game_digest,
+            &meta_300,
         )?,
     };
-    let meta_300 = si_write::naps_meta_300(inner_size);
-    let manifest = pfsimage::build(&pfsimage::ManifestParams {
-        facts: &cnt.facts,
-        content_id: request.content_id,
-        content_type: cnt_write::content_class(&request.param_json, plan.has_eboot()).0,
-        param_json: &request.param_json,
-        content_version: request.content_version,
-        cnt_offset,
-        si_offset: cnt_offset + cnt.facts.container_size,
-        outer_size,
-        inner_size,
-        seed: request.seed,
-        game_digest,
-        icv: outer_write::superblock_icv(&superblock),
-        playgo: &playgo,
-        outer: &lay,
-        naps_len: naps.len() as u64,
-        plan,
+    // Publishing Tools' 8 members for the own layout: no pfsimage.xml, the scenario added.
+    let manifest = own.is_none().then(|| {
+        pfsimage::build(&pfsimage::ManifestParams {
+            facts: &cnt.facts,
+            content_id: request.content_id,
+            content_type: cnt_write::content_class(&request.param_json, plan.has_eboot()).0,
+            param_json: &request.param_json,
+            content_version: request.content_version,
+            cnt_offset,
+            si_offset: cnt_offset + cnt.facts.container_size,
+            outer_size,
+            inner_size,
+            seed: request.seed,
+            game_digest,
+            icv: outer_write::superblock_icv(&superblock),
+            playgo: &playgo,
+            outer: &lay,
+            naps_len: naps.len() as u64,
+            plan,
+        })
     });
-    let members = vec![
+    let mut members = vec![
         ("common/etc/naps_meta_18.dat".to_string(), meta_18),
         ("common/etc/naps_meta_300.dat".to_string(), meta_300.clone()),
         ("common/etc/naps_meta_301.dat".to_string(), meta_300.clone()),
         ("common/etc/naps_meta_302.dat".to_string(), meta_300.clone()),
         ("common/etc/naps_meta_308.dat".to_string(), meta_300),
-        ("common/etc/pfsimage.xml".to_string(), manifest),
         (
             "common/etc/playgo-chunk.dat".to_string(),
             playgo.chunk_dat.clone(),
@@ -631,6 +656,14 @@ pub fn write_package(
             crc_table,
         ),
     ];
+    match manifest {
+        Some(manifest) => members.insert(5, ("common/etc/pfsimage.xml".to_string(), manifest)),
+        None => members.extend(
+            (request.extras.iter())
+                .find(|e| e.id == crate::cnt::ids::PLAYGO_SCENARIO_JSON)
+                .map(|e| si_write::scenario_member(request.content_id, &e.data)),
+        ),
+    }
     let si = si_write::zip(&members, request.time);
     out.seek(SeekFrom::Start(cnt_offset + cnt.bytes.len() as u64))?;
     out.write_all(&si)?;
@@ -743,6 +776,7 @@ mod tests {
             plan.data_end,
             plan.meta_base,
             &game,
+            &crate::si_write::naps_meta_300(plan.ndblock * BLOCK),
         )
         .unwrap();
         let from_stream = crate::si_write::naps_meta_18(
@@ -756,6 +790,7 @@ mod tests {
             plan.data_end,
             plan.meta_base,
             &game,
+            &crate::si_write::naps_meta_300(plan.ndblock * BLOCK),
         )
         .unwrap();
         assert_eq!(from_stream.len(), from_image.len());
