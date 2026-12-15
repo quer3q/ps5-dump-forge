@@ -297,6 +297,10 @@ pub struct ConvertRequest {
     /// the folders of the DLC `dlc::package` packages).
     #[serde(default)]
     pub strip_dlc_emu: bool,
+    /// For an FPKG of additional content: its entitlement key, 32 hex digits, written into the
+    /// licence.
+    #[serde(default)]
+    pub entitlement_key: Option<String>,
     /// For an archive source that needs one. Never serialized.
     #[serde(default, skip_serializing)]
     pub archive_password: Option<ArchivePassword>,

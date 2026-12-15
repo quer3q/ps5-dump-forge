@@ -78,6 +78,7 @@ fn request(source: &Path, format: Format, output: &Path) -> ConvertRequest {
         leave_out: Vec::new(),
         patch_base: None,
         strip_dlc_emu: false,
+        entitlement_key: None,
     }
 }
 

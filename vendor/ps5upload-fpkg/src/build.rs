@@ -100,6 +100,9 @@ pub struct BuildRequest {
     /// The scan reads up to 16 MiB of the module plus its dynamic segment, which is slow from a
     /// source that decodes as it reads (an archive). `None` (every constructor) scans, once.
     pub imports_ampr: Option<bool>,
+    /// The entitlement key of an additional-content package, written into its licence (type 33).
+    /// Refused for anything else.
+    pub entitlement_key: Option<[u8; 16]>,
 }
 
 /// The game as the build reads it, made from the source as it was opened, or why it can't be.
@@ -147,6 +150,7 @@ impl BuildRequest {
             env_overrides: true,
             playgo_placeholders: true,
             imports_ampr: None,
+            entitlement_key: None,
         }
     }
 
@@ -182,6 +186,7 @@ impl BuildRequest {
             env_overrides: false,
             playgo_placeholders: false,
             imports_ampr: None,
+            entitlement_key: None,
         }
     }
 }
@@ -1040,7 +1045,16 @@ fn prepare_with(
     check_cancel(control)?;
     // The debug license the console's launch checks need (see `license`), generated for this
     // content id. A dump's own license files are never used: they belong to another console.
-    extras.extend(cnt_write::license_extras(&content_id));
+    let is_dlc = cnt_write::content_class(&param_json, files.iter().any(|f| f.path == "eboot.bin"))
+        .0
+        == 0x21;
+    if request.entitlement_key.is_some() && !is_dlc {
+        return format_err("an entitlement key belongs to additional content only".to_string());
+    }
+    extras.extend(cnt_write::license_extras(
+        &content_id,
+        request.entitlement_key,
+    ));
     // The game's own languages. Its dump's PlayGo scenario and chunk table are left out above as
     // stale copies, but what they say about languages is the game's. Packages used to declare
     // all 31 languages for a game that has neither file, and the console then listed a language

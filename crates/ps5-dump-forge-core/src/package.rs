@@ -219,12 +219,26 @@ fn synced_build<T>(built: ps5upload_fpkg::Result<T>, synced: io::Result<()>) -> 
     })
 }
 
+/// The 16 bytes of 32 hex digits.
+pub(crate) fn entitlement_key(hex: &str) -> Option<[u8; 16]> {
+    let mut key = [0u8; 16];
+    if hex.len() != 32 || !hex.is_ascii() {
+        return None;
+    }
+    for (b, pair) in key.iter_mut().zip(hex.as_bytes().chunks(2)) {
+        *b = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(key)
+}
+
 /// The builder's request for `req`: a production package, its threads and Kraken level.
 fn build_request(req: &ConvertRequest, dir: &Path, imports_ampr: bool) -> BuildRequest {
     // `source`/`output_dir` are not read by `prepare`/`write_package`; the `.part` is ours.
     let mut request = BuildRequest::production(&req.source, dir);
     request.threads = req.compression_threads;
     request.imports_ampr = Some(imports_ampr);
+    // Validated in preflight.
+    request.entitlement_key = req.entitlement_key.as_deref().and_then(entitlement_key);
     request.level = match req.kraken_level {
         KrakenLevel::Fast => Level::Fast,
         KrakenLevel::Balanced => Level::Balanced,

@@ -751,6 +751,16 @@ fn strip_dlc_refusal(req: &ConvertRequest) -> Option<&'static str> {
         ))
 }
 
+/// Why `entitlement_key` can't go with this request (a `.pkg` build of one game only).
+fn entitlement_refusal(req: &ConvertRequest) -> Option<&'static str> {
+    let key = req.entitlement_key.as_deref()?;
+    if crate::package::entitlement_key(key).is_none() {
+        return Some("entitlement_key: 32 hex digits");
+    }
+    (other_modes(req) || req.format != Format::Pkg)
+        .then_some("entitlement_key: only with a conversion to .pkg")
+}
+
 /// A patch over its base, opened as the whole updated game; both files are stamped.
 fn open_patched(source: &Path, base: &Path) -> anyhow::Result<(Box<dyn SourceTree>, SourceStamp)> {
     let stamp = SourceStamp::take(source, Kind::Pkg)?.with_parts(&[base.to_path_buf()])?;
@@ -775,6 +785,7 @@ pub(crate) fn convert(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobRepo
     if let Some(why) = mode_refusal(req)
         .or_else(|| patch_base_refusal(req))
         .or_else(|| strip_dlc_refusal(req))
+        .or_else(|| entitlement_refusal(req))
     {
         return Err(preflight_failed(vec![why.to_string()]));
     }

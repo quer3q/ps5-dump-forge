@@ -24,6 +24,7 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
                          [--level 0..9] [--lz4-unpack | --lz4-pack]
                          [--lz4-level 0|3..12] [--keep-ampr-emu]
                          [--patch-base <base.pkg>] [--strip-dlc-emu]
+                         [--entitlement-key <32 hex>]
        ps5-dump-forge convert <game> --to pkg --dlc <content id>... [-o <folder>]
        ps5-dump-forge convert <source> --to folder|exfat|ffpkg|ffpfs|ffpfsc --zstd-pack
                          [--zstd-level 1..22]
@@ -128,6 +129,9 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
   --strip-dlc-emu
             with --to pkg: leave the DLC emulator out of a game's package (dlc_emu.ini, its
             fakelib modules and the DLC folders); build the DLC with Workbench's DLC packages
+  --entitlement-key
+            with --to pkg of a DLC (no eboot.bin): its 16-byte key, 32 hex digits, written into the
+            package's licence as Sony's additional content has it
   --check   with edit: report whether the edits fit, in place or rebuilt (EditCheck JSON on
             stdout); exits 1 when the mode the command would run doesn't. Nothing is edited,
             but an interrupted edit's undo journal beside the image is settled first
@@ -221,6 +225,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
     let mut dlc = Vec::new();
     let mut patch_base = None;
     let mut strip_dlc_emu = false;
+    let mut entitlement_key = None;
     let mut password_stdin = false;
     while let Some(arg) = args.next() {
         let mut value = |flag: &str| args.next().ok_or(format!("{flag} needs a value"));
@@ -234,6 +239,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
             "--delete-source" => delete_source = true,
             "--restore-metadata" => restore_metadata = true,
             "--strip-dlc-emu" => strip_dlc_emu = true,
+            "--entitlement-key" => entitlement_key = Some(text(value("--entitlement-key")?)?),
             "--patch-base" => patch_base = Some(PathBuf::from(value("--patch-base")?)),
             "--to" => to = Some(parse_format(&text(value("--to")?)?)?),
             "--inner" => inner = Some(parse_format(&text(value("--inner")?)?)?),
@@ -397,6 +403,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                     leave_out: Vec::new(),
                     patch_base,
                     strip_dlc_emu,
+                    entitlement_key,
                 },
                 password_stdin,
             })
@@ -566,6 +573,7 @@ fn base_request(source: PathBuf, format: Format) -> ConvertRequest {
         leave_out: Vec::new(),
         patch_base: None,
         strip_dlc_emu: false,
+        entitlement_key: None,
     }
 }
 
