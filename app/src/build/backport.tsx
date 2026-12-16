@@ -57,7 +57,7 @@ export const backportStep = defineStep<{ removeBackport: boolean }>({
   id: "backport",
   title: () => msg().build.backportTitle,
   initial: { removeBackport: false },
-  available: (c) => c.ins !== null && !c.ins.patch,
+  available: (c) => c.ins !== null && !c.ins.patch && !c.ins.ps4_kind,
   onSource: () => ({ removeBackport: false }),
   context: (c, s) => ({ removeBackport: removesBackport(c, s.removeBackport) }),
   Body: ({ ctx, state, set }) => <BackportSwitch ctx={ctx} on={state.removeBackport} set={(on) => set({ removeBackport: on })} />,

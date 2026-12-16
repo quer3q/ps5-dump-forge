@@ -507,11 +507,29 @@ fn check_rebuild(
         Ok(folded) => folded,
         Err(findings) => return Ok(Err(findings)),
     };
-    let (info, input) = preflight::input(tree.as_mut());
-    findings.extend(input);
     let at = preflight::output_path(&image)?;
     let dir = at.parent().expect("output_path gives a parent");
+    // A PS4 `.pkg` is rebuilt by the PS4 writer: its own checks and size.
+    let ps4 = match kind == Kind::Pkg && crate::ps4::is_ps4_pkg(&image) {
+        true => Some(crate::ps4::kind(&image, tree.as_mut()).ok_or_else(|| {
+            anyhow::anyhow!("{}: the PS4 package's header doesn't read", image.display())
+        })?),
+        false => None,
+    };
+    if ps4.is_some_and(|k| k != ps5upload_fpkg::ps4_pkg::Ps4Kind::Game) {
+        findings.push(crate::ps4::PKG_ONLY_GAME.into());
+    }
+    let (info, input) = match ps4 {
+        Some(_) => (preflight::GameInfo::default(), Vec::new()),
+        None => preflight::input(tree.as_mut()),
+    };
+    findings.extend(input);
     let sized = match kind {
+        Kind::Pkg if ps4.is_some() => {
+            let (checks, size, room) = crate::ps4::package_check(&image, tree.as_mut());
+            findings.extend(checks);
+            Some((size, room))
+        }
         // As `package::run`: nothing is prepared once preflight has a finding.
         Kind::Pkg if !findings.is_empty() => None,
         Kind::Pkg => match crate::package::size(req, tree.as_mut(), &info, dir, cancel) {

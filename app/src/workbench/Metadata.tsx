@@ -40,7 +40,7 @@ export function Metadata(p: ToolProps) {
   const kind = p.ins?.kind;
   const e = messages.edit;
   // A restore is an edit job: core refuses these sources. A preview reads any of them.
-  const readOnly = isNas(source) ? e.nasNote : isPeer(source) ? e.peerNote : p.ins?.patch ? e.patchNote : p.ins?.archive ? e.archiveNote : undefined;
+  const readOnly = isNas(source) ? e.nasNote : isPeer(source) ? e.peerNote : p.ins?.ps4_kind ? e.ps4Note : p.ins?.patch ? e.patchNote : p.ins?.archive ? e.archiveNote : undefined;
   const request = (more: { preview?: boolean; only?: string[] }) =>
     source &&
     kind &&

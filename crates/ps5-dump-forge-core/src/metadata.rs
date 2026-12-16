@@ -110,6 +110,10 @@ fn request_findings(req: &ConvertRequest) -> Vec<String> {
         Ok(crate::convert::Kind::Pkg) if ps5_dump_forge_fpkg::is_patch(source) => findings.push(
             format!("{}: a patch package is not edited", source.display()),
         ),
+        Ok(crate::convert::Kind::Pkg) if crate::ps4::is_ps4_pkg(source) => findings.push(format!(
+            "{}: Sony's metadata is for PS5 games only",
+            source.display()
+        )),
         Ok(_) => {}
         Err(e) => findings.push(format!("{}: {e:#}", source.display())),
     }

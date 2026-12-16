@@ -65,6 +65,16 @@ pub(crate) fn inspect(path: &Path, password: Option<&str>) -> anyhow::Result<Ins
     let net = crate::net::is_network(path);
     let mut tree = if net {
         open_source(path, kind, &AtomicBool::new(false))?
+    } else if kind == Kind::Pkg && crate::ps4::is_ps4_pkg(path) {
+        let pkg = crate::ps4::open_pkg(path)?;
+        let info = pkg.info();
+        details.push(format!(
+            "PS4 package: {}, content id {}",
+            info.kind.as_str(),
+            info.content_id
+        ));
+        cnt_id = Some(info.content_id.clone());
+        Box::new(JunkFiltered::new(Box::new(pkg)))
     } else if kind == Kind::Pkg {
         let pkg =
             FpkgSource::open(path, None).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
@@ -147,7 +157,13 @@ pub(crate) fn inspect(path: &Path, password: Option<&str>) -> anyhow::Result<Ins
     } else {
         open_source(path, kind, &AtomicBool::new(false))?
     };
-    let (mut info, mut findings) = preflight::input(tree.as_mut());
+    let ps4 = crate::ps4::kind(path, tree.as_mut());
+    let (mut info, mut findings) = match ps4 {
+        Some(k) => crate::ps4::input(k, path, tree.as_mut()),
+        None => preflight::input(tree.as_mut()),
+    };
+    // A PS4 update holds only what it changed, as a LIH patch does.
+    patch |= ps4 == Some(ps5upload_fpkg::ps4_pkg::Ps4Kind::Patch);
     // A patch lists only what it carries whole (eboot.bin often not): its root is no game's.
     if patch {
         info.additional_content = false;
@@ -255,13 +271,13 @@ pub(crate) fn inspect(path: &Path, password: Option<&str>) -> anyhow::Result<Ins
     let dlcs = crate::dlc::find(tree.as_mut(), info.content_id.as_deref());
     let cover = cover(tree.as_mut());
     // A patch is never converted, so what a conversion would do to its AMPR runtime is moot.
-    let lz4 = if patch {
+    let lz4 = if patch || ps4.is_some() {
         None
     } else {
         lz4_facts(tree.as_mut(), &mut findings)
     };
     let zstd_packed = crate::zstd_pack::packed(tree.as_mut());
-    let unsigned = if patch {
+    let unsigned = if patch || ps4.is_some() {
         Vec::new()
     } else {
         crate::fself::unsigned(tree.as_mut())
@@ -314,6 +330,7 @@ pub(crate) fn inspect(path: &Path, password: Option<&str>) -> anyhow::Result<Ins
                 .symlink_metadata()
                 .is_ok(),
         patch,
+        ps4_kind: ps4,
         unsigned,
     })
 }
@@ -907,7 +924,7 @@ pub(crate) fn generated_output(
         Kind::Folder => game_info(source, password).unwrap_or_default(),
         kind => {
             let mut tree = open_source(source, kind, &AtomicBool::new(false))?;
-            preflight::input(tree.as_mut()).0
+            tree_info(source, tree.as_mut())
         }
     };
     let parts = NameParts::of(&info, pack, template);
@@ -1295,6 +1312,19 @@ fn game_info(source: &Path, password: Option<&str>) -> anyhow::Result<GameInfo> 
             }
             preflight::parse_param(&bytes)
         }
+        Kind::Pkg if crate::ps4::is_ps4_pkg(source) => {
+            // peek makes the PS4 package's param.json from its param.sfo: the title, not just the id.
+            let peek = ps5_dump_forge_fpkg::peek(source, preflight::MAX_PARAM_JSON)?;
+            let mut info = peek
+                .param_json
+                .as_deref()
+                .map(preflight::parse_param)
+                .unwrap_or_default();
+            if info.title_id.is_none() {
+                info.title_id = preflight::title_from_content_id(&peek.content_id);
+            }
+            info
+        }
         Kind::Pkg => {
             let (_, content_id) = pkg_header(source)?;
             let title_id = content_id
@@ -1307,10 +1337,18 @@ fn game_info(source: &Path, password: Option<&str>) -> anyhow::Result<GameInfo> 
         }
         _ => {
             let mut tree = open_source(source, kind, &AtomicBool::new(false))?;
-            preflight::input(tree.as_mut()).0
+            tree_info(source, tree.as_mut())
         }
     };
     Ok(info)
+}
+
+/// The game's facts from its tree; a PS4 one has no `param.json` of its own.
+fn tree_info(source: &Path, tree: &mut dyn SourceTree) -> GameInfo {
+    match crate::ps4::kind(source, tree) {
+        Some(k) => crate::ps4::input(k, source, tree).0,
+        None => preflight::input(tree).0,
+    }
 }
 
 /// An archive's `param.json` alone, from its game folder: no other file is unpacked.

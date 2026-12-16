@@ -175,6 +175,7 @@ const en = {
     rebuildTimeHost: (t: string) => `Rebuild writes the whole image again (about ${t} on this computer).`,
     rebuildTimeAny: (t: string) => `Rebuild writes the whole image again (about ${t} on a PS5).`,
     nasNote: "Games on a NAS can be browsed and extracted but not edited. Build it or extract it to this device first to change it.",
+    ps4Note: "Sony's metadata is for PS5 games only.",
     patchNote: "This is a patch package: it holds only what the update changed. The files it carries whole are listed; they can be browsed and extracted but not edited.",
     peerNote: "Games on another Forge can be browsed and extracted but not edited. Build it or extract it to this device first to change it.",
     addFiles: "Add files",
@@ -588,6 +589,7 @@ const en = {
         other: `${num(n)} executables aren't signed, so the game won't start. Converting the game signs them.`,
       }),
     patch: "Patch",
+    ps4: "PS4",
     additionalContent: "Additional content",
     reading: "Reading the source",
     unreadable: "Unreadable source",
@@ -1056,6 +1058,9 @@ const en = {
     lead: "The package this patch was made from: the same game, at the version before the update. The patch holds only what changed; the rest is read from the base.",
     pick: "Pick the base .pkg",
     pickTitle: "The base game's .pkg",
+    ps4Lead: "A PS4 update merged into its game: the game at the update's version, in any format.",
+    ps4PickTitle: "The PS4 game's .pkg",
+    notPs4Game: "That package isn't a PS4 game: choose the game this update is for.",
     changeBase: "Change",
     pickFirst: "Pick the base package first",
     isPatch: "That package is itself a patch; the base is the game's own .pkg.",
@@ -1465,6 +1470,13 @@ const en = {
     wbDeletes: (n: number) =>
       `Delete the source also deletes the ${plural(n, { one: `${num(n)} left-out file`, other: `${num(n)} left-out files` })} for good: no output has them.`,
     wbLeftOut: (size: string) => `${size} of languages left out`,
+    // ps4Update.tsx
+    ps4UpdateTitle: "Apply update",
+    ps4UpdateNone: "No update: the build is the game as it is.",
+    ps4UpdatePickTitle: "The PS4 update's .pkg",
+    ps4UpdateLine: (title: string, version: string) => `${title} · ${version}`,
+    ps4UpdateNotUpdate: "That package isn't a PS4 update.",
+    ps4UpdateSummary: (version: string) => `Merges update ${version} into the game: the output is the game at ${version}.`,
     // packs.tsx and fields.tsx; `engine` is "zstd" or "LZ4"
     packsTitle: "Target",
     packs: "Packs",
@@ -1505,6 +1517,8 @@ const en = {
     sumPack: (engine: string, level: string) => `The game's files are packed into ${engine} volumes (${level}).`,
     sumRepack: (from: string, to: string, level: string) => `The ${from} packs are decoded and packed again with ${to} (${level}).`,
     sumRules: (name: string) => `Custom rules ${name} pick which files are packed.`,
+    ps4Pkg: "PS4 FPKG",
+    ps4Note: "A PS4 game: no packs, backport or AMPR runtime; FPKG makes a PS4 fake package.",
     sumInside: (format: string, level: number) => `Inside: ${format}, zlib level ${level}.`,
     ngInstalled: "ampr-emu-ng is installed at fakelib/libSceAmpr.sprx.",
     /** `old`: the game's runtime with its version, e.g. "ampr_emu 0.4.2.1". */

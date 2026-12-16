@@ -48,6 +48,7 @@ mod portable;
 pub use portable::running_appimage;
 mod prefetch;
 mod preflight;
+mod ps4;
 pub mod remote;
 mod scan;
 mod sdk;
@@ -700,6 +701,9 @@ pub struct Inspection {
     pub interrupted_edit: bool,
     /// A patch package (`\x7FLIH`): `files` are the ones it carries whole.
     pub patch: bool,
+    /// A PS4 game, update or add-on (`game|patch|addon`); `None` for a PS5 one.
+    #[serde(default)]
+    pub ps4_kind: Option<ps5upload_fpkg::ps4_pkg::Ps4Kind>,
     /// Plain ELF executables, not fake-signed SELF; a conversion signs them.
     pub unsigned: Vec<String>,
 }

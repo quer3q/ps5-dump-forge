@@ -60,7 +60,7 @@ const lz4Packed = (c: DeriveCtx) => !!c.ins?.lz4?.packed;
 /** A patch takes only None (Build refuses it); additional content is never packed (core refuses it). */
 function offered(c: DeriveCtx): PacksChoice[] {
   const ins = c.ins;
-  if (!ins || ins.patch || ins.additional_content) return ["none"];
+  if (!ins || ins.patch || ins.additional_content || ins.ps4_kind) return ["none"];
   return ["none", "zstd", "lz4"];
 }
 
@@ -140,7 +140,7 @@ function packsFacts(c: DeriveCtx, s: PacksState): Partial<DeriveCtx> {
       packs: mode,
       unpackKind: mode === "unpack" ? ownPacks(c) : null,
       packKind: null,
-      formats: ac ? AC_TARGETS : TARGETS,
+      formats: c.ins?.ps4_kind === "addon" ? ["folder"] : ac ? AC_TARGETS : TARGETS,
       defaultFormat: "pkg",
       // A folder kept as it is is already a folder; unpacked into one it is a new game folder.
       formatDisabled: (f) => (f === "folder" && folderSource && mode === "keep" ? msg().convert.alreadyFolder : undefined),
@@ -217,7 +217,7 @@ function FormatRow(props: { ctx: DeriveCtx; value: Format; onChange: (f: Format)
       >
         <Icon name={formatIcon(f)} />
         {/* A packed folder is still a folder (the packs row says how). */}
-        {kindLabel(f === "lz4" ? "folder" : f)}
+        {f === "pkg" && ctx.ins?.ps4_kind ? bm.ps4Pkg : kindLabel(f === "lz4" ? "folder" : f)}
       </BChip>
     );
   };
@@ -276,7 +276,7 @@ export const packsStep = defineStep<PacksState>({
     const engine: Engine | null = packing(mode) ? mode : null;
     const fmt = ctx.format;
     const ffpfsc = !engine && fmt === "ffpfsc";
-    const kraken = !engine && fmt === "pkg";
+    const kraken = !engine && fmt === "pkg" && !ctx.ins?.ps4_kind;
     const krakenLevel = useKrakenLevel(state.krakenLevel);
     const fold = ffpfsc || !!engine;
     const changed = (ffpfsc && state.inner !== "exfat") || (!!engine && state.rules !== null);
@@ -349,7 +349,7 @@ export const packsStep = defineStep<PacksState>({
             ...r,
             format,
             inner: format === "ffpfsc" ? s.inner : null,
-            kraken_level: s.krakenLevel ?? getPrefs().krakenLevel,
+            ...(!c.ins?.ps4_kind && { kraken_level: s.krakenLevel ?? getPrefs().krakenLevel }),
             ffpfsc_level: s.ffpfscLevel,
           };
     const choice = c.packs;
@@ -367,6 +367,7 @@ export const packsStep = defineStep<PacksState>({
     const lines = packsSummary(c, s);
     // Unsigned executables don't block the build: a plain line, before Output.
     if (c.ins && !c.ins.patch && c.ins.unsigned?.length) lines.push({ text: msg().common.unsigned(c.ins.unsigned.length) });
+    if (c.ins?.ps4_kind) lines.push({ text: bm.ps4Note, tone: "muted" });
     lines.push({ text: <OutputLine out={c.out} /> });
     const fmt = requestFormat(c.format);
     if (!packing(c.packs) && fmt === "ffpfsc") lines.push({ text: bm.sumInside(kindLabel(s.inner), s.ffpfscLevel), tone: "muted" });

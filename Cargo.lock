@@ -2606,6 +2606,7 @@ dependencies = [
  "ps5-dump-forge-updater",
  "ps5-dump-forge-zstd",
  "ps5upload-fpkg",
+ "ps5upload-pkg",
  "serde",
  "serde_json",
  "sha2 0.11.0",

@@ -675,6 +675,7 @@ function GameHead(props: {
           {ins && ins.dlcs.length > 0 && <span className="tag violet">DLC</span>}
           {ins?.additional_content && <span className="tag violet">{t.additionalContent}</span>}
           {ins?.patch && <span className="tag orange">{t.patch}</span>}
+          {ins?.ps4_kind && <span className="tag">{t.ps4}</span>}
         </div>
         {ins && <SourceChips ins={ins} />}
         <PathLine path={props.path} />

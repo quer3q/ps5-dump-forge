@@ -2,7 +2,7 @@
 
 ps5-dump-forge: converts a PS5 game between a folder and every image format ShadowMountPlus 1.7
 mounts (`.exfat`, `.ffpkg` UFS2, `.ffpfs` PFS, `.ffpfsc` compressed PFS container; read and write), plus
-debug FPKG `.pkg` (create and extract; on the PS5 also install), and edits a game's files in a folder or image (Workbench's Edit files:
+debug FPKG `.pkg` (create and extract; on the PS5 also install), reads a PS4 fake `.pkg`, folder or image as a source too (FPKG of a PS4 game is a PS4 fake package, an update merged into its game), and edits a game's files in a folder or image (Workbench's Edit files:
 in place or rebuilt; its other tools check, compare, trim languages, package DLC and restore metadata) or copies some out (Extract). Rust core, Tauri 2 GUI (`PS5 Dump Forge.app`/`.exe`/`.AppDir`), a
 CLI (`ps5-dump-forge`), and a PS5 ELF payload (the CLI's `serve`: the same UI as a web page on port 8095).
 Releases: single files, no archives (by user decision): per OS and arch (arm64, x86-64) the app (macOS `.dmg`, Windows `.exe`, Linux `.AppImage`) and the bare CLI `ps5-dump-forge-cli-<v>-<os>-<arch>[.exe]` (the web UI embedded, `FORGE_REQUIRE_WEB=1`; Linux's static musl, `release.yml`'s `linux-musl` job, built natively in the pinned Rust Alpine image), the PS5 `.elf` (and `payloads.json`, its ps5-payload-manager catalog), SHA256SUMS (the binaries); the licences ship in the source archives only.
@@ -26,7 +26,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   generated output names), `prefetch.rs` (read-ahead thread), `delete.rs` (Edit's and Storage's delete,
   Storage's move; `in_use`, the job-path guard; a `flink://` path handed to its peer, `delete_remote`/`move_remote`;
   a NAS path through its adapter, `nas_delete`/`nas_move`/`nas_root`), `listing.rs` (`list_dir`; `list_explorer`, the PS5 explorer's ShadowMount+ rule), `library_roots.rs` (PS5 filesystem classifier, the refused-folder
-  list) and `library.rs` (`scan_packages`, the Package installer's `.pkg` walk; `folder_refusal`; `archive_game_root`).
+  list) and `library.rs` (`scan_packages`, the Package installer's `.pkg` walk; `folder_refusal`; `archive_game_root`). `ps4.rs` (PS4 games: open a PS4 `.pkg`, detect the kind, the generated `param.json`, the update merge, the PS4 package target and its refusals).
   `check.rs` (a Dump check job, reads only; `convert::open_stamped` and `lz4::unpack_all` are the openers it shares with Compare and the pack paths; `archive::open(source, password, ctx, format, stamp)`; `JobReport` derives `Default`, reports are built `..Default::default()`; `used_paths` reserves a check's source only, a compare's both games, no output), `compare.rs` (a Compare job), `languages.rs` (`read`/`report`: a game's files by language; `leave_out`: the tree without files; `Jobs::languages`).
   `install.rs` (an install job: a `.pkg` served on a 127.0.0.1 port of its own and handed to the PS5's
   installer, `ps5/installer.c`). Edits: `edit.rs` (`Edited`: the `Edit`s folded
@@ -89,7 +89,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   inner filesystem; Kraken blocks decoded by the vendored `kraken_image` (PFSv3 byte shuffles undone,
   `SHUFFLES`, upstream's since v12.6.30); `peek` (header and container only, a few KiB: patch, content ID and type,
   plaintext `param.json`, `icon0.png` size; the package scan's). A **PS4 package** (a bare `\x7FCNT` at offset 0,
-  which the reader itself refuses) is peeked as well, from the same header and entry table: `ps4_kind` from
+  which `FpkgSource` refuses; core's `ps4.rs` opens it through the vendored `ps4_pkg`) is peeked as well, from the same header and entry table: `ps4_kind` from
   `content_type`/`content_flags` and `param.sfo`'s CATEGORY (`ps5upload_pkg::kind::classify`, the rules the
   vendored `ps4_pkg` reads them by), `version` from `APP_VER` (else `VERSION`), the `icon0.png` entry, and -
   where its `param.sfo` names a TITLE - the `param.json` `ps4_param::param_json` makes of its `TITLE_NN`, so a
@@ -692,7 +692,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
 - Build (by user decision, Convert and Pack merged; `app/src/build/`): Source (no findings on its card: each is a Summary line, a blocking one a "Can't build" note; a source
   that can't be read, or that reads as no game (no title, no title ID: `inspectSource` throws its findings), an
   error card with Pick; a packed game's `zstd`/`LZ4` tag after its kind pill on every game card), then the steps in `STEPS`
-  (`Build.tsx`: `fromWorkbenchStep` (From Workbench, first, only with a hand-off), `packsStep` (Target), `backportStep` (Backport), `optionsStep` (Options); no DLC step (Workbench's); no step numbers), then
+  (`Build.tsx`: `fromWorkbenchStep` (From Workbench, first, only with a hand-off), `ps4UpdateStep` (`ps4Update.tsx`, Apply update: only for a local PS4 game `.pkg`, an optional update `.pkg` merged through `patch_base`; the generated name keeps the game's version), `packsStep` (Target), `backportStep` (Backport), `optionsStep` (Options); no DLC step (Workbench's); no step numbers), then
   the summary, the space line and one button. `steps.ts` is the
   contract (`BuildStep`, `defineStep`): `available`, `context` (facts for the later steps, `DeriveCtx`),
   `onSource` (a new source, or the page emptied after a start: choices that stick kept), `Body`, `request`,
@@ -739,7 +739,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   (`kind` zstd/lz4/kraken/zlib; the 2-read cap; 400 with the error's text), Tauri `pack_estimate`; `GET
   /api/session` `bundled_ng_version` and Tauri `bundled_ng_version` (Settings).
 - Workbench (by user decision, it replaced the Edit rail item and screen; `app/src/workbench/`): one picked game shared by eight
-  tools: Edit files (the primary tile), then in groups Check (Dump check, Compare), Change (Languages, Restore metadata) and Package (Make patch, Apply patch, DLC packages), each opened from a tile of the hub (`Workbench.tsx`; `ToolId` `edit` `dlc` `check` `compare` `languages`
+  tools: Edit files (the primary tile), then in groups Check (Dump check, Compare), Change (Languages, Restore metadata) and Package (Make patch, Apply patch (also a PS4 update merged into its game), DLC packages), each opened from a tile of the hub (`Workbench.tsx`; `ToolId` `edit` `dlc` `check` `compare` `languages`
   `metadata` `patch` `makepatch`; the tool is in memory, back or Escape returns to its tile). The game slot
   holds the game `Edit` loaded (`onLoaded`; Edit stays mounted whatever tool shows); picking another game while Edit has changes asks
   first (`confirmDiscard`). A Storage hand-off opens Workbench on Edit files; Build's notes open a tool (`openWorkbench(tool, path?)`). Each tool is mounted `key={source}`: a tool job running when the game changes is followed only in the Queue. Every other tool
@@ -961,7 +961,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
     a base lacking some is refused ("is not the package this patch was made from: N of M blocks it needs are not in
     it"). Refused with edits, extract, transfer, install, dlc, recover_metadata, check, compare, leave_out,
     delete_source, a network base or patch ("copy it to this device first"); the job reserves (`used_paths`) and
-    stamps the base. Workbench's Apply patch tool (`workbench/Patch.tsx`, Package group; Queue tag **Patch**). Make patch (`makepatch`, `workbench/MakePatch.tsx`): the Workbench game is the base (a local non-patch, non-DLC `.pkg`; Edit files' card opens it for a `.pkg` game (`onMakePatch`)); a changes folder from this device and `<base stem>-patch.pkg` beside it go to a `patch_base` convert job (`format: pkg`, Kraken level; `patch_rebuild` is CLI only); the Queue tags it Make patch.
+    stamps the base. Workbench's Apply patch tool (`workbench/Patch.tsx`, Package group; Queue tag **Patch**; for a PS4 update it takes the PS4 game as the base and merges, PS4 packages below). Make patch (`makepatch`, `workbench/MakePatch.tsx`): the Workbench game is the base (a local non-patch, non-DLC `.pkg`; Edit files' card opens it for a `.pkg` game (`onMakePatch`)); a changes folder from this device and `<base stem>-patch.pkg` beside it go to a `patch_base` convert job (`format: pkg`, Kraken level; `patch_rebuild` is CLI only); the Queue tags it Make patch.
     Building a patch (issue #117; `patch_build.rs`, CLI `convert <folder> --patch-base <base.pkg> --to pkg [--patch-rebuild]`, a
     local folder and base, refused with every other mode, `patch_build::refusal`): the vendor builder writes the
     full target beside the output in delta mode (`delta.rs`: the base's stored image copied block for block, the
@@ -984,6 +984,22 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
     installed on a console; the PS5's acceptance of the coalesced layout (inode -1 slots, `sce_sys` no longer
     first, old copies left in the image) and of the tables (`naps_meta_301/302/304` read from one Sony sample) is
     inferred.
+- **PS4 packages** (user request; core `ps4.rs`, the format work the vendored upstream `ps4_pkg` reader, `ps4_pkg_write` writer and
+  `ps4_merge` `Ps4Merged`): a source is PS4 when a local `.pkg` starts with a bare `\x7FCNT` (`is_ps4_pkg`; `kind` from the peek), or a
+  folder/image holds `sce_sys/param.sfo` with a TITLE_ID (else CONTENT_ID's) that isn't `PPSA` and no `param.json` naming a `PPSA` `titleId` (a PS5 game's: never PS4; a PS4 id, ours generated, stays PS4; Dump check skips its missing-`param.json` finding) (`kind` from CATEGORY, `Ps4Kind`: `game`,
+  `patch` (an update), `addon`; any other CATEGORY a game); else the PS5 paths run unchanged. `Inspection.ps4_kind`, `patch: true` for an
+  update. A PS4 game has no `param.json` (or one holding only `gameIntent`): `generated` makes it from `param.sfo`
+  (`ps4_param::param_json`, `contentVersion` from `APP_VER`) for the title id, names and image plans, and a folder/image target
+  gains it. Targets: a game (or a merged one) into folder, `.exfat`, `.ffpkg`, `.ffpfs`, `.ffpfsc`, or FPKG = a PS4 fake package
+  (`ps4::package`: `ps4_pkg_write::write`, read back and compared, local output only, `.part` + no-replace publish); an add-on only
+  into a folder. Skipped for PS4: zstd/LZ4 packs, backport, the AMPR runtime and index, fself signing, module-case fixes,
+  Sony metadata, DLC packages and strip (`OPTIONS`: given any of those it is a finding; the UI hides them). Refusals: an update
+  alone (`UPDATE_ALONE`: it holds only what it changed), an add-on into anything but a folder, `--to pkg` of an update or add-on,
+  a PS4 `.pkg` edited in place (Edit files rebuilds a PS4 game's `.pkg`: the edited tree through `ps4::package` with `in_place`,
+  read back, then `Part::replace`d over the source; no Kraken level; `ps4::package_check` is `edit_check`'s rebuild half for it),
+  a PS4 `.pkg` written on another device, `delete_source` with any PS4 source (`KEEP_SOURCE`: the outputs drop the container's licence, PlayGo and icons). A PS4 add-on `.pkg` whose image holds no files (a licence-style AC) says so (`NO_FILES`). Merge: `ConvertRequest.patch_base` with a PS4 update source and the game's local `.pkg` as the base (`BASE_PKG`: a folder or image base is refused; `ps4::open_merged`; stamps both; Workbench's Apply patch and Build's Apply update step; the vendored `Ps4Merged::new` refuses when the title ids differ or the update isn't newer), then any target. The PS4 package reports the `.pkg` stages (check, plan, compress = image write, write = image hash, verify, finalize); on FreeBSD it probes the destination and `sync_retry`s after the write, but the vendored writer's own `set_len`/`sync_all` get no U4 retries and no `SyncEvery`.
+  DLC is not merged: an add-on stays its own package (own content id, installed under `/user/addcont`), installed with Install, which
+  already took PS4 packages.
 - Storage (the screen after Edit, `app/src/Storage.tsx`; by user decision the Library view and its backend
   are gone: no game scan, no covers): on a computer the File explorer alone; on the PS5 one card (design "D")
   whose head is the view switch (`.seg.view-switch`, `role="radiogroup"`, smaller than the rail's items so it
@@ -1801,6 +1817,7 @@ cargo run -p ps5-dump-forge-cli -- convert <game_dir> --to pkg --keep-ampr-emu  
 cargo run -p ps5-dump-forge-cli -- convert <game_dir> --to pkg --dlc <content id>... [-o <folder>]   # DLC's own fpkgs, from the game's dlc_emu.ini
 cargo run -p ps5-dump-forge-cli -- convert <game_dir> --to pkg --strip-dlc-emu   # FPKG without dlc_emu.ini, its fakelib modules and the DLC data folders
 cargo run -p ps5-dump-forge-cli -- convert <patch.pkg> --patch-base <base.pkg> --to folder   # a LIH patch applied to its base (any target)
+cargo run -p ps5-dump-forge-cli -- convert <update.pkg> --patch-base <game.pkg> --to pkg|folder|exfat|...   # a PS4 update merged into its game (pkg: a PS4 package)
 cargo run -p ps5-dump-forge-cli -- convert <patch_folder> --patch-base <base.pkg> --to pkg [--patch-rebuild] [-o <x.pkg>]   # an update (LIH) of a Forge-built base + folder
 cargo run -p ps5-dump-forge-cli -- edit <game_or_image> --restore-metadata [--metadata-url <version.xml|manifest.json|_sc.pkg>] [--original-runtime]   # needs the internet
 cargo run -p ps5-dump-forge-cli -- edit <game_or_image> --add <file>:<game path> [--delete|--mkdir <path>] [--rename a:b] [--rebuild] [--check]

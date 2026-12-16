@@ -11,6 +11,7 @@ use anyhow::{Context, bail};
 use ps5_dump_forge_fpkg::FpkgSource;
 use ps5_dump_forge_pfs::{FfpfscInfo, PfsHeader, PfsSource, WrapOptions, WrapReport};
 use ps5upload_fpkg::exfat::{ExFat, ExFatSource};
+use ps5upload_fpkg::ps4_pkg::Ps4Kind;
 use ps5upload_fpkg::source::SourceFile;
 use ps5upload_fpkg::source::SourceTree;
 use ps5upload_fpkg::ufs2_source::Ufs2Source;
@@ -215,6 +216,7 @@ pub(crate) fn open_source(
         }
         Kind::Ffpfsc => open_ffpfsc(path)?.0,
         // The debug passcode: packages this app and ps5upload build use it.
+        Kind::Pkg if crate::ps4::is_ps4_pkg(path) => Box::new(crate::ps4::open_pkg(path)?),
         Kind::Pkg => Box::new(FpkgSource::open(path, None).map_err(with_path)?),
         Kind::Archive(_) => bail!(
             "{}: an archive is read through its conversion; convert it first",
@@ -728,9 +730,11 @@ fn patch_base_refusal(req: &ConvertRequest, make_patch: bool) -> Option<&'static
         return Some("a patch and its base must be on this device: copy them here first");
     }
     if !(Kind::of(&req.source).is_ok_and(|k| k == Kind::Pkg)
-        && ps5_dump_forge_fpkg::is_patch(&req.source))
+        && (ps5_dump_forge_fpkg::is_patch(&req.source) || crate::ps4::is_ps4_pkg(&req.source)))
     {
-        return Some("a base package goes only with a patch package (LIH) as the source");
+        return Some(
+            "a base package goes only with a patch package (LIH) or a PS4 update as the source",
+        );
     }
     let other = other_modes(req) || !req.leave_out.is_empty() || req.delete_source;
     other.then_some(
@@ -894,6 +898,18 @@ pub(crate) fn build(
     {
         return Err(preflight_failed(vec![preflight::PATCH_SOURCE.to_string()]));
     }
+    if kind == Kind::Pkg
+        && !rebuild
+        && req.patch_base.is_none()
+        && crate::ps4::is_update(&req.source)
+    {
+        return Err(preflight_failed(vec![crate::ps4::UPDATE_ALONE.to_string()]));
+    }
+    // A PS4 update over its game: the merged game is a PS4 game.
+    let merged = kind == Kind::Pkg
+        && !rebuild
+        && req.patch_base.is_some()
+        && crate::ps4::is_ps4_pkg(&req.source);
     // A rebuilt `.ffpfsc` keeps its inner image's format.
     let mut inner = req.inner;
     let (source, stamp) = if rebuild {
@@ -915,6 +931,9 @@ pub(crate) fn build(
                 *ctx.read.borrow_mut() = Some(read);
                 (tree, stamp)
             }
+            Kind::Pkg if merged => {
+                crate::ps4::open_merged(&req.source, req.patch_base.as_deref().unwrap(), ctx)?
+            }
             Kind::Pkg if req.patch_base.is_some() => {
                 open_patched(&req.source, req.patch_base.as_deref().unwrap())?
             }
@@ -925,6 +944,26 @@ pub(crate) fn build(
         }
         (source, stamp)
     };
+    let mut source = source;
+    let ps4 = match (rebuild, merged) {
+        // A rebuild stays what it is: a PS4 `.pkg` (by its magic) is rebuilt by the PS4 writer.
+        (true, _) if kind == Kind::Pkg && crate::ps4::is_ps4_pkg(&req.source) => Some(
+            crate::ps4::kind(&req.source, source.as_mut()).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "{}: the PS4 package's header doesn't read",
+                    req.source.display()
+                )
+            })?,
+        ),
+        (true, _) => None,
+        (_, true) => Some(Ps4Kind::Game),
+        _ => crate::ps4::kind(&req.source, source.as_mut()),
+    };
+    if let Some(k) = ps4
+        && let Some(why) = crate::ps4::refusal(req, k)
+    {
+        return Err(preflight_failed(vec![why.to_string()]));
+    }
     let source = match dlc {
         Some(id) => {
             let (tree, line) = crate::dlc::package(source, id)?;
@@ -949,7 +988,10 @@ pub(crate) fn build(
         false => source,
     };
     // Into a folder or `.ffpkg`, a module whose name differs from what `eboot.bin` loads only in case takes eboot's spelling (upstream: Unity titles crashed at start); an edit never renames.
-    if !rebuild && matches!(req.format, Format::Folder | Format::Lz4 | Format::Ffpkg) {
+    if !rebuild
+        && ps4.is_none()
+        && matches!(req.format, Format::Folder | Format::Lz4 | Format::Ffpkg)
+    {
         let (fixed, fixes) = ps5upload_fpkg::module_case::CaseFixed::wrap(source);
         source = fixed;
         if !fixes.is_empty() {
@@ -961,7 +1003,7 @@ pub(crate) fn build(
         }
     }
     // A packed game into a `.pkg` is unpacked (issue #73): the job runs as that unpack.
-    let auto = match rebuild {
+    let auto = match rebuild || ps4.is_some() {
         true => None,
         false => crate::lz4::auto_unpack(req, source.as_mut())?,
     };
@@ -973,7 +1015,7 @@ pub(crate) fn build(
     }
     let req = auto.as_ref().unwrap_or(req);
     // LZ4 packs decoded first when asked (backport files are manifest records); a rebuild takes no LZ4 option.
-    let (source, packs) = if rebuild {
+    let (source, packs) = if rebuild || ps4.is_some() {
         (source, crate::lz4::Packs::default())
     } else {
         crate::lz4::open(req, source, ctx)?
@@ -1040,7 +1082,20 @@ pub(crate) fn build(
     } else {
         (source, Vec::new())
     };
-    let (info, mut findings) = preflight::input(source.as_mut());
+    if ps4.is_some() && req.format == Format::Pkg {
+        if !edit_findings.is_empty() {
+            return Err(preflight_failed(edit_findings));
+        }
+        return crate::ps4::package(req, ctx, source, &out, &stamp, in_place);
+    }
+    // The PS4 game gets the param.json it lacks, so the title id, the names and the image plans work as for a PS5 game.
+    if ps4.is_some() {
+        source = crate::ps4::with_param_json(source)?;
+    }
+    let (info, mut findings) = match ps4 {
+        Some(k) => crate::ps4::input(k, &req.source, source.as_mut()),
+        None => preflight::input(source.as_mut()),
+    };
     // Additional content goes only into fpkg or a folder; a rebuild keeps what it is.
     if info.additional_content
         && !rebuild
@@ -1057,13 +1112,13 @@ pub(crate) fn build(
     // Before anything sizes or writes the source, so every target and verify see it without them.
     let source = leave_out_backport(req, source, &info, &packs, ctx, &mut findings);
     // Unsigned executables fake-signed before the AMPR index sees their sizes (not in a rebuild).
-    let source = if rebuild {
+    let source = if rebuild || ps4.is_some() {
         source
     } else {
         sign_executables(source, ctx)
     };
     // The LZ4 options, before anything sizes the tree; a rebuild keeps runtime, journal and logs.
-    let (prepared, mut zstd) = if rebuild {
+    let (prepared, mut zstd) = if rebuild || ps4.is_some() {
         let prepared = crate::lz4::Prepared {
             tree: source,
             findings: Vec::new(),

@@ -67,11 +67,13 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
             once the output is verified and in place, delete the source (every part of a
             multi-part archive) as the app's Delete does; if it can't, the source stays and
             the job still succeeds (a source kept: <reason> check line)
-  --patch-base <base.pkg>
+  --patch-base <base.pkg|game>
             with a patch .pkg (LIH) as the source: the package it was made from; the
             whole updated game is converted (every base block is checked against its SHA3).
             With a folder as the source and --to pkg: makes an update (LIH) of the base plus
-            the folder's files (changed and new); the base must be a plaintext Kraken .pkg
+            the folder's files (changed and new); the base must be a plaintext Kraken .pkg.
+            With a PS4 update .pkg as the source: its PS4 game, a local .pkg; the
+            update is merged into it (any --to, pkg = a PS4 package)
   --patch-rebuild
             with that update: its target is a plain full rebuild (the base's image layout
             not kept), for comparing on a console
@@ -953,6 +955,9 @@ fn inspect(path: &Path, password: Option<&ArchivePassword>, json: bool) -> ExitC
         found.total_bytes,
         found.empty_dirs.len()
     );
+    if let Some(k) = found.ps4_kind {
+        text += &format!("ps4:        {}\n", k.as_str());
+    }
     if let Some(v) = &found.forge_version {
         text += &format!("forge:      v{v}\n");
     }

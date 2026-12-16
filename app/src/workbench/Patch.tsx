@@ -23,6 +23,7 @@ export function Patch(p: ToolProps) {
   const shown = usePeerPath();
   const { source, ins } = p;
   const isPatch = !!source && !!ins?.patch;
+  const ps4 = ins?.ps4_kind === "patch";
 
   const [base, setBase] = useState<{ path: string; ins: Inspection | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +61,7 @@ export function Patch(p: ToolProps) {
     );
 
   const chooseBase = async () => {
-    const path = await pick({ directory: false, title: t.pickTitle, extensions: ["pkg"], start: dirname(source) });
+    const path = await pick({ directory: false, title: ps4 ? t.ps4PickTitle : t.pickTitle, extensions: ["pkg"], start: dirname(source) });
     if (path === null) return;
     picked.current = path;
     setError(null);
@@ -81,9 +82,13 @@ export function Patch(p: ToolProps) {
     ? undefined
     : isNetwork(base.path)
       ? t.onDevice
-      : b?.patch
-        ? t.isPatch
-        : b && (!b.content_id || b.content_id !== ins.content_id)
+      : ps4 && b && b.ps4_kind !== "game"
+        ? t.notPs4Game
+        : ps4 && b && b.title_id !== ins.title_id
+          ? t.otherGame(b.title_id ?? "", ins.title_id ?? "")
+          : b?.patch
+            ? t.isPatch
+        : !ps4 && b && (!b.content_id || b.content_id !== ins.content_id)
           ? b.content_id
             ? t.otherGame(b.content_id, ins.content_id ?? "")
             : t.noContentId
@@ -99,7 +104,7 @@ export function Patch(p: ToolProps) {
         patch_base: base!.path,
         inner: format === "ffpfsc" ? "exfat" : null,
         replace_ampr_emu: getPrefs().replaceAmprEmu,
-        ...(format === "pkg" && { kraken_level: level ?? getPrefs().krakenLevel }),
+        ...(format === "pkg" && !ps4 && { kraken_level: level ?? getPrefs().krakenLevel }),
       }),
     );
   return (
@@ -111,7 +116,7 @@ export function Patch(p: ToolProps) {
         </div>
         <p className="note-line muted">
           <Icon name="info" />
-          <span>{t.lead}</span>
+          <span>{ps4 ? t.ps4Lead : t.lead}</span>
         </p>
         <div className="field">
           <div className="row">
@@ -141,7 +146,7 @@ export function Patch(p: ToolProps) {
             ))}
           </div>
         </div>
-        {format === "pkg" && (
+        {format === "pkg" && !ps4 && (
           <div className="field">
             <KrakenLevelField value={level0} onChange={setLevel} />
           </div>

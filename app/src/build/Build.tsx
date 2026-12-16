@@ -13,6 +13,7 @@ import { inspectSource } from "../password";
 import { useOutput } from "../target";
 import { backportStep } from "./backport";
 import { fromWorkbenchStep } from "./fromWorkbench";
+import { ps4UpdateStep } from "./ps4Update";
 import { optionsStep, type OptionsState } from "./options";
 import { packsStep, ResultSlot, type PacksState } from "./packs";
 import "./build.css";
@@ -21,7 +22,7 @@ import type { ToolId } from "../workbench/parts";
 import { useCheck, useHandoff, type Handoff } from "../workbench/store";
 
 /** In screen order: a step reads the facts of those before it. */
-const STEPS: AnyStep[] = [fromWorkbenchStep, packsStep, backportStep, optionsStep];
+const STEPS: AnyStep[] = [fromWorkbenchStep, ps4UpdateStep, packsStep, backportStep, optionsStep];
 
 const KRAKEN_LEVEL: Record<KrakenLevel, number> = { stored: 0, fast: 1, balanced: 2, smallest: 3 };
 

@@ -461,7 +461,7 @@ export function Edit(props: {
       want={want}
       onWant={setWant}
       level={level}
-      onLevel={setLevel}
+      onLevel={ins?.ps4_kind ? undefined : setLevel}
       onRetry={() => setNonce((n) => n + 1)}
       disabled={locked}
       size={ins?.total_bytes}

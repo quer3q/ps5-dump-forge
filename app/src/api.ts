@@ -360,6 +360,8 @@ export interface Inspection {
   dlcs: Dlc[];
   /** No eboot.bin but a param.json with a title ID. */
   additional_content?: boolean;
+  /** A PS4 game, update or add-on; null for a PS5 one. */
+  ps4_kind?: "game" | "patch" | "addon" | null;
   lz4?: Lz4Facts | null;
   zstd_packed?: boolean;
   cover: string | null;

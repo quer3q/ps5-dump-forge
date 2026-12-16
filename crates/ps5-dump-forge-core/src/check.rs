@@ -166,7 +166,9 @@ fn tree_checks(
 
     kinds.extend([Missing, ModuleCase, CaseCollision, Unsigned]);
     let has = |path: &str| listing.iter().any(|f| f.path == path);
-    if !has("sce_sys/param.json") {
+    // A PS4 game has param.sfo; conversions make its param.json.
+    let ps4 = crate::ps4::kind(std::path::Path::new(""), tree.as_mut()).is_some();
+    if !has("sce_sys/param.json") && !ps4 {
         let detail = "sce_sys/param.json is missing: the PS5 can't tell what this is".into();
         let path = Some("sce_sys/param.json");
         found.add(CheckLevel::Problem, Missing, path, detail);
