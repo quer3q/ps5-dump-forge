@@ -1,0 +1,54 @@
+diff --git a/ps5upload-fpkg/src/source.rs b/ps5upload-fpkg/src/source.rs
+index 4dea3ae2d5ea3bba6782fb2e8ba3753ace7cf4af..e51c51d0eb01e988ec05b7e35e323ce0fc933392 100644
+--- a/ps5upload-fpkg/src/source.rs
++++ b/ps5upload-fpkg/src/source.rs
+@@ -734,22 +734,15 @@ pub fn drm_rewrite(param_json: &[u8]) -> Option<Vec<u8>> {
+ /// `param.json` made safe to launch from a debug package, as PSVIETHOA's builder does in a
+ /// package that runs where ours showed a black screen (same Minecraft folder, FW 5.10):
+ ///
+-/// - `versionFileUri` cleared: the game otherwise checks Sony's update server at start;
+ /// - `originContentVersion` / `targetContentVersion` removed: they mark a patch applied over a
+ ///   base, which a standalone package is not;
+ /// - each `addcont.serviceIdForSharing` id blanked to spaces of the same length.
+ ///
++/// `versionFileUri` is kept: Restore metadata finds Sony's metadata through it (issue #113).
+ /// Only those bytes change. `None` when there is nothing to do.
+ pub fn launch_rewrite(param_json: &[u8]) -> Option<Vec<u8>> {
+     let mut out = param_json.to_vec();
+     let mut changed = false;
+-    let text = String::from_utf8_lossy(&out).into_owned();
+-    if let Some((start, end)) = string_value_span(&text, "\"versionFileUri\"") {
+-        if start < end {
+-            out = set_string_value(&out, "\"versionFileUri\"", "")?;
+-            changed = true;
+-        }
+-    }
+     for key in ["\"originContentVersion\"", "\"targetContentVersion\""] {
+         if let Some(next) = remove_string_field(&out, key) {
+             out = next;
+@@ -1376,13 +1369,13 @@ mod tests {
+         std::fs::remove_dir_all(&base).ok();
+     }
+ 
+-    /// The launch rewrite leaves valid JSON with only the three launch fields changed.
++    /// The launch rewrite leaves valid JSON with only the patch-version fields and share ids changed.
+     #[test]
+-    fn launch_rewrite_clears_update_and_patch_fields() {
++    fn launch_rewrite_keeps_version_file_uri_and_clears_patch_fields() {
+         let src = b"{\r\n  \"addcont\": {\r\n    \"serviceIdForSharing\": [\"UP4433-CUSA00744_00\", \"UP4433-PPSA19634_00\"]\r\n  },\r\n  \"contentId\": \"UP4433-PPSA17221_00-MINECRAFTPS50000\",\r\n  \"originContentVersion\": \"01.000.000\",\r\n  \"targetContentVersion\": \"01.043.000\",\r\n  \"versionFileUri\": \"https://example/version.xml\"\r\n}\r\n";
+         let out = launch_rewrite(src).unwrap();
+         let v = parse_param_json(&out).expect("still valid JSON");
+-        assert_eq!(v["versionFileUri"], "");
++        assert_eq!(v["versionFileUri"], "https://example/version.xml");
+         assert!(v.get("originContentVersion").is_none());
+         assert!(v.get("targetContentVersion").is_none());
+         assert_eq!(v["contentId"], "UP4433-PPSA17221_00-MINECRAFTPS50000");
+@@ -1434,7 +1427,7 @@ mod tests {
+              \"addcont\":{\"serviceIdForSharing\":[\"UP4433-CUSA00744_00\"]}}",
+         );
+         let v = parse_param_json(&launch_rewrite(&launch).unwrap()).unwrap();
+-        assert_eq!(v["versionFileUri"], "");
++        assert_eq!(v["versionFileUri"], "https://x/v.xml");
+         assert!(v.get("originContentVersion").is_none());
+         assert_eq!(
+             v["addcont"]["serviceIdForSharing"][0]
