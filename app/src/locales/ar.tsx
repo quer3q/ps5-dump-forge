@@ -1132,9 +1132,16 @@ const ar: Messages = {
         line: "حزمة تصحيح ولعبتها الأساسية، تُبنيان في اللعبة المحدَّثة.",
         empty: `اختر حزمة تصحيح (${iso(".pkg")}) لتطبيقها على لعبتها الأساسية.`,
       },
+      makepatch: {
+        name: "إنشاء تصحيح",
+        line: "حزمة تحديث من لعبة أساسية ومجلد للملفات المتغيرة.",
+        empty: `اختر الحزمة الأساسية للعبة (${iso(".pkg")}) لإنشاء تحديث لها.`,
+      },
     },
     /** The Queue's tags of a Dump check and a Compare job. */
     patchTag: "تصحيح",
+    makePatchTag: "إنشاء تصحيح",
+    makePatchType: `حزمة تحديث للعبتها الأساسية: ثبّتها فوق الأساس عبر ${iso("Debug Settings › Package Installer")}. لم تُجرَّب بعد على وحدة تحكم.`,
     checkTag: "فحص اللعبة",
     compareTag: "المقارنة",
   },
@@ -1165,6 +1172,33 @@ const ar: Messages = {
     go: "تطبيق التصحيح",
     running: "جارٍ تطبيق التصحيح",
     failed: (why: string) => `فشل التصحيح: ${iso(why)}`,
+  },
+  // workbench/MakePatch.tsx: the Make patch tool
+  wbMakePatch: {
+    notPkg: `إنشاء التصحيح يحتاج إلى الحزمة الأساسية للعبة: اختر ${iso(".pkg")}.`,
+    isPatch: `هذه الحزمة هي نفسها تصحيح؛ والأساس هو ${iso(".pkg")} الخاص باللعبة نفسها.`,
+    isDlc: "هذه الحزمة محتوى إضافي، وليست لعبة.",
+    onDevice: "يجب أن تكون الحزمة الأساسية على هذا الجهاز.",
+    heading: "التغييرات",
+    lead: "مجلد مرتّب مثل اللعبة، ويحتوي فقط على الملفات المراد تغييرها أو إضافتها.",
+    pick: "اختيار مجلد التغييرات",
+    pickTitle: "مجلد الملفات المتغيرة",
+    change: "تغيير",
+    pickFirst: "اختر مجلد التغييرات أولًا",
+    output: "الناتج",
+    outputPending: "جارٍ تسمية الناتج…",
+    pickOutput: "مجلد الحزمة الجديدة",
+    sumBase: (title: string, version: string) => `الأساس: ${iso(title)} ${iso(version)}.`,
+    sumVersion: (version: string) => `الإصدار: أعلى بخطوة واحدة من ${iso(version)}، ما لم يحدد ${iso("param.json")} الخاص بالمجلد إصدارًا.`,
+    space: (free: string | null, dir: string) =>
+      free === null ? null : (
+        <>
+          متاح {iso(free)} في <span className="path">{iso(dir)}</span>. حجم التصحيح نفسه غير معروف قبل المهمة.
+        </>
+      ),
+    go: "إنشاء التصحيح",
+    running: "جارٍ إنشاء التصحيح",
+    failed: (why: string) => `فشل إنشاء التصحيح: ${iso(why)}`,
   },
   // workbench/Dlc.tsx: the DLC packages tool
   wbDlc: {

@@ -100,6 +100,9 @@ pub struct BuildRequest {
     /// The scan reads up to 16 MiB of the module plus its dynamic segment, which is slow from a
     /// source that decodes as it reads (an archive). `None` (every constructor) scans, once.
     pub imports_ampr: Option<bool>,
+    /// Build a delta target over this base (see [`crate::delta`]): a Kraken, plaintext build
+    /// that keeps the base's stored image and appends the rest. `None` in every constructor.
+    pub delta: Option<std::sync::Arc<crate::delta::DeltaBase>>,
 }
 
 /// The game as the build reads it, made from the source as it was opened, or why it can't be.
@@ -147,6 +150,7 @@ impl BuildRequest {
             env_overrides: true,
             playgo_placeholders: true,
             imports_ampr: None,
+            delta: None,
         }
     }
 
@@ -182,6 +186,7 @@ impl BuildRequest {
             env_overrides: false,
             playgo_placeholders: false,
             imports_ampr: None,
+            delta: None,
         }
     }
 }
@@ -500,6 +505,8 @@ pub struct Prepared {
     icon_png: Vec<u8>,
     icon_dds: Vec<u8>,
     extras: Vec<cnt_write::ExtraEntry>,
+    /// Set with [`BuildRequest::delta`]: the base slots and blocks the target keeps.
+    delta: Option<crate::delta::DeltaPlan>,
     content_id: String,
     content_version: u32,
     time: (i64, u32),
@@ -1008,6 +1015,21 @@ fn prepare_with(
         }
         _ => param_json,
     };
+    let param_json = match &request.delta {
+        Some(base) => {
+            if !request.kraken || request.image_mode != crate::ImageMode::PlaintextNoAuth {
+                return format_err("a patch's target is built as a plaintext Kraken package only");
+            }
+            crate::delta::param_rewrite(&param_json, &base.version, &base.base_version).ok_or_else(
+                || {
+                    crate::Error::Format(
+                        "sce_sys/param.json has no contentVersion to set for the patch".into(),
+                    )
+                },
+            )?
+        }
+        None => param_json,
+    };
     if let Some(entry) = files.iter_mut().find(|f| f.path == PARAM_JSON) {
         entry.size = param_json.len() as u64;
     }
@@ -1212,7 +1234,20 @@ fn prepare_with(
     enter(control, Stage::Plan);
     check_cancel(control)?;
     progress(&format!("planning {}", tree.describe()));
-    let mut plan = plan::build_tree(&files, &empty_dirs, request.kraken)?;
+    let (mut plan, delta) = match &request.delta {
+        // Only the source's own bytes are reused: nothing generated, repaired or rewritten.
+        Some(base) if !base.rebuild => {
+            let reuse = |path: &str| {
+                path != PARAM_JSON
+                    && !generated.contains_key(path)
+                    && !placeholder_paths.contains(path)
+                    && !repairs.contains_key(path)
+            };
+            let (plan, delta) = crate::delta::plan(&files, &empty_dirs, base, &reuse)?;
+            (plan, Some(delta))
+        }
+        _ => (plan::build_tree(&files, &empty_dirs, request.kraken)?, None),
+    };
     // Another read per file, the files `Plan::mark_modules` would ask about (see
     // `PlannedFile::may_be_module`); every file counts as visited.
     let total = plan.files.len() as u64;
@@ -1321,6 +1356,7 @@ fn prepare_with(
         icon_png,
         icon_dds,
         extras,
+        delta,
         content_id,
         content_version,
         time,
@@ -1654,6 +1690,10 @@ fn write_mode(
                 drm_type: drm_type(request),
                 metadata_codec: request.metadata_codec,
                 size_check: Some(&size_check),
+                delta: request
+                    .delta
+                    .as_deref()
+                    .map(|b| (b, prepared.delta.as_ref())),
             };
             // A separate spool is only ever scratch, whatever happens to the build.
             let _spool = Leftover(match &stream_request.kraken_spool {
@@ -1764,6 +1804,7 @@ fn write_mode(
                 drm_type: drm_type(request),
                 content_flags: cnt_write::content_class(param_json, plan.has_eboot()).1,
                 inner_size,
+                origin: None,
             })?;
 
             progress("writing the install metadata");

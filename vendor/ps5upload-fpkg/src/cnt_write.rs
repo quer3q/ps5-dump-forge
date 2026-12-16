@@ -413,6 +413,9 @@ pub struct CntParams<'a> {
     pub content_flags: u32,
     /// The block-aligned inner image size (the promote size).
     pub inner_size: u64,
+    /// A patch target's base general digests (Content, Game): general slots 10 (`Origin`) and
+    /// 12 (`OriginGame`).
+    pub origin: Option<[[u8; 32]; 2]>,
 }
 
 /// `PS5UPLOAD_FPKG_DRM_TYPE` (hex, e.g. `0x10`): a diagnostic override of the container's DRM
@@ -547,6 +550,7 @@ fn general_digests(
     mount_descriptor: &[u8],
     game_digest: &[u8; 32],
     entry_digest: &dyn Fn(u32) -> Option<[u8; 32]>,
+    origin: Option<[[u8; 32]; 2]>,
 ) -> Vec<u8> {
     let mut out = vec![0u8; GENERAL_LEN];
     out[0x00..0x02].copy_from_slice(&0xD256u16.to_be_bytes());
@@ -589,6 +593,11 @@ fn general_digests(
         slot(6, &sha3(&pre));
     }
     slot(11, game_digest);
+    if let Some([content, game]) = origin {
+        slot(10, &content);
+        slot(12, &game);
+        be32_into(&mut out, 0x1C, GENERAL_DIGEST_SET | 1 << 11 | 1 << 13);
+    }
     out
 }
 
@@ -823,6 +832,7 @@ pub fn write(p: &CntParams) -> Result<Container> {
         &descriptor_final,
         &p.game_digest,
         &entry_digest,
+        p.origin,
     );
     let general_at = body.span(ids::GENERAL_DIGESTS).0;
     body.write_at(general_at, &general);
@@ -987,6 +997,7 @@ mod tests {
             drm_type: 0,
             content_flags: 0x0602_0000,
             inner_size: 0x50000,
+            origin: None,
         }
     }
 

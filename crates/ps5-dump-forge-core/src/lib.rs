@@ -43,6 +43,7 @@ mod metadata;
 pub mod net;
 mod nfs;
 mod package;
+mod patch_build;
 mod portable;
 pub use portable::running_appimage;
 mod prefetch;
@@ -290,9 +291,14 @@ pub struct ConvertRequest {
     #[serde(default)]
     pub leave_out: Vec<String>,
     /// With a LIH patch `.pkg` as the source: the package it was made from, so the whole
-    /// updated game is converted.
+    /// updated game is converted. With a folder as the source and `format: Pkg`: the Forge-built
+    /// base `.pkg` the folder's files are an update of (an update package, LIH, is made).
     #[serde(default)]
     pub patch_base: Option<PathBuf>,
+    /// With a folder over `patch_base`: the update's target is a plain full rebuild (the base's
+    /// image block layout not kept; for A/B on a console), same files and versions.
+    #[serde(default)]
+    pub patch_rebuild: bool,
     /// For an FPKG of a game: leave out the DLC emulator (`dlc_emu.ini`, its `fakelib` modules and
     /// the folders of the DLC `dlc::package` packages).
     #[serde(default)]

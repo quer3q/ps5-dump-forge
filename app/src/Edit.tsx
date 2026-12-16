@@ -72,6 +72,7 @@ import { Icon } from "./icons";
 import type { Action, Job } from "./jobs";
 import { inspectSource } from "./password";
 import { ToolEmpty, type Game } from "./workbench/parts";
+import { makePatchRefusal } from "./workbench/MakePatch";
 import { onQueuedEdits } from "./workbench/store";
 
 // ponytail: a cap instead of a virtualized list; the filter narrows big folders.
@@ -92,6 +93,8 @@ export function Edit(props: {
   onLoaded?: (game: Game) => void;
   /** Workbench's picker: with no game, its card stands in for this screen's own. */
   pick?: () => void;
+  /** Workbench: opens Make patch on this game (a `.pkg` it accepts). */
+  onMakePatch?: () => void;
   /** The selection `id` was taken (not declined at the discard question); `held`: an Apply keeps the source, a note says so. */
   onPicked?: (id: number, held: boolean) => void;
 }) {
@@ -532,6 +535,17 @@ export function Edit(props: {
                 <Icon name="warn" />
                 <span>{t.interrupted}</span>
               </p>
+            )}
+            {ins && props.onMakePatch && !makePatchRefusal(source, ins) && (
+              <button
+                className="small"
+                onClick={props.onMakePatch}
+                disabled={running || applying}
+                title={messages.workbench.tools.makepatch.line}
+              >
+                <Icon name="package" />
+                {messages.workbench.tools.makepatch.name}
+              </button>
             )}
             {ins && <GameFolds ins={ins} />}
           </SourceCard>

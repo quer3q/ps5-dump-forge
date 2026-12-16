@@ -994,9 +994,16 @@ const ja: Messages = {
         line: "パッチパッケージとそのベースゲームから、更新済みのゲームを作成します。",
         empty: "パッチパッケージ（.pkg）を選ぶと、そのベースゲームに適用します。",
       },
+      makepatch: {
+        name: "パッチを作成",
+        line: "ベースゲームと変更ファイルのフォルダーから、アップデートパッケージを作ります。",
+        empty: "ゲームのベースパッケージ（.pkg）を選ぶと、そのアップデートを作成できます。",
+      },
     },
     /** The Queue's tags of a Dump check and a Compare job. */
     patchTag: "パッチ",
+    makePatchTag: "パッチ作成",
+    makePatchType: "ベースゲーム用のアップデートパッケージ: Debug Settings › Package Installer からベースの上にインストールします。コンソールではまだ試していません。",
     checkTag: "ゲームチェック",
     compareTag: "比較",
   },
@@ -1027,6 +1034,33 @@ const ja: Messages = {
     go: "パッチを適用",
     running: "パッチを適用中",
     failed: (why: string) => `パッチに失敗しました: ${why}`,
+  },
+  // workbench/MakePatch.tsx: the Make patch tool
+  wbMakePatch: {
+    notPkg: "パッチの作成にはゲームのベースパッケージが必要です。.pkg を選んでください。",
+    isPatch: "このパッケージ自体がパッチです。ベースにはゲーム本体の .pkg を選んでください。",
+    isDlc: "このパッケージは追加コンテンツで、ゲームではありません。",
+    onDevice: "ベースはこのデバイス上にある必要があります。",
+    heading: "変更",
+    lead: "ゲームと同じ構成で、変更または追加するファイルだけを入れたフォルダー。",
+    pick: "変更フォルダーを選択",
+    pickTitle: "変更ファイルのフォルダー",
+    change: "変更",
+    pickFirst: "先に変更フォルダーを選んでください",
+    output: "出力",
+    outputPending: "出力名を決めています…",
+    pickOutput: "新しいパッケージのフォルダー",
+    sumBase: (title: string, version: string) => `ベース: ${title} ${version}。`,
+    sumVersion: (version: string) => `バージョン: ${version} の次の段階。フォルダー自身の param.json で指定がある場合はそれに従います。`,
+    space: (free: string | null, dir: string) =>
+      free === null ? null : (
+        <>
+          空き {free}: <span className="path">{dir}</span>。パッチ自体のサイズはジョブの前には分かりません。
+        </>
+      ),
+    go: "パッチを作成",
+    running: "パッチを作成中",
+    failed: (why: string) => `パッチの作成に失敗しました: ${why}`,
   },
   // workbench/Dlc.tsx: the DLC packages tool
   wbDlc: {

@@ -7,6 +7,7 @@
 //! Errors are [`ps5upload_fpkg::Error::Format`] messages led by one of the prefixes below.
 
 mod lih;
+pub mod lih_write;
 mod mount;
 mod pfs;
 mod protected;
@@ -170,6 +171,178 @@ pub struct FpkgSource {
     patch: bool,
 }
 
+/// What `open_view` and [`base_layout`] share: the outer image opened, the inner layout parsed and
+/// the inner tree walked.
+pub(crate) struct Opened {
+    h: pfs::Header,
+    cnt: pfs::Container,
+    reader: Reader,
+    plaintext: bool,
+    facts: Vec<String>,
+    inner: tree::InnerTree,
+    /// The descriptor blob, kept on request.
+    blob: Option<Vec<u8>>,
+}
+
+fn open_layout(
+    mut pkg: Pkg,
+    passcode: &str,
+    patch: Option<&lih::Facts>,
+    keep_blob: bool,
+) -> Result<Opened> {
+    let h = pfs::header(&mut pkg)?;
+    let cnt = pfs::container(&mut pkg, h.cnt_offset)?;
+    let digests = cnt
+        .entry(ids::IMAGE_DIGESTS)
+        .ok_or_else(|| err(CORRUPT, "the container has no imagedigs entry"))?;
+    if digests.size != h.outer_blocks * 32 {
+        return Err(err(
+            CORRUPT,
+            format!(
+                "imagedigs holds {} bytes for {} outer blocks",
+                digests.size, h.outer_blocks
+            ),
+        ));
+    }
+    let len = pkg.len;
+    let mut outer = Outer::new(pkg, &h, digests.at, None);
+
+    // The superblock is stored plain in both modes; its digest is the header's.
+    let sb_bytes = outer
+        .try_load(h.sb_index)?
+        .filter(|b| sha3(b) == h.game_digest)
+        .ok_or_else(|| err(CORRUPT, "the outer superblock does not match its digests"))?;
+    let sb = pfs::superblock(&sb_bytes)?;
+    let mut facts = vec![
+        format!("content id: {}", cnt.content_id),
+        format!(
+            "package: {len} bytes, debug, FIH format {}",
+            h.format_version
+        ),
+    ];
+    if let Some(p) = patch {
+        facts.push(format!(
+            "patch package (LIH): holds {} of the patched package's {} outer blocks",
+            p.count(),
+            p.outer_blocks
+        ));
+    }
+    if sb.plaintext {
+        facts.push("image mode: plaintext (PPRPLAIN-NOAUTH!), no passcode needed".into());
+    } else {
+        facts.push("image mode: native AES-XTS, keys from the passcode".into());
+        outer.set_xts(Some(Xts::new(&derive_xts_keys(
+            &derive_ekpfs(&cnt.content_id, passcode),
+            &sb.seed,
+        ))));
+    }
+    if sb.inode_table_block == h.sb_index {
+        return Err(err(CORRUPT, "the outer inode table is the superblock"));
+    }
+    let table = match outer.try_load(sb.inode_table_block)? {
+        Some(t) if sha3(&t) == sb.inode_table_digest => t,
+        Some(_) => {
+            return Err(err(
+                CORRUPT,
+                "the outer inode table does not match its record",
+            ));
+        }
+        None if sb.plaintext => {
+            return Err(err(
+                CORRUPT,
+                "the outer inode table does not match its digest",
+            ));
+        }
+        None => return Err(native_failure(&mut outer, &cnt, passcode)?),
+    };
+    let nodes = parse_dinodes(&table, sb.dinode_count);
+    let uroot = child(&mut outer, &nodes, 0, "uroot")?;
+    let image_ino = child(&mut outer, &nodes, uroot, "pfs_image.dat")?;
+    let naps_ino = child(&mut outer, &nodes, uroot, "naps_pkg_layout.dat")?;
+    let image = OuterFile::map(&mut outer, &nodes[image_ino], "pfs_image.dat")?;
+    // `Layout::parse` bounds what the descriptor's counts cost; this bounds the blob itself.
+    if nodes[naps_ino].size > mount::MAX_OPEN {
+        return Err(err(
+            CORRUPT,
+            format!(
+                "the layout descriptor is {} bytes (at most {} read)",
+                nodes[naps_ino].size,
+                mount::MAX_OPEN
+            ),
+        ));
+    }
+    let naps_file = OuterFile::map(&mut outer, &nodes[naps_ino], "naps_pkg_layout.dat")?;
+    let mut blob = vec![0u8; naps_file.size as usize];
+    naps_file.read(&mut outer, 0, &mut blob)?;
+    let kept = keep_blob.then(|| blob.clone());
+    let layout = Layout::parse(blob, image.size)?;
+
+    let meta_base = h.meta_base;
+    let mount_size = match &layout {
+        Layout::Kraken(k) => {
+            facts.push(format!(
+                "layout: Kraken, {} blocks ({} stored raw)",
+                k.block_count(),
+                k.raw_blocks()
+            ));
+            k.mount_size()
+        }
+        Layout::Flat(l) => {
+            facts.push("layout: flat, stored".into());
+            // From the metadata base on, a flat image is its own mount.
+            if l.mount_size() > image.size {
+                return Err(err(
+                    CORRUPT,
+                    format!(
+                        "the flat image is {} bytes, short of its {}-byte mount",
+                        image.size,
+                        l.mount_size()
+                    ),
+                ));
+            }
+            l.mount_size()
+        }
+    };
+    facts.push(format!(
+        "sizes: outer image {} bytes, inner image {} bytes stored, mount {mount_size} bytes, metadata base {meta_base:#x}",
+        h.outer_blocks * BLOCK,
+        image.size
+    ));
+
+    let mut reader = Reader {
+        outer,
+        image,
+        layout,
+    };
+    let mut inner = tree::walk(&mut reader, meta_base, mount_size, patch.is_some())?;
+    if let Layout::Flat(l) = &reader.layout {
+        flat_placements(&mut inner.files, l, meta_base)?;
+    }
+    Ok(Opened {
+        plaintext: sb.plaintext,
+        h,
+        cnt,
+        reader,
+        facts,
+        inner,
+        blob: kept,
+    })
+}
+
+/// The base of a patch build: its package opened without a passcode, the descriptor kept; refuses a patch.
+pub(crate) fn base_layout(path: &Path) -> Result<Opened> {
+    let file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let mut pkg = Pkg::new(Box::new(file), len);
+    if lih::is_lih_at(&mut pkg)? {
+        return Err(err(
+            WRONG_BASE,
+            format!("{} is itself a patch package", path.display()),
+        ));
+    }
+    open_layout(pkg, DEFAULT_PASSCODE, None, true)
+}
+
 impl FpkgSource {
     /// Open `path` with `passcode` (the debug default when `None`).
     pub fn open(path: &Path, passcode: Option<&str>) -> Result<Self> {
@@ -234,133 +407,13 @@ impl FpkgSource {
             pkg = Pkg::new(Box::new(view), len);
             patch_facts = Some(facts);
         }
-        let h = pfs::header(&mut pkg)?;
-        let cnt = pfs::container(&mut pkg, h.cnt_offset)?;
-        let digests = cnt
-            .entry(ids::IMAGE_DIGESTS)
-            .ok_or_else(|| err(CORRUPT, "the container has no imagedigs entry"))?;
-        if digests.size != h.outer_blocks * 32 {
-            return Err(err(
-                CORRUPT,
-                format!(
-                    "imagedigs holds {} bytes for {} outer blocks",
-                    digests.size, h.outer_blocks
-                ),
-            ));
-        }
-        let mut outer = Outer::new(pkg, &h, digests.at, None);
-
-        // The superblock is stored plain in both modes; its digest is the header's.
-        let sb_bytes = outer
-            .try_load(h.sb_index)?
-            .filter(|b| sha3(b) == h.game_digest)
-            .ok_or_else(|| err(CORRUPT, "the outer superblock does not match its digests"))?;
-        let sb = pfs::superblock(&sb_bytes)?;
-        let mut facts = vec![
-            format!("content id: {}", cnt.content_id),
-            format!(
-                "package: {len} bytes, debug, FIH format {}",
-                h.format_version
-            ),
-        ];
-        if let Some(p) = &patch_facts {
-            facts.push(format!(
-                "patch package (LIH): holds {} of the patched package's {} outer blocks",
-                p.count(),
-                p.outer_blocks
-            ));
-        }
-        if sb.plaintext {
-            facts.push("image mode: plaintext (PPRPLAIN-NOAUTH!), no passcode needed".into());
-        } else {
-            facts.push("image mode: native AES-XTS, keys from the passcode".into());
-            outer.set_xts(Some(Xts::new(&derive_xts_keys(
-                &derive_ekpfs(&cnt.content_id, passcode),
-                &sb.seed,
-            ))));
-        }
-        if sb.inode_table_block == h.sb_index {
-            return Err(err(CORRUPT, "the outer inode table is the superblock"));
-        }
-        let table = match outer.try_load(sb.inode_table_block)? {
-            Some(t) if sha3(&t) == sb.inode_table_digest => t,
-            Some(_) => {
-                return Err(err(
-                    CORRUPT,
-                    "the outer inode table does not match its record",
-                ));
-            }
-            None if sb.plaintext => {
-                return Err(err(
-                    CORRUPT,
-                    "the outer inode table does not match its digest",
-                ));
-            }
-            None => return Err(native_failure(&mut outer, &cnt, passcode)?),
-        };
-        let nodes = parse_dinodes(&table, sb.dinode_count);
-        let uroot = child(&mut outer, &nodes, 0, "uroot")?;
-        let image_ino = child(&mut outer, &nodes, uroot, "pfs_image.dat")?;
-        let naps_ino = child(&mut outer, &nodes, uroot, "naps_pkg_layout.dat")?;
-        let image = OuterFile::map(&mut outer, &nodes[image_ino], "pfs_image.dat")?;
-        // `Layout::parse` bounds what the descriptor's counts cost; this bounds the blob itself.
-        if nodes[naps_ino].size > mount::MAX_OPEN {
-            return Err(err(
-                CORRUPT,
-                format!(
-                    "the layout descriptor is {} bytes (at most {} read)",
-                    nodes[naps_ino].size,
-                    mount::MAX_OPEN
-                ),
-            ));
-        }
-        let naps_file = OuterFile::map(&mut outer, &nodes[naps_ino], "naps_pkg_layout.dat")?;
-        let mut blob = vec![0u8; naps_file.size as usize];
-        naps_file.read(&mut outer, 0, &mut blob)?;
-        let layout = Layout::parse(blob, image.size)?;
-
-        let meta_base = h.meta_base;
-        let mount_size = match &layout {
-            Layout::Kraken(k) => {
-                facts.push(format!(
-                    "layout: Kraken, {} blocks ({} stored raw)",
-                    k.block_count(),
-                    k.raw_blocks()
-                ));
-                k.mount_size()
-            }
-            Layout::Flat(l) => {
-                facts.push("layout: flat, stored".into());
-                // From the metadata base on, a flat image is its own mount.
-                if l.mount_size() > image.size {
-                    return Err(err(
-                        CORRUPT,
-                        format!(
-                            "the flat image is {} bytes, short of its {}-byte mount",
-                            image.size,
-                            l.mount_size()
-                        ),
-                    ));
-                }
-                l.mount_size()
-            }
-        };
-        facts.push(format!(
-            "sizes: outer image {} bytes, inner image {} bytes stored, mount {mount_size} bytes, metadata base {meta_base:#x}",
-            h.outer_blocks * BLOCK,
-            image.size
-        ));
-
-        let mut reader = Reader {
-            outer,
-            image,
-            layout,
-        };
-        let mut inner = tree::walk(&mut reader, meta_base, mount_size, patch)?;
-        if let Layout::Flat(l) = &reader.layout {
-            flat_placements(&mut inner.files, l, meta_base)?;
-        }
-
+        let Opened {
+            cnt,
+            mut reader,
+            mut facts,
+            mut inner,
+            ..
+        } = open_layout(pkg, passcode, patch_facts.as_ref(), false)?;
         let mut files: Vec<(SourceFile, Where)> = inner
             .files
             .into_iter()

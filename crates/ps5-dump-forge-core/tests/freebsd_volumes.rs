@@ -103,6 +103,7 @@ fn request(source: &Path, format: Format, output: &Path, inner: Option<Format>) 
         compare: None,
         leave_out: Vec::new(),
         patch_base: None,
+        patch_rebuild: false,
         strip_dlc_emu: false,
     }
 }

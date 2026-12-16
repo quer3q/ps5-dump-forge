@@ -126,6 +126,8 @@ export interface ConvertRequest {
   replace_ampr_emu?: boolean;
   /** A patch `.pkg` source: the base `.pkg` it is applied to (this device only). */
   patch_base?: string | null;
+  /** With `patch_base` and a folder source: rebuild the whole patch (CLI only; the UI never sets it). */
+  patch_rebuild?: boolean;
   /** An FPKG of a game: leave out dlc_emu.ini, its emulator modules and the DLC folders. */
   strip_dlc_emu?: boolean;
 }

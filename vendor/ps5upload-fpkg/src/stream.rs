@@ -60,6 +60,12 @@ pub struct StreamRequest<'a> {
     /// package's bytes (the container's own entries estimated) and the layout index's. An
     /// error stops the build there.
     pub size_check: Option<&'a dyn Fn(u64, u64) -> Result<()>>,
+    /// A delta target's base and plan (see [`crate::delta`]); needs a plaintext Kraken build.
+    /// No plan: a plain rebuild ([`crate::delta::DeltaBase::rebuild`]), only the container differs.
+    pub(crate) delta: Option<(
+        &'a crate::delta::DeltaBase,
+        Option<&'a crate::delta::DeltaPlan>,
+    )>,
 }
 
 /// How a build reports itself: phase names, and bytes written of the mount image.
@@ -272,34 +278,69 @@ pub fn write_package(
             (progress.phase)("compressing the image");
             let threads = compression_threads(request.threads);
             let keystone = crate::inner::keystone(request.passcode);
-            let image = crate::kraken_image::compress(
-                plan,
-                source.metadata_region(),
-                &keystone,
-                read,
-                spool_file(out, where_to)?,
-                spool_base(where_to),
-                digest_in_memory,
-                threads,
-                request.level,
-                cancel,
-                &mut |done, total| (progress.bytes)(done, total),
-            )?;
+            let mut spool = spool_file(out, where_to)?;
+            let at = spool_base(where_to);
+            let image = match request.delta {
+                None | Some((_, None)) => crate::kraken_image::compress(
+                    plan,
+                    source.metadata_region(),
+                    &keystone,
+                    read,
+                    spool,
+                    at,
+                    digest_in_memory,
+                    threads,
+                    request.level,
+                    cancel,
+                    &mut |done, total| (progress.bytes)(done, total),
+                )?,
+                // The base's stored image as it is, then the appended files and the new
+                // metadata compressed after it; every block is digested from the spool below.
+                Some((base, Some(d))) => {
+                    (progress.phase)("copying the base package's image");
+                    spool.seek(SeekFrom::Start(at))?;
+                    crate::delta::copy_image(base, &mut spool, cancel)?;
+                    let reused = d.kept.len();
+                    let mut tail = plan.clone();
+                    tail.afid_order.drain(..reused);
+                    let image = crate::kraken_image::compress(
+                        &tail,
+                        source.metadata_region(),
+                        &keystone,
+                        read,
+                        spool,
+                        at + base.image_len,
+                        false,
+                        threads,
+                        request.level,
+                        cancel,
+                        &mut |done, total| (progress.bytes)(done, total),
+                    )?;
+                    (progress.phase)("hashing the files the patch keeps");
+                    let digests = crate::delta::reused_digests(plan, reused, read, cancel)?;
+                    crate::delta::merge(d, base.image_len, reused, digests, image)
+                }
+            };
             Some(image)
         }
         None => None,
     };
     let (inner_blocks, naps) = match &kraken {
         Some(image) => {
-            let starts: Vec<u64> = plan
-                .afid_order
-                .iter()
-                .map(|&fi| plan.files[fi].logical_offset)
-                .collect();
-            (
-                image.image_len / BLOCK,
-                crate::kraken_image::layout(image, &starts)?,
-            )
+            let naps = match request.delta {
+                Some((_, Some(d))) => {
+                    crate::kraken_image::layout_spliced(image, &d.fidx, d.splice.as_ref())?
+                }
+                _ => {
+                    let starts: Vec<u64> = plan
+                        .afid_order
+                        .iter()
+                        .map(|&fi| plan.files[fi].logical_offset)
+                        .collect();
+                    crate::kraken_image::layout(image, &starts)?
+                }
+            };
+            (image.image_len / BLOCK, naps)
         }
         None => (
             source.disk_blocks(),
@@ -538,12 +579,25 @@ pub fn write_package(
         cnt_offset,
         request.playgo_chunks,
     )?;
+    let delta_extras;
+    let extras = match request.delta {
+        Some((base, _)) => {
+            let more = (base.cnt_extras)(&crate::delta::TargetFacts {
+                fih: &fih,
+                digests: &digests,
+                playgo_chunk: &playgo.chunk_dat,
+            })?;
+            delta_extras = [request.extras, &more].concat();
+            &delta_extras
+        }
+        None => request.extras,
+    };
     let cnt = cnt_write::write(&CntParams {
         content_id: request.content_id,
         param_json: &request.param_json,
         icon_png: &request.icon_png,
         icon_dds: &request.icon_dds,
-        extras: request.extras,
+        extras,
         playgo_chunk: &playgo.chunk_dat,
         playgo_hash_table: &playgo.hash_table,
         playgo_ficm: &playgo.ficm,
@@ -556,8 +610,12 @@ pub fn write_package(
         passcode: request.passcode,
         content_type: cnt_write::content_class(&request.param_json, plan.has_eboot()).0,
         drm_type: request.drm_type,
-        content_flags: cnt_write::content_class(&request.param_json, plan.has_eboot()).1,
+        content_flags: match request.delta {
+            Some((base, _)) => base.content_flags,
+            None => cnt_write::content_class(&request.param_json, plan.has_eboot()).1,
+        },
         inner_size,
+        origin: request.delta.map(|(base, _)| base.origin),
     })?;
     out.seek(SeekFrom::Start(cnt_offset))?;
     out.write_all(&cnt.bytes)?;

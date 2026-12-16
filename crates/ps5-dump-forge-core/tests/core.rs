@@ -77,6 +77,7 @@ fn request(source: &Path, format: Format, output: &Path) -> ConvertRequest {
         compare: None,
         leave_out: Vec::new(),
         patch_base: None,
+        patch_rebuild: false,
         strip_dlc_emu: false,
     }
 }
@@ -1911,6 +1912,111 @@ fn an_edit_refuses_what_it_cannot_edit_in_place() {
     }
 }
 
+/// A folder over a base `.pkg` makes an update that applies to the base as base + folder.
+#[test]
+fn a_folder_over_its_base_makes_an_update_package() {
+    let root = dir("make-patch");
+    let (src, patch) = (root.join("src"), root.join("patch"));
+    game(&src);
+    let param = br#"{"titleId":"PPSA01234","contentId":"UP0000-PPSA01234_00-TESTTESTTESTTEST","contentVersion":"01.000.000"}"#;
+    write(&src, "sce_sys/param.json", param);
+    for i in 0..32 {
+        write(&src, &format!("data/n{i:02}.bin"), &noise(512 * 1024, i));
+    }
+    let base = root.join("base.pkg");
+    run(request(&src, Format::Pkg, &base)).1.unwrap();
+    write(&patch, "data/n05.bin", &noise(512 * 1024, 99));
+    write(
+        &patch,
+        "subs/fa.srt",
+        b"1\n00:00:01,000 --> 00:00:02,000\nhi\n",
+    );
+    let out = root.join("update.pkg");
+    let req = ConvertRequest {
+        patch_base: Some(base.clone()),
+        ..request(&patch, Format::Pkg, &out)
+    };
+    let (events, result) = run(req);
+    let report = result.unwrap();
+    let line = events
+        .iter()
+        .find_map(|e| match e {
+            Event::Log { line, .. } if line.starts_with("patch: ") && line.contains("reused") => {
+                Some(line.clone())
+            }
+            _ => None,
+        })
+        .expect("the reuse line");
+    // "patch: R of N blocks reused from the base, C carried (X MiB)"
+    let n: Vec<u64> = line
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|w| w.parse().ok())
+        .collect();
+    let (blocks, carried) = (n[1], n[2]);
+    assert!(carried * 10 < blocks, "ratio: {line}");
+    assert_eq!(report.bytes, std::fs::metadata(&out).unwrap().len());
+
+    let mut base_tree = ps5_dump_forge_fpkg::FpkgSource::open(&base, None).unwrap();
+    let mut applied = ps5_dump_forge_fpkg::FpkgSource::open_patched(&out, &base, None).unwrap();
+    let mut want: Vec<String> = base_tree.files().iter().map(|f| f.path.clone()).collect();
+    want.push("subs/fa.srt".into());
+    want.sort();
+    let mut got: Vec<String> = applied.files().iter().map(|f| f.path.clone()).collect();
+    got.sort();
+    assert_eq!(got, want);
+    for path in &got {
+        let bytes = applied.read(path).unwrap();
+        match path.as_str() {
+            "sce_sys/param.json" => {
+                let text = String::from_utf8(bytes).unwrap();
+                assert!(text.contains("01.001.000"), "{text}");
+            }
+            "data/n05.bin" | "subs/fa.srt" => {
+                assert_eq!(bytes, std::fs::read(patch.join(path)).unwrap())
+            }
+            _ => assert!(bytes == base_tree.read(path).unwrap(), "{path}"),
+        }
+    }
+    let names: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        !names
+            .iter()
+            .any(|n| n.contains(".target.pkg") || n.ends_with(".part")),
+        "{names:?}"
+    );
+}
+
+/// `patch_rebuild`: the target is a plain rebuild, the update still opens over its base and carries blocks.
+#[test]
+fn a_rebuilt_update_opens_over_its_base() {
+    let root = dir("make-patch-rebuild");
+    let (src, patch) = (root.join("src"), root.join("patch"));
+    game(&src);
+    let param = br#"{"titleId":"PPSA01234","contentId":"UP0000-PPSA01234_00-TESTTESTTESTTEST","contentVersion":"01.000.000"}"#;
+    write(&src, "sce_sys/param.json", param);
+    for i in 0..8 {
+        write(&src, &format!("data/n{i:02}.bin"), &noise(512 * 1024, i));
+    }
+    let base = root.join("base.pkg");
+    run(request(&src, Format::Pkg, &base)).1.unwrap();
+    write(&patch, "data/n05.bin", &noise(512 * 1024, 99));
+    let out = root.join("update.pkg");
+    let req = ConvertRequest {
+        patch_base: Some(base.clone()),
+        patch_rebuild: true,
+        ..request(&patch, Format::Pkg, &out)
+    };
+    run(req).1.unwrap();
+    let mut applied = ps5_dump_forge_fpkg::FpkgSource::open_patched(&out, &base, None).unwrap();
+    assert_eq!(
+        applied.read("data/n05.bin").unwrap(),
+        std::fs::read(patch.join("data/n05.bin")).unwrap()
+    );
+}
+
 #[test]
 fn workbench_modes_refuse_other_options() {
     let root = dir("workbench-modes");
@@ -1945,7 +2051,8 @@ fn workbench_modes_refuse_other_options() {
         ("compare + backport", ConvertRequest { compare: Some(src.clone()), remove_backport: true, ..base() }, reads),
         ("preview + edit", ConvertRequest { recover_metadata: preview(), edits: mkdir(), ..base() }, reads),
         ("preview + unpack", ConvertRequest { recover_metadata: preview(), lz4: Some(ps5_dump_forge_core::Lz4Mode::Unpack), ..base() }, reads),
-        ("patch_base + folder", ConvertRequest { patch_base: Some(src.clone()), ..base() }, "goes only with a patch"),
+        ("patch_base + folder to folder", ConvertRequest { patch_base: Some(src.clone()), ..base() }, "made from a folder over a base"),
+        ("patch_rebuild alone", ConvertRequest { patch_rebuild: true, ..base() }, "patch_rebuild goes with"),
         ("leave_out + edit", ConvertRequest { leave_out: vec!["a".into()], edits: mkdir(), ..base() }, left),
         ("leave_out + recovery", ConvertRequest { leave_out: vec!["a".into()], recover_metadata: Some(Default::default()), ..base() }, left),
     ];

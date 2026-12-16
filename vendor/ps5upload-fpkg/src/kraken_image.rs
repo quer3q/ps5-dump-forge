@@ -654,8 +654,69 @@ pub fn layout(image: &KrakenImage, file_starts: &[u64]) -> Result<Vec<u8>> {
 
 /// [`layout`] with each `fidx` entry's type given: a [`GAP_TYPE`] entry starts a stretch no block
 /// covers, the way Sony's own descriptors leave one (ours never do; the tests do).
-fn layout_entries(image: &KrakenImage, entries: &[(u64, u8)]) -> Result<Vec<u8>> {
-    let blob = assemble(image, entries)?;
+pub fn layout_entries(image: &KrakenImage, entries: &[(u64, u8)]) -> Result<Vec<u8>> {
+    layout_spliced(image, entries, None)
+}
+
+/// A base descriptor's records a delta target keeps when it can't re-encode them (another
+/// builder's): its whole windows before the terminator byte for byte, and every block record's
+/// own bits (0..66) for the blocks after them.
+pub struct Splice {
+    /// Records `0..16k`, as stored.
+    records: Vec<u128>,
+    /// The record index of each base block among `records`, mount order.
+    blocks: Vec<usize>,
+    /// Every base block's record, bits 0..66, mount order.
+    raw: Vec<u128>,
+    /// The three bytes before the records (they say whether the carried nibbles are kept).
+    mark: [u8; 3],
+}
+
+/// The [`Splice`] of a descriptor whose blocks the target keeps first.
+pub fn splice_of(blob: &[u8]) -> Result<Splice> {
+    check_windows(blob)?;
+    let word = |at: usize| u64::from_le_bytes(blob[at..at + 8].try_into().unwrap());
+    let (w0, w1) = (word(0), word(8));
+    let files = (w0 & 0xFF_FFFF) as usize + 1;
+    let ublocks = ((w0 >> 32) & 0xFF_FFFF) as usize;
+    let tables = (w1 & 0xFF_FFFF) as usize + ((w0 >> 28) & 0xF) as usize;
+    let records = ((w1 >> 24) & 0xFF_FFFF) as usize + 2;
+    let rec_at = (16 + tables * 8 + files * 6 + (ublocks / 8 + 1) * 10).next_multiple_of(8) + 3;
+    let rec = |i: usize| {
+        let mut x = [0u8; 16];
+        x[..9].copy_from_slice(&blob[rec_at + i * 9..rec_at + i * 9 + 9]);
+        u128::from_le_bytes(x)
+    };
+    let terminator = records - 2;
+    let kept = terminator / 16 * 16;
+    let (mut blocks, mut raw) = (Vec::new(), Vec::new());
+    let mut is_anchor = true;
+    for i in 0..terminator {
+        if i > 0 {
+            is_anchor = rec(i - 1) >> 66 & 1 == 1 && !is_anchor;
+        }
+        if !is_anchor {
+            if i < kept {
+                blocks.push(i);
+            }
+            raw.push(rec(i) & ((1 << 66) - 1));
+        }
+    }
+    Ok(Splice {
+        records: (0..kept).map(rec).collect(),
+        blocks,
+        raw,
+        mark: blob[rec_at - 3..rec_at].try_into().unwrap(),
+    })
+}
+
+/// [`layout_entries`], keeping `splice`'s records for the image's first blocks.
+pub fn layout_spliced(
+    image: &KrakenImage,
+    entries: &[(u64, u8)],
+    splice: Option<&Splice>,
+) -> Result<Vec<u8>> {
+    let blob = assemble(image, entries, splice)?;
     // And everything else the console's APR metadata build checks (see
     // `check_descriptor`): every window opened by an anchor, the descriptor's end included, the
     // ublock index, the boundary table and the terminator and sentinel.
@@ -686,7 +747,11 @@ fn layout_entries(image: &KrakenImage, entries: &[(u64, u8)]) -> Result<Vec<u8>>
 }
 
 /// The descriptor bytes [`layout_entries`] checks before returning them.
-fn assemble(image: &KrakenImage, entries: &[(u64, u8)]) -> Result<Vec<u8>> {
+fn assemble(
+    image: &KrakenImage,
+    entries: &[(u64, u8)],
+    splice: Option<&Splice>,
+) -> Result<Vec<u8>> {
     // Bit 66 of a record says the next record is an anchor. It is how a reader tells the two
     // apart — nothing in an anchor itself does — so it is set before every anchor, and two
     // anchors never follow each other.
@@ -763,13 +828,34 @@ fn assemble(image: &KrakenImage, entries: &[(u64, u8)]) -> Result<Vec<u8>> {
     // does not start the image is no jump: its anchor would follow the start anchor, and two
     // anchors never follow each other. Ours always starts at 0; this keeps any other layout
     // inside the window rule too.
-    if let Some(first) = image.blocks.first() {
-        recs[0] = anchor_record(first.stored_at);
-        keys[0] = Some(first.stored_at >> 16);
-        cursor = first.stored_at;
+    let skip = splice.map_or(0, |s| s.blocks.len());
+    match splice {
+        // The kept windows end on a block whose run end announces the next window's anchor; their
+        // carried nibbles stay as stored, only the last one's is set again below.
+        Some(s) if skip > 0 && skip <= image.blocks.len() => {
+            recs = s.records.clone();
+            keys = vec![None; recs.len()];
+            anchor = vec![true; recs.len()];
+            block_index = (s.blocks.iter().enumerate())
+                .map(|(n, &r)| (image.blocks[n].logical, r))
+                .collect();
+            last_block = s.blocks.last().copied();
+            let b = &image.blocks[skip - 1];
+            cursor = b.stored_at + b.stored_len();
+        }
+        Some(_) if skip > 0 => {
+            return format_err("the kept records describe more blocks than the image has")
+        }
+        _ => {
+            if let Some(first) = image.blocks.first() {
+                recs[0] = anchor_record(first.stored_at);
+                keys[0] = Some(first.stored_at >> 16);
+                cursor = first.stored_at;
+            }
+        }
     }
     let count = image.blocks.len();
-    for (n, b) in image.blocks.iter().enumerate() {
+    for (n, b) in image.blocks.iter().enumerate().skip(skip) {
         // An anchor where the stored position jumps (Sony's layouts do, at file boundaries; ours
         // are contiguous), and one opening every 16-record window. A block always separates two
         // anchors, which is what lets bit 66 announce them.
@@ -824,7 +910,10 @@ fn assemble(image: &KrakenImage, entries: &[(u64, u8)]) -> Result<Vec<u8>> {
         }
         block_index.push((b.logical, recs.len()));
         last_block = Some(recs.len());
-        recs.push(block_record(b));
+        recs.push(match splice.and_then(|s| s.raw.get(n)) {
+            Some(&raw) => raw,
+            None => block_record(b),
+        });
         keys.push(Some(b.logical));
         anchor.push(false);
         cursor = b.stored_at + b.stored_len();
@@ -844,7 +933,7 @@ fn assemble(image: &KrakenImage, entries: &[(u64, u8)]) -> Result<Vec<u8>> {
     keys.push(None);
     for i in 0..recs.len() - 1 {
         if let Some(key) = keys[i + 1] {
-            recs[i] |= u128::from((key & 0xF) as u8) << 68;
+            recs[i] = recs[i] & !(0xF << 68) | u128::from((key & 0xF) as u8) << 68;
         }
     }
 
@@ -900,7 +989,7 @@ fn assemble(image: &KrakenImage, entries: &[(u64, u8)]) -> Result<Vec<u8>> {
     }
     blob.resize(blob.len().next_multiple_of(8), 0);
     // What every plain build measured carries here, at 128 KiB blocks too (see `describe`).
-    blob.extend_from_slice(&[0x00, 0x00, 0x04]);
+    blob.extend_from_slice(&splice.map_or([0x00, 0x00, 0x04], |s| s.mark));
     for r in &recs {
         blob.extend_from_slice(&r.to_le_bytes()[..9]);
     }
@@ -939,6 +1028,26 @@ impl DescribedBlock {
             && self.mode_bits == 0
             && self.shuffle == 0
     }
+}
+
+/// The [`StoredBlock`] a described one was written from (owner [`Owner::Gap`]): what a delta
+/// build re-encodes a base's descriptor from.
+pub fn stored_from_described(b: &DescribedBlock) -> Result<StoredBlock> {
+    let mut halves = vec![(b.even_len as u32, b.even_lz)];
+    if b.len > kraken::HALF as u64 {
+        let Some(odd) = b.stored_len.checked_sub(b.even_len) else {
+            return format_err("a described block's halves exceed its stored length");
+        };
+        halves.push((odd as u32, b.odd_lz));
+    }
+    Ok(StoredBlock {
+        logical: b.logical,
+        len: b.len as u32,
+        stored_at: b.stored_at,
+        halves,
+        delta: [b.mode_bits & 1 != 0, b.mode_bits & 1 << 3 != 0],
+        owner: Owner::Gap,
+    })
 }
 
 /// The PFSv3 byte shuffles (LibProsperoPkg's 13 concrete `PfsShufflePattern`s, `None` first),
@@ -2534,10 +2643,10 @@ mod tests {
         let image = image_of(vec![b0, b2], mount, mount, mount);
         let starts = [0, 0x100, 0x100 + hole];
         // Unmarked, the hole is refused.
-        assert!(describe(&assemble(&image, &plain(&starts)).unwrap()).is_err());
+        assert!(describe(&assemble(&image, &plain(&starts), None).unwrap()).is_err());
         // Marked 0x40, it is two zero blocks (0x40000 + 0x10000) between the real ones.
         let walked = describe(&with_kind(
-            assemble(&image, &plain(&starts)).unwrap(),
+            assemble(&image, &plain(&starts), None).unwrap(),
             1,
             0x40,
         ))
@@ -2573,7 +2682,7 @@ mod tests {
         let starts: Vec<u64> = (0..=N)
             .map(|i| if i == 0 { 0 } else { 0xF0 + i * 0x10 })
             .collect();
-        let mut blob = assemble(&image, &plain(&starts)).unwrap();
+        let mut blob = assemble(&image, &plain(&starts), None).unwrap();
         for idx in 1..=N as usize {
             blob = with_kind(blob, idx, 0x40);
         }
@@ -2623,7 +2732,7 @@ mod tests {
     fn a_forged_mount_end_is_refused() {
         let b0 = b(0, 0x100, 0, &[(0x100, false)], Owner::File(0));
         let image = image_of(vec![b0], 0x100, 0x100, 0x100);
-        let mut blob = assemble(&image, &plain(&[0])).unwrap();
+        let mut blob = assemble(&image, &plain(&[0]), None).unwrap();
         let w0 = u64::from_le_bytes(blob[0..8].try_into().unwrap());
         let w1 = u64::from_le_bytes(blob[8..16].try_into().unwrap());
         let (files, outer) = ((w0 & 0xFF_FFFF) as usize + 1, (w1 & 0xFF_FFFF) as usize);

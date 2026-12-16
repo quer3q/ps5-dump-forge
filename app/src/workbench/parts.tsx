@@ -12,17 +12,18 @@ import { isCancelled, type Action, type Job } from "../jobs";
 import { useLiveJob } from "./store";
 import "./workbench.css";
 
-export type ToolId = "edit" | "dlc" | "check" | "compare" | "languages" | "metadata" | "patch";
+export type ToolId = "edit" | "dlc" | "check" | "compare" | "languages" | "metadata" | "patch" | "makepatch";
 
 /** Every tool, in hub order; `group`: its column of the hub (Edit files has its own card). */
-export const TOOL: Record<ToolId, { icon: IconName; group?: "check" | "change" | "package"; isNew?: boolean; buildChips?: boolean }> = {
+export const TOOL: Record<ToolId, { icon: IconName; group?: "check" | "change" | "package"; buildChips?: boolean }> = {
   edit: { icon: "pencil" },
-  check: { icon: "checkCircle", group: "check", isNew: true },
-  compare: { icon: "scale", group: "check", isNew: true },
-  languages: { icon: "globe", group: "change", isNew: true },
+  check: { icon: "checkCircle", group: "check" },
+  compare: { icon: "scale", group: "check" },
+  languages: { icon: "globe", group: "change" },
   metadata: { icon: "download", group: "change" },
+  makepatch: { icon: "package", group: "package", buildChips: true },
+  patch: { icon: "package", group: "package", buildChips: true },
   dlc: { icon: "package", group: "package" },
-  patch: { icon: "package", group: "package", isNew: true, buildChips: true },
 };
 
 /** The game Edit files loaded, for every tool. */

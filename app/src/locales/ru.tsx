@@ -1047,9 +1047,16 @@ const ru: Messages = {
         line: "Пакет патча и его базовая игра собираются в обновлённую игру.",
         empty: "Выберите пакет патча (.pkg), чтобы применить его к базовой игре.",
       },
+      makepatch: {
+        name: "Создать патч",
+        line: "Пакет обновления из базовой игры и папки с изменёнными файлами.",
+        empty: "Выберите базовый пакет игры (.pkg), чтобы сделать для него обновление.",
+      },
     },
     /** The Queue's tags of a Dump check and a Compare job. */
     patchTag: "Патч",
+    makePatchTag: "Создание патча",
+    makePatchType: "Пакет обновления для своей базовой игры: установите его поверх базы через Debug Settings › Package Installer. На консоли пока не проверялся.",
     checkTag: "Проверка игры",
     compareTag: "Сравнение",
   },
@@ -1080,6 +1087,33 @@ const ru: Messages = {
     go: "Применить патч",
     running: "Применяется патч",
     failed: (why: string) => `Не удалось применить патч: ${why}`,
+  },
+  // workbench/MakePatch.tsx: the Make patch tool
+  wbMakePatch: {
+    notPkg: "Для создания патча нужен базовый пакет игры: выберите .pkg.",
+    isPatch: "Этот пакет сам является патчем; базой служит .pkg самой игры.",
+    isDlc: "Этот пакет — дополнительное содержимое, а не игра.",
+    onDevice: "База должна быть на этом устройстве.",
+    heading: "Изменения",
+    lead: "Папка с той же структурой, что у игры, только с файлами, которые нужно изменить или добавить.",
+    pick: "Выбрать папку с изменениями",
+    pickTitle: "Папка с изменёнными файлами",
+    change: "Изменить",
+    pickFirst: "Сначала выберите папку с изменениями",
+    output: "Результат",
+    outputPending: "Подбирается имя результата…",
+    pickOutput: "Папка для нового пакета",
+    sumBase: (title: string, version: string) => `База: ${title} ${version}.`,
+    sumVersion: (version: string) => `Версия: на один шаг выше ${version}, если param.json в папке не задаёт свою.`,
+    space: (free: string | null, dir: string) =>
+      free === null ? null : (
+        <>
+          Свободно {free} в <span className="path">{dir}</span>. Размер самого патча до задачи неизвестен.
+        </>
+      ),
+    go: "Создать патч",
+    running: "Создаётся патч",
+    failed: (why: string) => `Не удалось создать патч: ${why}`,
   },
   // workbench/Dlc.tsx: the DLC packages tool
   wbDlc: {

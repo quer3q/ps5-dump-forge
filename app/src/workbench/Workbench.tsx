@@ -12,13 +12,14 @@ import { Check } from "./Check";
 import { Compare } from "./Compare";
 import { Languages } from "./Languages";
 import { Metadata } from "./Metadata";
+import { MakePatch } from "./MakePatch";
 import { Patch } from "./Patch";
 import { noteJobs } from "./store";
 import { TOOL, ToolEmpty, ToolHeader, type Game, type ToolId, type ToolProps } from "./parts";
 
 type Other = Exclude<ToolId, "edit">;
 /** Every tool but Edit files (mounted below, it loads the game): a tool's component goes here. */
-const VIEW: Record<Other, ComponentType<ToolProps>> = { check: Check, compare: Compare, languages: Languages, metadata: Metadata, dlc: Dlc, patch: Patch };
+const VIEW: Record<Other, ComponentType<ToolProps>> = { check: Check, compare: Compare, languages: Languages, metadata: Metadata, dlc: Dlc, patch: Patch, makepatch: MakePatch };
 const OTHERS = (Object.keys(TOOL) as ToolId[]).filter((id): id is Other => id !== "edit");
 const GROUPS = ["check", "change", "package"] as const;
 const NO_GAME: Game = { source: null, ins: null, error: null, password: null, pending: [] };
@@ -44,6 +45,7 @@ export function Workbench(props: {
   const load = useCallback((path: string) => setSel({ id: --own.current, path }), []);
   const pick = useCallback(() => void pickSource(load), [load]);
   const back = useCallback(() => setTool(null), []);
+  const makePatch = useCallback(() => setTool("makepatch"), []);
   // A hand-off with a game shows its tool once Edit took the game: declined, the tool on screen stays with its game.
   const asked = useRef(props.open);
   useEffect(() => {
@@ -149,10 +151,7 @@ export function Workbench(props: {
                     <li key={id}>
                       <button type="button" className="tool" {...openTile(id)}>
                         <Icon name={TOOL[id].icon} />
-                        <span className="tool-name">
-                          {t.tools[id].name}
-                          {TOOL[id].isNew && <span className="tag blue">{t.isNew}</span>}
-                        </span>
+                        <span className="tool-name">{t.tools[id].name}</span>
                         <span className="tool-line">{t.tools[id].line}</span>
                         <span className="chev">
                           <Icon name="chevron" />
@@ -176,6 +175,7 @@ export function Workbench(props: {
           dispatch={props.dispatch}
           onLoaded={setGame}
           pick={pick}
+          onMakePatch={makePatch}
           onPicked={onPicked}
         />
       </div>

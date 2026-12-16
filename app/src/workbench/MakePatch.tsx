@@ -1,0 +1,131 @@
+// Make patch: a changes folder against the Workbench game's base .pkg, built into an update package.
+
+import { useState } from "react";
+
+import { pick, type Inspection, type KrakenLevel } from "../api";
+import { KrakenLevelField } from "../build/fields";
+import { size } from "../build/formats";
+import type { SummaryLine } from "../build/steps";
+import { basename, dirname, isNetwork, joinPath, useFreeSpace, useKrakenLevel, usePeerPath } from "../common";
+import { gameTitle, useMessages } from "../i18n";
+import { Icon } from "../icons";
+import { ClosingCard, readRequest, ToolEmpty, ToolHeader, useToolJob, type ToolProps } from "./parts";
+
+// The wbMakePatch key refusing a base, undefined when it can be patched.
+export function makePatchRefusal(source: string | null, ins: Inspection | null): "onDevice" | "notPkg" | "isPatch" | "isDlc" | undefined {
+  if (!source) return undefined;
+  if (isNetwork(source)) return "onDevice";
+  if (!/\.pkg$/i.test(source)) return "notPkg";
+  if (ins?.patch) return "isPatch";
+  if (ins?.additional_content) return "isDlc";
+  return undefined;
+}
+
+export function MakePatch(p: ToolProps) {
+  const messages = useMessages();
+  const t = messages.wbMakePatch;
+  const bm = messages.build;
+  const shown = usePeerPath();
+  const { source, ins } = p;
+  const [changes, setChanges] = useState<string | null>(null);
+  const [dirPicked, setDirPicked] = useState<{ base: string; dir: string } | null>(null);
+  const [level, setLevel] = useState<KrakenLevel | null>(null);
+  const run = useToolJob(p.dispatch, () => {});
+  const level0 = useKrakenLevel(level);
+
+  const key = makePatchRefusal(source, ins);
+  const refusal = key && t[key];
+  const ok = !!source && !refusal;
+  // The output's folder: beside the base unless one was picked for this base.
+  const dir = ok ? (dirPicked?.base === source ? dirPicked.dir : dirname(source)) : "";
+  const stem = ok ? basename(source).replace(/\.pkg$/i, "") : "";
+  const target = ok ? joinPath(dir, `${stem}-patch.pkg`) : "";
+  const free = useFreeSpace(p.visible ? dir : "");
+  const header = <ToolHeader tool="makepatch" ins={ins} source={source} onBack={p.back} onPick={p.pick} />;
+  if (!source)
+    return (
+      <>
+        {header}
+        <ToolEmpty onPick={p.pick} text={messages.workbench.tools.makepatch.empty} tool="makepatch" />
+      </>
+    );
+  if (refusal)
+    return (
+      <>
+        {header}
+        <section className="card" aria-label={messages.workbench.tools.makepatch.name}>
+          <p className="note-line block" role="alert">
+            <Icon name="alert" />
+            <span>{refusal}</span>
+          </p>
+        </section>
+      </>
+    );
+
+  const chooseChanges = async () => {
+    const path = await pick({ directory: true, title: t.pickTitle, start: dirname(source) });
+    if (path === null) return;
+    setChanges(path);
+  };
+  const chooseDir = async () => {
+    const d = await pick({ directory: true, title: t.pickOutput, start: dir });
+    if (d !== null) setDirPicked({ base: source, dir: d });
+  };
+  const reason = changes ? undefined : t.pickFirst;
+  const title = (ins && (gameTitle(ins.title_names, ins.title_name) ?? ins.title_id)) || basename(source);
+  const lines: SummaryLine[] = [
+    { text: t.sumBase(title, ins?.version ?? "") },
+    { text: t.sumVersion(ins?.version ?? "") },
+    { text: bm.output(basename(target), shown(dir)) },
+  ];
+  const make = () =>
+    run.start(readRequest(changes!, null, { format: "pkg", output: target, patch_base: source, kraken_level: level0 }));
+  return (
+    <>
+      {header}
+      <section className="card build" aria-labelledby="wb-mp-h">
+        <div className="card-head">
+          <h2 id="wb-mp-h">{t.heading}</h2>
+        </div>
+        <p className="note-line muted">
+          <Icon name="info" />
+          <span>{t.lead}</span>
+        </p>
+        <div className="field">
+          <div className="row">
+            <span className="out-box path grow">{changes ? shown(changes) : t.pick}</span>
+            <button type="button" className="small" onClick={() => void chooseChanges()}>
+              <Icon name="folder" />
+              {changes ? t.change : messages.common.pickButton}
+            </button>
+          </div>
+        </div>
+        <div className="field b-scope">
+          <KrakenLevelField value={level0} onChange={setLevel} />
+        </div>
+        <div className="field">
+          <span className="label">{t.output}</span>
+          <div className="row">
+            <span className="out-box path grow">{shown(target)}</span>
+            <button type="button" className="small" onClick={() => void chooseDir()}>
+              <Icon name="folder" />
+              {messages.common.pickButton}
+            </button>
+          </div>
+        </div>
+      </section>
+      <ClosingCard
+        lines={lines}
+        space={t.space(free === null ? null : size(free), shown(dir))}
+        reason={reason}
+        run={{ ...run, label: t.running, failed: t.failed }}
+        primary={
+          <button type="button" className="primary" disabled={!!reason} onClick={make}>
+            <Icon name="package" />
+            {t.go}
+          </button>
+        }
+      />
+    </>
+  );
+}

@@ -45,6 +45,7 @@ fn request(source: &Path, format: Format, output: &Path) -> ConvertRequest {
         compare: None,
         leave_out: Vec::new(),
         patch_base: None,
+        patch_rebuild: false,
         strip_dlc_emu: false,
     }
 }

@@ -720,9 +720,10 @@ fn other_modes(req: &ConvertRequest) -> bool {
     job_modes(req) || req.recover_metadata.is_some() || req.check || req.compare.is_some()
 }
 
-/// Why `patch_base` can't go with this request (a conversion of a local LIH patch only).
-fn patch_base_refusal(req: &ConvertRequest) -> Option<&'static str> {
-    let base = req.patch_base.as_ref()?;
+/// Why `patch_base` can't go with this request (a conversion of a local LIH patch only; a
+/// folder over its base, `make_patch`, is `patch_build`'s).
+fn patch_base_refusal(req: &ConvertRequest, make_patch: bool) -> Option<&'static str> {
+    let base = req.patch_base.as_ref().filter(|_| !make_patch)?;
     if crate::net::is_network(base) || crate::net::is_network(&req.source) {
         return Some("a patch and its base must be on this device: copy them here first");
     }
@@ -772,11 +773,17 @@ fn strip_dlc(source: Box<dyn SourceTree>, ctx: &Ctx) -> anyhow::Result<Box<dyn S
 }
 
 pub(crate) fn convert(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> {
+    let make_patch =
+        req.patch_base.is_some() && Kind::of(&req.source).is_ok_and(|k| k == Kind::Folder);
     if let Some(why) = mode_refusal(req)
-        .or_else(|| patch_base_refusal(req))
+        .or_else(|| crate::patch_build::refusal(req, make_patch))
+        .or_else(|| patch_base_refusal(req, make_patch))
         .or_else(|| strip_dlc_refusal(req))
     {
         return Err(preflight_failed(vec![why.to_string()]));
+    }
+    if make_patch {
+        return crate::patch_build::run(req, ctx);
     }
     if req.check {
         return crate::check::run(req, ctx);
@@ -1081,7 +1088,9 @@ pub(crate) fn build(
         findings.extend(preflight::output(&req.source, &out, req.format));
     }
     if req.format == Format::Pkg {
-        return crate::package::run(req, ctx, source, &info, findings, &out, &stamp, in_place);
+        return crate::package::run(
+            req, ctx, source, &info, findings, &out, &stamp, in_place, None,
+        );
     }
     if !matches!(req.format, Format::Folder | Format::Lz4) {
         findings.extend(preflight::too_deep(source.as_ref()));
@@ -1644,7 +1653,7 @@ pub(crate) fn build(
 }
 
 /// A job's preflight failure, every finding listed.
-fn preflight_failed(findings: Vec<String>) -> anyhow::Error {
+pub(crate) fn preflight_failed(findings: Vec<String>) -> anyhow::Error {
     anyhow::anyhow!("preflight failed:\n  {}", findings.join("\n  "))
 }
 

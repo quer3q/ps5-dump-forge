@@ -1031,9 +1031,16 @@ const pt: Messages = {
         line: "Um pacote de patch e seu jogo base, compilados no jogo atualizado.",
         empty: "Escolha um pacote de patch (.pkg) para aplicá-lo ao jogo base.",
       },
+      makepatch: {
+        name: "Criar patch",
+        line: "Um pacote de atualização feito de um jogo base e de uma pasta de arquivos alterados.",
+        empty: "Escolha o pacote base do jogo (.pkg) para criar uma atualização para ele.",
+      },
     },
     /** The Queue's tags of a Dump check and a Compare job. */
     patchTag: "Patch",
+    makePatchTag: "Criar patch",
+    makePatchType: "Pacote de atualização do jogo base: instale-o sobre a base, por Debug Settings › Package Installer. Ainda não testado em um console.",
     checkTag: "Verificação do jogo",
     compareTag: "Comparar",
   },
@@ -1063,6 +1070,33 @@ const pt: Messages = {
       ),
     go: "Aplicar patch",
     running: "Aplicando o patch",
+    failed: (why: string) => `O patch falhou: ${why}`,
+  },
+  // workbench/MakePatch.tsx: the Make patch tool
+  wbMakePatch: {
+    notPkg: "Criar patch precisa do pacote base do jogo: escolha um .pkg.",
+    isPatch: "Esse pacote já é um patch; a base é o .pkg do próprio jogo.",
+    isDlc: "Esse pacote é conteúdo adicional, não um jogo.",
+    onDevice: "A base precisa estar neste dispositivo.",
+    heading: "Alterações",
+    lead: "Uma pasta organizada como o jogo, só com os arquivos a alterar ou adicionar.",
+    pick: "Escolher a pasta de alterações",
+    pickTitle: "A pasta dos arquivos alterados",
+    change: "Alterar",
+    pickFirst: "Escolha primeiro a pasta de alterações",
+    output: "Saída",
+    outputPending: "Escolhendo o nome da saída…",
+    pickOutput: "Pasta do novo pacote",
+    sumBase: (title: string, version: string) => `Base: ${title} ${version}.`,
+    sumVersion: (version: string) => `Versão: um passo acima de ${version}, a menos que o param.json da pasta indique outra.`,
+    space: (free: string | null, dir: string) =>
+      free === null ? null : (
+        <>
+          {free} livres em <span className="path">{dir}</span>. O tamanho do próprio patch não é conhecido antes da tarefa.
+        </>
+      ),
+    go: "Criar patch",
+    running: "Criando o patch",
     failed: (why: string) => `O patch falhou: ${why}`,
   },
   // workbench/Dlc.tsx: the DLC packages tool

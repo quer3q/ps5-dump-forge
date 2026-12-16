@@ -988,9 +988,16 @@ const ko: Messages = {
         line: "패치 패키지와 그 기본 게임을 합쳐 업데이트된 게임을 만듭니다.",
         empty: "패치 패키지(.pkg)를 선택하면 기본 게임에 적용합니다.",
       },
+      makepatch: {
+        name: "패치 만들기",
+        line: "기본 게임과 변경된 파일 폴더로 업데이트 패키지를 만듭니다.",
+        empty: "게임의 기본 패키지(.pkg)를 선택하면 그 업데이트를 만들 수 있습니다.",
+      },
     },
     /** The Queue's tags of a Dump check and a Compare job. */
     patchTag: "패치",
+    makePatchTag: "패치 만들기",
+    makePatchType: "기본 게임용 업데이트 패키지: Debug Settings › Package Installer에서 기본 위에 설치합니다. 콘솔에서는 아직 시험하지 않았습니다.",
     checkTag: "게임 검사",
     compareTag: "비교",
   },
@@ -1021,6 +1028,33 @@ const ko: Messages = {
     go: "패치 적용",
     running: "패치 적용 중",
     failed: (why: string) => `패치에 실패했습니다: ${why}`,
+  },
+  // workbench/MakePatch.tsx: the Make patch tool
+  wbMakePatch: {
+    notPkg: "패치 만들기에는 게임의 기본 패키지가 필요합니다. .pkg를 선택하세요.",
+    isPatch: "이 패키지는 그 자체가 패치입니다. 기본은 게임 자체의 .pkg입니다.",
+    isDlc: "이 패키지는 추가 콘텐츠이며 게임이 아닙니다.",
+    onDevice: "기본 패키지는 이 기기에 있어야 합니다.",
+    heading: "변경 사항",
+    lead: "게임과 같은 구조로, 변경하거나 추가할 파일만 담은 폴더.",
+    pick: "변경 폴더 선택",
+    pickTitle: "변경된 파일의 폴더",
+    change: "변경",
+    pickFirst: "먼저 변경 폴더를 선택하세요",
+    output: "출력",
+    outputPending: "출력 이름을 정하는 중…",
+    pickOutput: "새 패키지 폴더",
+    sumBase: (title: string, version: string) => `기본: ${title} ${version}.`,
+    sumVersion: (version: string) => `버전: ${version}보다 한 단계 위. 폴더의 param.json이 지정하면 그 값을 따릅니다.`,
+    space: (free: string | null, dir: string) =>
+      free === null ? null : (
+        <>
+          여유 공간 {free}: <span className="path">{dir}</span>. 패치 자체의 크기는 작업 전에는 알 수 없습니다.
+        </>
+      ),
+    go: "패치 만들기",
+    running: "패치 만드는 중",
+    failed: (why: string) => `패치 만들기에 실패했습니다: ${why}`,
   },
   // workbench/Dlc.tsx: the DLC packages tool
   wbDlc: {

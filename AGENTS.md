@@ -103,7 +103,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `MAX_OPEN` (384 MiB) up to about 1.4 TB of mount at 256 KiB blocks (issue #72: a 398 GiB package's 32 MB
   descriptor needs about 137 MB); `pfs.rs` reads the outer image's digests in 64 KiB windows and back-to-back
   outer blocks in one call of up to 1 MiB (issue #71: a data read was followed by a seek to the digest table); `lih.rs` reads a patch package (`\x7FLIH`) as the package it patches (Patch packages
-  below).
+  below); `lih_write.rs` writes a LIH from a base and a full target package (Patch packages).
 - `crates/ps5-dump-forge-lz4`: ampr_emu asset packs: AMPRPAK4 manifest + AMPRDAT3 volume writer and
   reader (unpack view as a `SourceTree`), the AMPRIDX3 reader, the packing strategy (`rules.rs`, shared by zstd and LZ4 Pack), LZ4 blocks through
   the C liblz4 (`block.rs`, `lz4-sys`: `LZ4_compress_default` at level 0, `LZ4_compress_HC` at 3..=12,
@@ -247,7 +247,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   levels, the result panel, output), `backport.tsx` (the Backport step), `options.tsx` (Restore metadata,
   Delete the source, full verification), `fromWorkbench.tsx` (the From Workbench step: Languages' hand-off as `leave_out`), `build.css`, `fields.tsx` (Build's fields, explanations in tooltips; the level chips' callout), `formats.ts` (targets,
   pack levels); `PackHelp.tsx` (How pack works).
-  Workbench (`app/src/workbench/`): `Workbench.tsx` (the hub: game slot, tool tiles in the groups Check / Change / Package; mounts `Edit` always, it loads the shared game), `parts.tsx` (`ToolId`, the one `TOOL` table (icon, group, New tag), `ToolProps`, `readRequest`, `useToolJob` and its `Running` line, `ToolHeader`, `ToolEmpty`, `ClosingCard`), `store.ts` (memory-only stores: `Handoff`, the last `Checked`, pending count, `queueEdits`), `Check.tsx`, `Compare.tsx`, `Languages.tsx`, `Dlc.tsx` (Build's old DLC step, now its own job), `Metadata.tsx`, `Patch.tsx`, `workbench.css`.
+  Workbench (`app/src/workbench/`): `Workbench.tsx` (the hub: game slot, tool tiles in the groups Check / Change / Package; mounts `Edit` always, it loads the shared game), `parts.tsx` (`ToolId`, the one `TOOL` table (icon, group; hub order), `ToolProps`, `readRequest`, `useToolJob` and its `Running` line, `ToolHeader`, `ToolEmpty`, `ClosingCard`), `store.ts` (memory-only stores: `Handoff`, the last `Checked`, pending count, `queueEdits`), `Check.tsx`, `Compare.tsx`, `Languages.tsx`, `Dlc.tsx` (Build's old DLC step, now its own job), `Metadata.tsx`, `Patch.tsx`, `MakePatch.tsx`, `workbench.css`.
   Edit files tool (the Edit screen's code): `Edit.tsx` (card, explorer, row actions, drops), `EditChanges.tsx` (pending bar, conflict
   and Discard questions, what an add brings: `fromHost`, `dropped`), `EditApply.tsx` (mode, `edit_check`,
   confirm, uploads), `explorer.ts` (pure: the tree, the pending changes' fold, a port of core's `Edited`
@@ -278,7 +278,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   devices' names in paths and backend text), `smoke`); run by hand (`node scripts/<name>.mjs`; no npm
   script, not in CI).
 - `vendor/ps5upload-{fpkg,pkg}`: ps5upload v13.1.18 crates (readers, FPKG builder, verify) plus a
-  local patch series in `vendor/patches/` (`vendor/test-support/test_tmp.rs`, upstream's, for their tests); see `vendor/README.md`. Edition 2021 on purpose.
+  local patch series in `vendor/patches/` (`vendor/test-support/test_tmp.rs`, upstream's, for their tests); `ps5upload-fpkg/src/delta.rs` is the delta build of a patch's target over a base; see `vendor/README.md`. Edition 2021 on purpose.
   `vendor/lzma-rust2`: crates.io 0.22.0 + patch 0021 (bounded multithreaded LZMA2 decode, which
   `sevenz.rs` sizes per block by dictionary and largest run), via `[patch.crates-io]`, excluded
   from the workspace.
@@ -738,9 +738,9 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   Tauri `free_space {path}`; server `POST /api/pack_estimate {source, kind, level, password?}` → `PackEstimate`
   (`kind` zstd/lz4/kraken/zlib; the 2-read cap; 400 with the error's text), Tauri `pack_estimate`; `GET
   /api/session` `bundled_ng_version` and Tauri `bundled_ng_version` (Settings).
-- Workbench (by user decision, it replaced the Edit rail item and screen; `app/src/workbench/`): one picked game shared by seven
-  tools: Edit files (the primary tile), then in groups Check (Dump check, Compare), Change (Languages, Restore metadata) and Package (DLC packages, Apply patch), each opened from a tile of the hub (`Workbench.tsx`; `ToolId` `edit` `dlc` `check` `compare` `languages`
-  `metadata` `patch`; the tool is in memory, back or Escape returns to its tile, Check, Compare and Languages carry a **New** tag). The game slot
+- Workbench (by user decision, it replaced the Edit rail item and screen; `app/src/workbench/`): one picked game shared by eight
+  tools: Edit files (the primary tile), then in groups Check (Dump check, Compare), Change (Languages, Restore metadata) and Package (Make patch, Apply patch, DLC packages), each opened from a tile of the hub (`Workbench.tsx`; `ToolId` `edit` `dlc` `check` `compare` `languages`
+  `metadata` `patch` `makepatch`; the tool is in memory, back or Escape returns to its tile). The game slot
   holds the game `Edit` loaded (`onLoaded`; Edit stays mounted whatever tool shows); picking another game while Edit has changes asks
   first (`confirmDiscard`). A Storage hand-off opens Workbench on Edit files; Build's notes open a tool (`openWorkbench(tool, path?)`). Each tool is mounted `key={source}`: a tool job running when the game changes is followed only in the Queue. Every other tool
   has a `ToolHeader` (name, the game's chips, Back, Pick) and, empty, a `ToolEmpty` pick prompt; the closing card (`ClosingCard`:
@@ -961,9 +961,29 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
     a base lacking some is refused ("is not the package this patch was made from: N of M blocks it needs are not in
     it"). Refused with edits, extract, transfer, install, dlc, recover_metadata, check, compare, leave_out,
     delete_source, a network base or patch ("copy it to this device first"); the job reserves (`used_paths`) and
-    stamps the base. Workbench's Apply patch tool (`workbench/Patch.tsx`, Package group, New tag; Queue tag **Patch**).
-    Building a patch: not done (needs Sony's NAPS metadata and the undecoded relocation tables; PSVIETHOA uses
-    Sony's Publishing Tools).
+    stamps the base. Workbench's Apply patch tool (`workbench/Patch.tsx`, Package group; Queue tag **Patch**). Make patch (`makepatch`, `workbench/MakePatch.tsx`): the Workbench game is the base (a local non-patch, non-DLC `.pkg`; Edit files' card opens it for a `.pkg` game (`onMakePatch`)); a changes folder from this device and `<base stem>-patch.pkg` beside it go to a `patch_base` convert job (`format: pkg`, Kraken level; `patch_rebuild` is CLI only); the Queue tags it Make patch.
+    Building a patch (issue #117; `patch_build.rs`, CLI `convert <folder> --patch-base <base.pkg> --to pkg [--patch-rebuild]`, a
+    local folder and base, refused with every other mode, `patch_build::refusal`): the vendor builder writes the
+    full target beside the output in delta mode (`delta.rs`: the base's stored image copied block for block, the
+    folder's changed and new files appended after the base's mount, a new inner metadata region; the old copies
+    stay as unreferenced stretches and their fidx slots map to inode -1), `lih_write::write` diffs it against the
+    base by `imagedigs` and streams the LIH through the job's `.part` (carried blocks, RLC/RIS tables, zip), the
+    temp target `.<out>.forge-<pid>-<job>.target.pkg` is removed on every exit (a `Drop` guard). The base must be a
+    plaintext Kraken FIH package (`delta::check`): its descriptor re-encoded byte for byte (Forge's), else its
+    records spliced verbatim (`kraken_image::Splice`: the base's 9-byte records and `u2c` entries kept, the tail's
+    after them); shuffled, native, sparse or unwalkable ones are refused, not guessed. `patch_rebuild` (CLI
+    `--patch-rebuild`, folder over `patch_base` only, else a finding): `DeltaBase.rebuild`, the target a plain
+    full rebuild (no base gate, no base image copy, normal tree order; the patch's versions and container
+    entries kept) for an A/B on a console; the log line names the mode. Free space (before anything is
+    written): the target's package room plus up to its size for the update, one finding naming both; a base
+    `param.json` without `contentVersion` and a folder with no files (empty folders only) are refused; empty
+    folders beside files are added as the target's empty directories. The patch holds the changed and new files' compressed blocks, the new inner and the
+    outer metadata and `param.json` with a bumped `contentVersion` (the folder's own if above the base's, else
+    `AA.BBB.CCC` -> `AA.(BBB+1).000`; same content id); no deletes. Verified by `open_patched(lih, base)`: it must
+    list exactly the target's files and sizes (`full_verify`: bytes too), else the job fails. ponytail: never
+    installed on a console; the PS5's acceptance of the coalesced layout (inode -1 slots, `sce_sys` no longer
+    first, old copies left in the image) and of the tables (`naps_meta_301/302/304` read from one Sony sample) is
+    inferred.
 - Storage (the screen after Edit, `app/src/Storage.tsx`; by user decision the Library view and its backend
   are gone: no game scan, no covers): on a computer the File explorer alone; on the PS5 one card (design "D")
   whose head is the view switch (`.seg.view-switch`, `role="radiogroup"`, smaller than the rail's items so it
@@ -1781,6 +1801,7 @@ cargo run -p ps5-dump-forge-cli -- convert <game_dir> --to pkg --keep-ampr-emu  
 cargo run -p ps5-dump-forge-cli -- convert <game_dir> --to pkg --dlc <content id>... [-o <folder>]   # DLC's own fpkgs, from the game's dlc_emu.ini
 cargo run -p ps5-dump-forge-cli -- convert <game_dir> --to pkg --strip-dlc-emu   # FPKG without dlc_emu.ini, its fakelib modules and the DLC data folders
 cargo run -p ps5-dump-forge-cli -- convert <patch.pkg> --patch-base <base.pkg> --to folder   # a LIH patch applied to its base (any target)
+cargo run -p ps5-dump-forge-cli -- convert <patch_folder> --patch-base <base.pkg> --to pkg [--patch-rebuild] [-o <x.pkg>]   # an update (LIH) of a Forge-built base + folder
 cargo run -p ps5-dump-forge-cli -- edit <game_or_image> --restore-metadata [--metadata-url <version.xml|manifest.json|_sc.pkg>] [--original-runtime]   # needs the internet
 cargo run -p ps5-dump-forge-cli -- edit <game_or_image> --add <file>:<game path> [--delete|--mkdir <path>] [--rename a:b] [--rebuild] [--check]
 scripts/check-lz4.sh <lz4_out_dir> <orig_dir> | --reverse   # upstream Python tools (Docker) inspect/verify our packs, unpack theirs

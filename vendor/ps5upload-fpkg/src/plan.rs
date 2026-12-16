@@ -233,7 +233,7 @@ impl PlannedDir {
 }
 
 /// The whole layout. Pure: no file is read to build it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Plan {
     pub dirs: Vec<PlannedDir>,
     /// Inode order.
@@ -339,6 +339,36 @@ pub fn build_with(input: &[SourceFile], spread: bool) -> Result<Plan> {
 /// Like [`build_with`], keeping `empty_dirs` (source-relative paths) as directories with
 /// nothing in them.
 pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> Result<Plan> {
+    plan_tree(input, empty_dirs, spread, None)
+}
+
+/// A base image's afid slots a delta build keeps (see [`crate::delta`]).
+#[derive(Debug, Clone)]
+pub struct Slots {
+    /// Reused file path -> (base afid, base logical offset).
+    pub reused: std::collections::HashMap<String, (u32, u64)>,
+    /// The base's `fidx` entries before its mount size: its files, data end and metadata base.
+    pub count: u32,
+    /// The base's mount size, where the appended files start.
+    pub mount: u64,
+}
+
+/// [`build_tree`] (compressed) over a base's `slots`: reused files keep their base afid and
+/// offset, the rest take afids from `slots.count` on and are laid out from `slots.mount`.
+pub fn build_tree_delta(
+    input: &[SourceFile],
+    empty_dirs: &[String],
+    slots: &Slots,
+) -> Result<Plan> {
+    plan_tree(input, empty_dirs, true, Some(slots))
+}
+
+fn plan_tree(
+    input: &[SourceFile],
+    empty_dirs: &[String],
+    spread: bool,
+    slots: Option<&Slots>,
+) -> Result<Plan> {
     let mut files: Vec<PlannedFile> = input
         .iter()
         .map(|f| PlannedFile {
@@ -496,17 +526,37 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
         held.sort_by_key(|&fi| crate::playgo::placeholder_index(&files[fi].path));
         afid_order = game.into_iter().chain(held).collect();
     }
+    // A delta build's reused files lead, in base afid order, which is also their base order.
+    let base_of = |path: &str| slots.and_then(|s| s.reused.get(path).copied());
+    let (mut kept, rest): (Vec<usize>, Vec<usize>) = afid_order
+        .iter()
+        .partition(|&&fi| base_of(&files[fi].path).is_some());
+    let reused = kept.len();
+    if reused > 0 {
+        kept.sort_by_key(|&fi| base_of(&files[fi].path).map(|b| b.0));
+        afid_order = kept.into_iter().chain(rest).collect();
+    }
+    let first_new = slots.map_or(0, |s| s.count as usize);
     for (afid, &fi) in afid_order.iter().enumerate() {
-        files[fi].afid = afid as u32;
+        files[fi].afid = match base_of(&files[fi].path) {
+            Some((at, _)) => at,
+            None => (first_new + afid - reused) as u32,
+        };
     }
 
     // The mount packs the files in afid order; the image gives each one a 64 KiB boundary of
     // its own, so the two cursors diverge as soon as a file is not a whole number of units.
-    let mut cursor = 0u64;
-    let mut on_disk = 0u64;
+    let mut cursor = slots.map_or(0, |s| s.mount);
+    let mut on_disk = cursor;
     let mut starts = (0u64, 0u32, 0u32); // (ublock, non-empty files started in it, all files)
     let mut last_start: Option<u64> = None;
     for &fi in &afid_order {
+        if let Some((_, logical)) = base_of(&files[fi].path) {
+            files[fi].logical_offset = logical;
+            files[fi].on_disk_offset = logical;
+            files[fi].parent_inode = dirs[parent_of(&dirs, &files[fi].path)?].inode;
+            continue;
+        }
         // A block record carries its start only to 16 bytes, so two files starting in one
         // 16-byte unit read back as one start: the console takes the second for a wrap into the
         // next 256 KiB window. Measured on a FW 5.10 Phat: nine such pairs in Minecraft gave
@@ -653,13 +703,10 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
     // entries; it once looked like "the first file inode" because small trees make the two
     // equal, and Minecraft's then claimed 2305 afids of 35k, so the console could not resolve
     // most of the game's files by afid.
-    let mut afid_to_ino: Vec<i32> = Vec::with_capacity(afid_order.len() + 3);
-    afid_to_ino.push(0);
+    let mut afid_to_ino: Vec<i32> = vec![-1; first_new + afid_order.len() - reused + 3];
     for &fi in &afid_order {
-        afid_to_ino.push(files[fi].inode as i32);
+        afid_to_ino[1 + files[fi].afid as usize] = files[fi].inode as i32;
     }
-    afid_to_ino.push(-1);
-    afid_to_ino.push(-1);
     afid_to_ino[0] = (afid_to_ino.len() - 1) as i32;
 
     // Geometry. Every metadata structure is block-aligned at its start and runs on into as many

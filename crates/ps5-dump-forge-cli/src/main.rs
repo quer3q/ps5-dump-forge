@@ -23,7 +23,7 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
                          [--kraken fast|balanced|smallest|stored]
                          [--level 0..9] [--lz4-unpack | --lz4-pack]
                          [--lz4-level 0|3..12] [--keep-ampr-emu]
-                         [--patch-base <base.pkg>] [--strip-dlc-emu]
+                         [--patch-base <base.pkg> [--patch-rebuild]] [--strip-dlc-emu]
        ps5-dump-forge convert <game> --to pkg --dlc <content id>... [-o <folder>]
        ps5-dump-forge convert <source> --to folder|exfat|ffpkg|ffpfs|ffpfsc --zstd-pack
                          [--zstd-level 1..22]
@@ -69,7 +69,12 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
             the job still succeeds (a source kept: <reason> check line)
   --patch-base <base.pkg>
             with a patch .pkg (LIH) as the source: the package it was made from; the
-            whole updated game is converted (every base block is checked against its SHA3)
+            whole updated game is converted (every base block is checked against its SHA3).
+            With a folder as the source and --to pkg: makes an update (LIH) of the base plus
+            the folder's files (changed and new); the base must be a plaintext Kraken .pkg
+  --patch-rebuild
+            with that update: its target is a plain full rebuild (the base's image layout
+            not kept), for comparing on a console
   --restore-metadata
             with convert: the output gets Sony's metadata for this version where the game's
             differs (needs the internet); the source is not changed. When that fails, a warning
@@ -220,6 +225,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
     let mut pack_profile = None;
     let mut dlc = Vec::new();
     let mut patch_base = None;
+    let mut patch_rebuild = false;
     let mut strip_dlc_emu = false;
     let mut password_stdin = false;
     while let Some(arg) = args.next() {
@@ -234,6 +240,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
             "--delete-source" => delete_source = true,
             "--restore-metadata" => restore_metadata = true,
             "--strip-dlc-emu" => strip_dlc_emu = true,
+            "--patch-rebuild" => patch_rebuild = true,
             "--patch-base" => patch_base = Some(PathBuf::from(value("--patch-base")?)),
             "--to" => to = Some(parse_format(&text(value("--to")?)?)?),
             "--inner" => inner = Some(parse_format(&text(value("--inner")?)?)?),
@@ -396,6 +403,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                     compare: None,
                     leave_out: Vec::new(),
                     patch_base,
+                    patch_rebuild,
                     strip_dlc_emu,
                 },
                 password_stdin,
@@ -565,6 +573,7 @@ fn base_request(source: PathBuf, format: Format) -> ConvertRequest {
         compare: None,
         leave_out: Vec::new(),
         patch_base: None,
+        patch_rebuild: false,
         strip_dlc_emu: false,
     }
 }

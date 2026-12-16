@@ -1037,9 +1037,16 @@ const es: Messages = {
         line: "Un paquete de parche y su juego base, compilados en el juego actualizado.",
         empty: "Elige un paquete de parche (.pkg) para aplicarlo a su juego base.",
       },
+      makepatch: {
+        name: "Crear parche",
+        line: "Un paquete de actualización a partir de un juego base y una carpeta de archivos cambiados.",
+        empty: "Elige el paquete base del juego (.pkg) para crearle una actualización.",
+      },
     },
     /** The Queue's tags of a Dump check and a Compare job. */
     patchTag: "Parche",
+    makePatchTag: "Crear parche",
+    makePatchType: "Paquete de actualización de su juego base: instálalo sobre la base, desde Debug Settings › Package Installer. Aún sin probar en una consola.",
     checkTag: "Comprobación del juego",
     compareTag: "Comparar",
   },
@@ -1069,6 +1076,33 @@ const es: Messages = {
       ),
     go: "Aplicar parche",
     running: "Aplicando el parche",
+    failed: (why: string) => `El parche falló: ${why}`,
+  },
+  // workbench/MakePatch.tsx: the Make patch tool
+  wbMakePatch: {
+    notPkg: "Crear parche necesita el paquete base del juego: elige un .pkg.",
+    isPatch: "Ese paquete es en sí un parche; la base es el .pkg del propio juego.",
+    isDlc: "Ese paquete es contenido adicional, no un juego.",
+    onDevice: "La base debe estar en este dispositivo.",
+    heading: "Cambios",
+    lead: "Una carpeta con la estructura del juego que contenga solo los archivos que cambian o se añaden.",
+    pick: "Elegir la carpeta de cambios",
+    pickTitle: "La carpeta de archivos cambiados",
+    change: "Cambiar",
+    pickFirst: "Elige primero la carpeta de cambios",
+    output: "Resultado",
+    outputPending: "Eligiendo el nombre del resultado…",
+    pickOutput: "Carpeta del nuevo paquete",
+    sumBase: (title: string, version: string) => `Base: ${title} ${version}.`,
+    sumVersion: (version: string) => `Versión: un paso por encima de ${version}, salvo que el param.json de la carpeta indique otra.`,
+    space: (free: string | null, dir: string) =>
+      free === null ? null : (
+        <>
+          {free} libres en <span className="path">{dir}</span>. El tamaño del propio parche no se conoce antes del trabajo.
+        </>
+      ),
+    go: "Crear parche",
+    running: "Creando el parche",
     failed: (why: string) => `El parche falló: ${why}`,
   },
   // workbench/Dlc.tsx: the DLC packages tool

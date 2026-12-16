@@ -1036,9 +1036,17 @@ const en = {
         line: "A patch package and its base game, built into the updated game.",
         empty: "Pick a patch package (.pkg) to apply it to its base game.",
       },
+      makepatch: {
+        name: "Make patch",
+        line: "An update package from a base game and a folder of changed files.",
+        empty: "Pick the game's base package (.pkg) to make an update for it.",
+      },
     },
     /** The Queue's tags of a Dump check and a Compare job. */
     patchTag: "Patch",
+    makePatchTag: "Make patch",
+    /** A finished Make patch job's type line in the Queue. */
+    makePatchType: "Update package for its base game: install it over the base, through Debug Settings › Package Installer. Not yet tried on a console.",
     checkTag: "Dump check",
     compareTag: "Compare",
   },
@@ -1068,6 +1076,33 @@ const en = {
       ),
     go: "Apply patch",
     running: "Applying the patch",
+    failed: (why: string) => `The patch failed: ${why}`,
+  },
+  // workbench/MakePatch.tsx: the Make patch tool
+  wbMakePatch: {
+    notPkg: "Make patch needs the game's base package: pick a .pkg.",
+    isPatch: "This package is itself a patch; the base is the game's own .pkg.",
+    isDlc: "This package is additional content, not a game.",
+    onDevice: "The base must be on this device.",
+    heading: "Changes",
+    lead: "A folder laid out like the game, holding only the files to change or add.",
+    pick: "Pick the changes folder",
+    pickTitle: "The folder of changed files",
+    change: "Change",
+    pickFirst: "Pick the changes folder first",
+    output: "Output",
+    outputPending: "Naming the output…",
+    pickOutput: "Folder for the new package",
+    sumBase: (title: string, version: string) => `Base: ${title} ${version}.`,
+    sumVersion: (version: string) => `Version: one step above ${version}, unless the folder's own param.json names one.`,
+    space: (free: string | null, dir: string): ReactNode =>
+      free === null ? null : (
+        <>
+          {free} free in <span className="path">{dir}</span>. The patch's own size isn't known before the job.
+        </>
+      ),
+    go: "Make patch",
+    running: "Making the patch",
     failed: (why: string) => `The patch failed: ${why}`,
   },
   // workbench/Dlc.tsx: the DLC packages tool

@@ -220,11 +220,17 @@ fn synced_build<T>(built: ps5upload_fpkg::Result<T>, synced: io::Result<()>) -> 
 }
 
 /// The builder's request for `req`: a production package, its threads and Kraken level.
-fn build_request(req: &ConvertRequest, dir: &Path, imports_ampr: bool) -> BuildRequest {
+fn build_request(
+    req: &ConvertRequest,
+    dir: &Path,
+    imports_ampr: bool,
+    delta: Option<std::sync::Arc<ps5upload_fpkg::delta::DeltaBase>>,
+) -> BuildRequest {
     // `source`/`output_dir` are not read by `prepare`/`write_package`; the `.part` is ours.
     let mut request = BuildRequest::production(&req.source, dir);
     request.threads = req.compression_threads;
     request.imports_ampr = Some(imports_ampr);
+    request.delta = delta;
     request.level = match req.kraken_level {
         KrakenLevel::Fast => Level::Fast,
         KrakenLevel::Balanced => Level::Balanced,
@@ -255,7 +261,7 @@ pub(crate) fn size(
         cancel: Some(cancel),
         ..BuildControl::default()
     };
-    let request = build_request(req, dir, imports_ampr);
+    let request = build_request(req, dir, imports_ampr, None);
     match build::prepare(tree, &request, &mut control) {
         Ok(prepared) => Ok(prepared.estimated_size()),
         Err(e) => Err(vec![format!("{:#}", fpkg("preparing the package")(e))]),
@@ -273,6 +279,7 @@ pub(crate) fn run(
     out: &Path,
     stamp: &SourceStamp,
     in_place: bool,
+    delta: Option<std::sync::Arc<ps5upload_fpkg::delta::DeltaBase>>,
 ) -> anyhow::Result<JobReport> {
     ctx.log(CONSOLE);
     let (more, notes, imports_ampr) = source_findings(tree.as_mut(), info);
@@ -287,7 +294,7 @@ pub(crate) fn run(
     ctx.progress("preflight", 1, 1);
 
     let dir = out.parent().expect("output_path gives a parent");
-    let request = build_request(req, dir, imports_ampr);
+    let request = build_request(req, dir, imports_ampr, delta);
     let stage = Cell::new(Stage::Check.id());
     let sized = Cell::new(false);
     let mut on_stage = |s: Stage| {

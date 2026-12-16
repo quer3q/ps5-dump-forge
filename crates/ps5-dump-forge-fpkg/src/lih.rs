@@ -166,7 +166,12 @@ pub(crate) fn wrong_id(label: &str, base_id: &str, patch_id: &str) -> crate::Err
 }
 
 /// `count` digests of `imagedigs` at `at`, each reversed to SHA3 order, to `f` in block order.
-fn each_digest(pkg: &mut Pkg, at: u64, count: u64, mut f: impl FnMut([u8; 32])) -> Result<()> {
+pub(crate) fn each_digest(
+    pkg: &mut Pkg,
+    at: u64,
+    count: u64,
+    mut f: impl FnMut([u8; 32]),
+) -> Result<()> {
     let mut chunk = vec![0u8; DIGEST_CHUNK];
     let mut done = 0u64;
     while done < count {

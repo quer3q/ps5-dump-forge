@@ -973,9 +973,16 @@ const zh: Messages = {
         line: "把补丁包和它的基础游戏构建为更新后的游戏。",
         empty: "选择一个补丁包（.pkg），把它应用到其基础游戏上。",
       },
+      makepatch: {
+        name: "制作补丁",
+        line: "用基础游戏和一个存放改动文件的文件夹制作更新包。",
+        empty: "选择游戏的基础包（.pkg），为它制作更新。",
+      },
     },
     /** The Queue's tags of a Dump check and a Compare job. */
     patchTag: "补丁",
+    makePatchTag: "制作补丁",
+    makePatchType: "基础游戏的更新包：通过 Debug Settings › Package Installer 安装在基础游戏之上。尚未在主机上试过。",
     checkTag: "游戏检查",
     compareTag: "比较",
   },
@@ -1006,6 +1013,33 @@ const zh: Messages = {
     go: "应用补丁",
     running: "正在应用补丁",
     failed: (why: string) => `补丁失败：${why}`,
+  },
+  // workbench/MakePatch.tsx: the Make patch tool
+  wbMakePatch: {
+    notPkg: "制作补丁需要游戏的基础包：请选择一个 .pkg。",
+    isPatch: "此包本身就是补丁；基础包应是游戏自己的 .pkg。",
+    isDlc: "此包是附加内容，不是游戏。",
+    onDevice: "基础包必须在本设备上。",
+    heading: "改动",
+    lead: "目录结构与游戏一致的文件夹，只放要修改或新增的文件。",
+    pick: "选择改动文件夹",
+    pickTitle: "存放改动文件的文件夹",
+    change: "更改",
+    pickFirst: "请先选择改动文件夹",
+    output: "输出",
+    outputPending: "正在为输出命名…",
+    pickOutput: "新包的文件夹",
+    sumBase: (title: string, version: string) => `基础：${title} ${version}。`,
+    sumVersion: (version: string) => `版本：比 ${version} 高一级，除非文件夹自带的 param.json 指定了版本。`,
+    space: (free: string | null, dir: string) =>
+      free === null ? null : (
+        <>
+          {free} 可用，位于 <span className="path">{dir}</span>。补丁本身的大小在任务开始前未知。
+        </>
+      ),
+    go: "制作补丁",
+    running: "正在制作补丁",
+    failed: (why: string) => `补丁制作失败：${why}`,
   },
   // workbench/Dlc.tsx: the DLC packages tool
   wbDlc: {
