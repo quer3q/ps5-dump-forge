@@ -6,7 +6,7 @@
 //!
 //! Two uses: a build's [`overlay`] (served from memory, any failure a warning) and Edit's [`run`] (an edit job whose adds come from a [`Temp`] folder; any failure fails it).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use sha2::{Digest, Sha256};
@@ -525,6 +525,10 @@ fn changes(
     ctx: &Ctx,
     stage: &str,
 ) -> anyhow::Result<(Vec<Change>, Vec<MetadataFile>)> {
+    // A PS4 folder or image (a `.pkg` is refused earlier).
+    if crate::ps4::kind(Path::new(""), tree).is_some() {
+        bail!("Sony's metadata is for PS5 games only");
+    }
     let size_of = |tree: &dyn SourceTree, path: &str| {
         (tree.files().iter())
             .find(|f| f.path == path)

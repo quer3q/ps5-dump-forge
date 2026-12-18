@@ -914,7 +914,7 @@ const fr: Messages = {
     confirm: "Installer",
     installPkg: "Installer un pkg",
     installPkgOn: (device) => `Installer un paquet sur ${device}`,
-    pickTitle: "Choisir un paquet à installer",
+    pickTitle: "Choisir des paquets à installer",
     // Install.tsx
     showList: (n: number) => `Afficher ${PKGS(n)}`,
     titleMany: (n: number, device?: string) =>
@@ -1045,6 +1045,7 @@ const fr: Messages = {
     notPkg: "Créer un patch demande le paquet de base du jeu : choisissez un .pkg.",
     isPatch: "Ce paquet est lui-même un patch ; la base est le .pkg du jeu.",
     isDlc: "Ce paquet est un contenu additionnel, pas un jeu.",
+    isPs4: "Un paquet PS4 ne peut pas servir de base : Créer un patch est réservé aux jeux PS5.",
     onDevice: "La base doit se trouver sur cet appareil.",
     heading: "Modifications",
     lead: "Un dossier organisé comme le jeu, qui ne contient que les fichiers à modifier ou à ajouter.",
@@ -1279,7 +1280,7 @@ const fr: Messages = {
     hold: "Mettre la file en attente",
     start: "Démarrer la file",
     heldNote: "File en attente : les nouvelles tâches attendent que vous la démarriez.",
-    filters: { all: "Toutes", running: "En cours", failed: "En échec", done: "Terminées" },
+    filters: { all: "Toutes", running: "Actives", failed: "En échec", done: "Terminées" },
     filterLabel: "Afficher",
     noneShown: "Aucune tâche ne correspond à ce filtre.",
   },

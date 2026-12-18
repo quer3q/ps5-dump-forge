@@ -946,8 +946,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
     preflight refuses a key beyond a conversion to `.pkg`, from any source (other modes, patches, PS4 sources, `dlc`).
     Without a typed key, such a conversion of a source with no root `eboot.bin` takes the key from its root `entitlement_key.dat`
     (16 raw bytes or 32 hex digits; malformed fails the job naming it), else, for a local `.pkg` source, its own licence's key (a
-    keyed DLC rebuilt keeps it); the job logs `fpkg: entitlement key from <where>`, never
-    the key. `inspect` reports a `.pkg`'s key (`Inspection.entitlement_key`, `fpkg::entitlement_key`: the protected `license.info`
+    keyed DLC rebuilt keeps it, an Edit rebuild too); the job logs `fpkg: entitlement key from <where>`, never
+    the key. A key found this way on a package that isn't additional content is dropped with a log line (a typed one fails). `inspect` reports a `.pkg`'s key (`Inspection.entitlement_key`, `fpkg::entitlement_key`: the protected `license.info`
     entry 0x0401 decrypted with the default passcode, type 33 at 0x40, the key at 0x30; local PS5 packages only, `None` on any
     read problem): the CLI's `entitlement key:` line and Edit's Game facts.
   - **Patch packages** (user request, from issue #7): a `.pkg` starting `\x7FLIH` (a debug patch; layout
@@ -969,22 +969,22 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
     a base lacking some is refused ("is not the package this patch was made from: N of M blocks it needs are not in
     it"). Refused with edits, extract, transfer, install, dlc, recover_metadata, check, compare, leave_out,
     delete_source, a network base or patch ("copy it to this device first"); the job reserves (`used_paths`) and
-    stamps the base. Workbench's Apply patch tool (`workbench/Patch.tsx`, Package group; Queue tag **Patch**; for a PS4 update it takes the PS4 game as the base and merges, PS4 packages below). Make patch (`makepatch`, `workbench/MakePatch.tsx`): the Workbench game is the base (a local non-patch, non-DLC `.pkg`; Edit files' card opens it for a `.pkg` game (`onMakePatch`)); a changes folder from this device and `<base stem>-patch.pkg` beside it go to a `patch_base` convert job (`format: pkg`, Kraken level; `patch_rebuild` is CLI only); the Queue tags it Make patch.
+    stamps the base. Workbench's Apply patch tool (`workbench/Patch.tsx`, Package group; Queue tag **Patch**; for a PS4 update it takes the PS4 game as the base and merges, PS4 packages below). Make patch (`makepatch`, `workbench/MakePatch.tsx`): the Workbench game is the base (a local non-patch, non-DLC, non-PS4 `.pkg`; Edit files' card opens it for a `.pkg` game (`onMakePatch`)); a changes folder from this device and `<base stem>-patch.pkg` beside it go to a `patch_base` convert job (`format: pkg`, Kraken level; `patch_rebuild` is CLI only); the Queue tags it Make patch.
     Building a patch (issue #117; `patch_build.rs`, CLI `convert <folder> --patch-base <base.pkg> --to pkg [--patch-rebuild]`, a
     local folder and base, refused with every other mode, `patch_build::refusal`): the vendor builder writes the
     full target beside the output in delta mode (`delta.rs`: the base's stored image copied block for block, the
     folder's changed and new files appended after the base's mount, a new inner metadata region; the old copies
     stay as unreferenced stretches and their fidx slots map to inode -1), `lih_write::write` diffs it against the
     base by `imagedigs` and streams the LIH through the job's `.part` (carried blocks, RLC/RIS tables, zip), the
-    temp target `.<out>.forge-<pid>-<job>.target.pkg` is removed on every exit (a `Drop` guard). The base must be a
+    temp target `.forge-<pid>-<job>.target.part` is removed on every exit (a `Drop` guard; a killed job's is listed by `stale_parts`). The base must be a
     plaintext Kraken FIH package (`delta::check`): its descriptor re-encoded byte for byte (Forge's), else its
     records spliced verbatim (`kraken_image::Splice`: the base's 9-byte records and `u2c` entries kept, the tail's
     after them); shuffled, native, sparse or unwalkable ones are refused, not guessed. `patch_rebuild` (CLI
     `--patch-rebuild`, folder over `patch_base` only, else a finding): `DeltaBase.rebuild`, the target a plain
     full rebuild (no base gate, no base image copy, normal tree order; the patch's versions and container
     entries kept) for an A/B on a console; the log line names the mode. Free space (before anything is
-    written): the target's package room plus up to its size for the update, one finding naming both; a base
-    `param.json` without `contentVersion` and a folder with no files (empty folders only) are refused; empty
+    written): the target's package room (plus the base's stored image, which a delta target keeps) plus up to its size for the update, one finding naming both; a base
+    `param.json` without `contentVersion` or naming another content id than its container, a folder `param.json` without one, and a folder with no files (empty folders only) are refused; empty
     folders beside files are added as the target's empty directories. The patch holds the changed and new files' compressed blocks, the new inner and the
     outer metadata and `param.json` with a bumped `contentVersion` (the folder's own if above the base's, else
     `AA.BBB.CCC` -> `AA.(BBB+1).000`; same content id); no deletes. Verified by `open_patched(lih, base)`: it must
@@ -1005,7 +1005,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   alone (`UPDATE_ALONE`: it holds only what it changed), an add-on into anything but a folder, `--to pkg` of an update or add-on,
   a PS4 `.pkg` edited in place (Edit files rebuilds a PS4 game's `.pkg`: the edited tree through `ps4::package` with `in_place`,
   read back, then `Part::replace`d over the source; no Kraken level; `ps4::package_check` is `edit_check`'s rebuild half for it),
-  a PS4 `.pkg` written on another device, `delete_source` with any PS4 source (`KEEP_SOURCE`: the outputs drop the container's licence, PlayGo and icons). A PS4 add-on `.pkg` whose image holds no files (a licence-style AC) says so (`NO_FILES`). Merge: `ConvertRequest.patch_base` with a PS4 update source and the game's local `.pkg` as the base (`BASE_PKG`: a folder or image base is refused; `ps4::open_merged`; stamps both; Workbench's Apply patch and Build's Apply update step; the vendored `Ps4Merged::new` refuses when the title ids differ or the update isn't newer), then any target. The PS4 package reports the `.pkg` stages (check, plan, compress = image write, write = image hash, verify, finalize); on FreeBSD it probes the destination and `sync_retry`s after the write, but the vendored writer's own `set_len`/`sync_all` get no U4 retries and no `SyncEvery`.
+  a PS4 `.pkg` written on another device, a PS4 game `.pkg` without a root `eboot.bin`, `delete_source` with any PS4 source (`KEEP_SOURCE`: the outputs drop the container's licence, PlayGo and icons). A PS4 add-on `.pkg` whose image holds no files (a licence-style AC) says so (`NO_FILES`). Merge: `ConvertRequest.patch_base` with a PS4 update source and the game's local `.pkg` as the base (`BASE_PKG`: a folder or image base is refused; `ps4::open_merged`; stamps both; Workbench's Apply patch and Build's Apply update step; the vendored `Ps4Merged::new` refuses when the title ids differ or the update isn't newer), then any target. The PS4 package reports the `.pkg` stages (check, plan, compress = image write, write = image hash, verify, finalize); on FreeBSD it probes the destination and `sync_retry`s after the write, but the vendored writer's own `set_len`/`sync_all` get no U4 retries and no `SyncEvery`.
   DLC is not merged: an add-on stays its own package (own content id, installed under `/user/addcont`), installed with Install, which
   already took PS4 packages.
 - Storage (the screen after Edit, `app/src/Storage.tsx`; by user decision the Library view and its backend
@@ -1500,7 +1500,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   started again one after another, the old rows kept as the per-job Retry keeps its row, D4; a row it retried
   isn't retried twice); **Clear finished** (this device's only); it and a row's Dismiss also drop those
   finished jobs from the server's job table (`POST /api/forget_jobs {ids}` → `null`, `Table::forget`, unfinished ids
-  ignored; Tauri a no-op), so a reload doesn't restore them (another open page keeps them until its reload); filters All / Running / Failed / Done. **Hold queue** / **Start queue** (one toggle, label flips, pause/play icon;
+  ignored; Tauri a no-op), so a reload doesn't restore them (another open page keeps them until its reload); filters All / Active (running and queued) / Failed / Done. **Hold queue** / **Start queue** (one toggle, label flips, pause/play icon;
   Start has the primary look; also on an empty Queue): while held, core's `wait_turn` admits no waiting job on either slot
   (heavy, transfer/install) - a running job goes on, Cancel of a held one works - the head says "Queue held: new jobs wait
   until you start it.", each unstarted job of this device reads **Held** (not Queued) and Build's button reads **Add to
@@ -1665,15 +1665,15 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `installingStage` while the file is checked and swapped; `installingNote` before the first event; plain
   `X.Y.Z`, newer only), else `open_update {version}` opens
   that exact file's URL in the browser via `open_url` (a dev run, a distro package); CSP `connect-src` has
-  `https://api.github.com`. Self-update (`self_update.rs`, shared): refused while a job runs or a paired device
-  reads or writes here, and again under `quitting` right before the swap, which it holds; the asset downloaded
+  `https://api.github.com`. Self-update (`self_update.rs`, shared): offered only where the app's folder is writable (else the browser download), refused while a job runs or a paired device
+  reads or writes here, and again under `quitting` right before the swap, which it holds through the swap and the relaunch helper's start (a quit waits); the download has stall timeouts, no total cap; the asset downloaded
   beside the target (`download_asset_to_file[_with_progress]`: `create_new`, SHA-256 against the release's `SHA256SUMS`,
   removed on any failure), swapped, then the app exits and a detached helper starts the new one once this
   process is gone (Connect's ports). macOS (`macos_updater.rs`): the `.dmg` mounted read-only, the bundle's id,
   version, executable, arch and `codesign --verify --deep --strict` checked in the image and again once staged
   beside it, the bundle swapped with the old one put back on failure, `/usr/bin/open` after a `sh` wait. Windows
   and Linux (`file_updater.rs`): the one file swapped by `ps5_dump_forge_updater::put_in_place` (the CLI's
-  `update --install` uses it too; Windows parks the running exe as `<exe>.old`, removed at the next start),
+  `update --install` uses it too; Windows parks the running exe as `<exe>.old`, removed at the next start with any `.<name>.update-<pid>.tmp` left by a killed update),
   so `data/` beside it stays and the file keeps its name (ponytail: the old version's); Linux restarts through
   `sh` with the old mount's `APPIMAGE`/`APPDIR`/`ARGV0`/`OWD` and `APPDIR` path entries dropped (`env_changes`),
   Windows through a hidden `powershell` `Wait-Process` + `Start-Process` (the path in `FORGE_RELAUNCH`, never in

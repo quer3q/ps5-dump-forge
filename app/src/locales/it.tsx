@@ -914,7 +914,7 @@ const it: Messages = {
     confirm: "Installa",
     installPkg: "Installa pkg",
     installPkgOn: (device) => `Installa un pacchetto su ${device}`,
-    pickTitle: "Scegli un pacchetto da installare",
+    pickTitle: "Scegli i pacchetti da installare",
     // Install.tsx
     showList: (n: number) => `Mostra ${PKGS(n)}`,
     titleMany: (n: number, device?: string) =>
@@ -1045,6 +1045,7 @@ const it: Messages = {
     notPkg: "Crea patch richiede il pacchetto base del gioco: scegli un .pkg.",
     isPatch: "Quel pacchetto è già una patch; la base è il .pkg del gioco stesso.",
     isDlc: "Quel pacchetto è un contenuto aggiuntivo, non un gioco.",
+    isPs4: "Un pacchetto PS4 non può essere la base: Crea patch è per i giochi PS5.",
     onDevice: "La base deve trovarsi su questo dispositivo.",
     heading: "Modifiche",
     lead: "Una cartella organizzata come il gioco, con solo i file da modificare o aggiungere.",
@@ -1279,7 +1280,7 @@ const it: Messages = {
     hold: "Trattieni la coda",
     start: "Avvia la coda",
     heldNote: "Coda trattenuta: i nuovi lavori aspettano finché non la avvii.",
-    filters: { all: "Tutte", running: "In corso", failed: "Non riuscite", done: "Completate" },
+    filters: { all: "Tutte", running: "Attive", failed: "Non riuscite", done: "Completate" },
     filterLabel: "Mostra",
     noneShown: "Nessuna operazione corrisponde a questo filtro.",
   },

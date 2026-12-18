@@ -990,7 +990,7 @@ pub(crate) fn build(
             let plain = req.format == Format::Pkg
                 && ps4.is_none()
                 && req.patch_base.is_none()
-                && !other_modes(req);
+                && (rebuild || !other_modes(req));
             let found = match (&req.entitlement_key, plain) {
                 (Some(k), _) => Some((k.clone(), "typed key".to_string())),
                 (None, true)
@@ -1004,8 +1004,10 @@ pub(crate) fn build(
                         // A keyed DLC `.pkg` rebuilt keeps its key (its licence isn't in the tree).
                         None if kind == Kind::Pkg && !crate::remote::is_remote(&req.source) => {
                             ps5_dump_forge_fpkg::entitlement_key(&req.source).map(|k| {
-                                let hex = k.iter().map(|b| format!("{b:02x}")).collect();
-                                (hex, "the source package's licence".to_string())
+                                (
+                                    crate::package::hex(k),
+                                    "the source package's licence".to_string(),
+                                )
                             })
                         }
                         None => None,
@@ -1013,6 +1015,25 @@ pub(crate) fn build(
                 }
                 _ => None,
             };
+            // The builder refuses a key on anything but additional content: an auto-found one is dropped.
+            let found = found.filter(|(_, from)| {
+                from == "typed key" || {
+                    let eboot = source.files().iter().any(|f| f.path == "eboot.bin");
+                    let json = ps5upload_fpkg::source::read_small(
+                        source.as_mut(),
+                        "sce_sys/param.json",
+                        ps5upload_fpkg::source::MAX_PARAM_BYTES,
+                    )
+                    .unwrap_or_default();
+                    let dlc = ps5upload_fpkg::cnt_write::content_class(&json, eboot).0 == 0x21;
+                    if !dlc {
+                        ctx.log(format!(
+                            "fpkg: {from} ignored: this is not additional content"
+                        ));
+                    }
+                    dlc
+                }
+            });
             (source, found)
         }
     };

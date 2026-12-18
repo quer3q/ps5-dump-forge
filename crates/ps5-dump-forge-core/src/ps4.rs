@@ -81,7 +81,7 @@ fn sfo_of(tree: &mut dyn SourceTree) -> Option<(String, Params, String)> {
 
 fn find(tree: &dyn SourceTree, name: &str) -> Option<String> {
     (tree.files().iter())
-        .find(|f| f.path.eq_ignore_ascii_case(name))
+        .find(|f| f.path == name)
         .map(|f| f.path.clone())
 }
 
@@ -230,7 +230,7 @@ pub(crate) fn with_param_json(
     ))
 }
 
-/// `update` merged into `game` (any local kind): the game at the update's version.
+/// `update` merged into `game` (a PS4 game `.pkg`): the game at the update's version.
 pub(crate) fn open_merged(
     update: &Path,
     game: &Path,
@@ -259,7 +259,7 @@ pub(crate) fn open_merged(
 }
 
 pub(crate) fn refusal(req: &ConvertRequest, kind: Ps4Kind) -> Option<&'static str> {
-    let pack = req.lz4.is_some() || req.zstd_pack;
+    let pack = req.lz4.is_some() || req.zstd_pack || req.format == Format::Lz4;
     if kind == Ps4Kind::Patch && req.patch_base.is_none() {
         Some(UPDATE_ALONE)
     } else if kind == Ps4Kind::Addon && (req.format != Format::Folder || pack) {
@@ -288,10 +288,13 @@ pub(crate) fn package_check(source: &Path, tree: &mut dyn SourceTree) -> (Vec<St
     let mut findings: Vec<String> = write::refusal(tree).into_iter().collect();
     // The checks of a folder or image target, on the tree with its param.json.
     findings.extend(input(Ps4Kind::Game, source, tree).1);
-    let size = tree
-        .files()
-        .iter()
-        .fold(0u64, |s, f| s.saturating_add(f.size));
+    if !tree.files().iter().any(|f| f.path == "eboot.bin") {
+        findings.push("a PS4 game needs an eboot.bin in its root".into());
+    }
+    // The image stores every file in 64 KiB blocks.
+    let size = (tree.files().iter()).fold(0u64, |s, f| {
+        s.saturating_add(f.size.div_ceil(65536).saturating_mul(65536))
+    });
     (
         findings,
         size,
@@ -578,7 +581,11 @@ mod tests {
             &dir,
             "update",
             "01.01",
-            &[("data/a.bin", changed.clone()), ("data/c.bin", new.clone())],
+            &[
+                ("eboot.bin", data(3, 70_000)),
+                ("data/a.bin", changed.clone()),
+                ("data/c.bin", new.clone()),
+            ],
         );
         // The writer makes games only: the package becomes an update by its container's CATEGORY and type.
         let mut bytes = std::fs::read(&update).unwrap();

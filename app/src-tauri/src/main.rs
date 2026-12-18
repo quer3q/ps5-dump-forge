@@ -538,11 +538,11 @@ fn update_target() -> serde_json::Value {
 fn can_self_update() -> bool {
     #[cfg(target_os = "macos")]
     {
-        macos_updater::is_bundled_app()
+        macos_updater::can_update()
     }
     #[cfg(any(windows, target_os = "linux"))]
     {
-        file_updater::target().is_some()
+        file_updater::can_update()
     }
     #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
@@ -1228,6 +1228,8 @@ fn main() {
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::fs::remove_file(ps5_dump_forge_updater::old_path(&exe));
     }
+    #[cfg(any(windows, target_os = "linux"))]
+    file_updater::sweep();
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.menu(macos_menu).on_menu_event(|app, event| {

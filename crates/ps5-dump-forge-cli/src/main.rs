@@ -68,7 +68,7 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
             once the output is verified and in place, delete the source (every part of a
             multi-part archive) as the app's Delete does; if it can't, the source stays and
             the job still succeeds (a source kept: <reason> check line)
-  --patch-base <base.pkg|game>
+  --patch-base <base.pkg>
             with a patch .pkg (LIH) as the source: the package it was made from; the
             whole updated game is converted (every base block is checked against its SHA3).
             With a folder as the source and --to pkg: makes an update (LIH) of the base plus

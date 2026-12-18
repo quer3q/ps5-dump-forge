@@ -8,21 +8,31 @@ It also transfers files and converts on the fly between devices on every platfor
 | Platform | Runs on | You get |
 |---|---|---|
 | **PS5** | With an ELF loader | The payload (`.elf`); the UI opens in any browser |
-| **macOS** | 11 or later, Apple Silicon and Intel (one universal zip) | App + CLI |
+| **macOS** | 11 or later, Apple Silicon or Intel (a `.dmg` for each) | App + CLI |
 | **Windows** | 10 or 11 on x86-64, 11 on arm64 | App + CLI |
-| **Linux** | x86-64 or arm64, glibc 2.35+ (e.g. Ubuntu 22.04+) | App (no install, no FUSE) + CLI |
+| **Linux** | x86-64 or arm64, glibc 2.35+ (e.g. Ubuntu 22.04+) | App (`.AppImage`, no install) + static CLI |
 
 ## Features
 
 - **Any source to any target**, streamed straight through without a temporary copy, even for the image inside a `.ffpfsc` or a game in an archive.
 - **Archives as sources**: a `.zip`, `.7z` or `.rar` holding one game is browsed, converted or packed like a folder.
-- **Pack**: compress a game's assets into zstd packs or LZ4 packs, and unpack them again; a packed game converts to any format like any other.
-- **Storage**: a **Library** of your games to convert and edit, and a **File explorer** to rename, move and delete files and folders (on a computer, a paired PS5's too), with drag and drop between them.
+- **Pack**: compress a game's assets into zstd packs or LZ4 packs on the **Build** tab, and unpack them again; a packed game converts to any format like any other.
+- **PS4 games**: a PS4 fake `.pkg`, folder or image is a source too, and an update merges into its game (see below).
+- **Storage**: a **File explorer** to rename, move and delete files and folders (on a computer, a paired PS5's or a NAS's too).
 - **Install tab**: collects `.pkg` packages, **PS4 packages too**, and installs them all after one confirmation, on the PS5 itself or, from a computer, on a paired PS5 that reads them over the network.
-- **Edit** a dump or image: browse its files, rename, delete, add or replace files and folders, then apply the changes in place or by rebuilding the image; extract files and folders from any source. The game card shows the cover, title, required firmware, backport firmware (`fakelib/`), embedded DLC and `param.json`; leftover `.part` files from interrupted jobs are listed under it when there are any.
+- **Workbench**: **Edit files** of a game or image (browse, rename, delete, add or replace files and folders, then apply the changes in place or by rebuilding the image; extract files and folders from any source), plus **Dump check**, **Compare**, **Languages**, **Restore metadata**, **Make patch**, **Apply patch** and **DLC packages**. The game card shows the cover, title, required firmware, backport firmware (`fakelib/`), embedded DLC and `param.json`; leftover `.part` files from interrupted jobs are listed under it when there are any.
 - **Connect, transfers and on-the-fly conversion**: another Forge or a NAS (SMB, FTP, NFS), found by **Autodiscovery**, is a source and an output. Convert straight between devices or copy files; nothing is staged on this device.
 - **Additional content**: a DLC or an update (no `eboot.bin`, a valid `param.json`) is labelled everywhere, editable, and packs into a debug FPKG.
 - **Fast**: (and furious).
+
+## PS4 games
+
+A PS4 fake `.pkg`, or a PS4 game folder or image (one with `sce_sys/param.sfo`), is a source like a PS5 game.
+It converts into a folder, `exfat`, `ffpkg`, `ffpfs` or `ffpfsc`, and **FPKG** builds a PS4 fake package
+from it. An update package is merged into its game on Build's **Apply update** step (or Workbench's **Apply
+patch**); it isn't converted alone, since it holds only the files it changed. A PS4 add-on stays its own
+package: install it with **Install**. Packs, backport, the AMPR runtime and Sony metadata are PS5 only and
+aren't offered for a PS4 game.
 
 ## Transfers and on-the-fly conversion
 
@@ -33,7 +43,7 @@ folder.
   folder onto another, streamed over the network: nothing is copied to this device first, a debug FPKG
   included. An image is written as a `.part`, read back over the network to verify it, then renamed into
   place; a folder is written file by file. A `.pkg` or an archive source has to be on this device.
-- **File Transfer** (Connect tab) copies files and folders from any device to a folder on any other, a peer-to-peer
+- **File Transfer** (the Transfer tab) copies files and folders from any device to a folder on any other, a peer-to-peer
   copy relayed through this one. It runs beside a conversion, and every file is checked by its size
   when it lands. A name already there is replaced only once you confirm.
 - **Phones and browsers**: in the web UI, File Transfer uploads files from the browser's device or downloads one
@@ -41,24 +51,24 @@ folder.
 
 ## Pack: zstd and LZ4 asset packs
 
-The app's **Pack** tab compresses a game's assets into packs that a runtime installed at
-`fakelib/libSceAmpr.sprx` reads back on the console while the game runs. It works for any game.
+On the **Build** tab, **Packs** compresses a game's assets into zstd or LZ4 packs that the runtime Forge installs at
+`fakelib/libSceAmpr.sprx` (ampr-emu-ng) reads back on the console while the game runs. It works for any game.
 
 ## Storage
 
-The **Storage** tab is a **File explorer**: it opens a game in Edit or Convert and deletes one after you confirm.
+The **Storage** tab is a **File explorer**: it opens a game in Workbench or Build and deletes one after you confirm.
 
 **Install** on a `.pkg` (in the File explorer, on the Transfer tab or on a paired PS5 in Connect) adds it to the
 **Install** tab. That tab installs the whole list after one confirmation.
 
 ## Editing a game
 
-The **Edit** tab lists a game's files. Rename or delete them, and add files or folders with **Add files**,
+Workbench's **Edit files** lists a game's files. Rename or delete them, and add files or folders with **Add files**,
 **Add folder**, or by dragging them onto the list (onto a folder's row to add them inside it).
 A file of the same name is replaced once you confirm. Nothing changes until **Apply**: **Undo** takes back the
 last change (a drop of several files is one) and **Discard all** drops them all. New, replaced and renamed entries are badged.
 
-Before you press Apply, the tab says how the changes will go in:
+Before you press Apply, Edit files says how the changes will go in:
 
 - **In place**: written straight into the image. `.exfat` and `.ffpkg` take any change that fits the image's
   free space (an image never grows).
@@ -84,9 +94,12 @@ file from the computer the same way. Both need an ELF loader that listens on the
 
 ## Download and run
 
-Every release archive on the Releases page holds the app and the `ps5-dump-forge` command-line tool. There is
-nothing to install, and the app writes only its own WebView data, so keep it in any folder you can write to. At every start the app and the console's page check GitHub
-for a newer release and offer it (on the PS5, **Update** downloads it and hands it to the ELF loader).
+Every download on the Releases page is one file, no archive: the app for your system and arch (arm64 or
+x86-64), or the bare command-line tool `ps5-dump-forge-cli-<version>-<os>-<arch>`. There is nothing to install,
+and the app writes only its own WebView data. At every start the app and the console's page check GitHub for a
+newer release and offer it: **Update** replaces the desktop app in place and restarts it (in a folder it can't
+write to, it opens the download in the browser instead); on the PS5 it downloads the new payload and hands it to
+the ELF loader.
 
 ### PS5 (jailbroken, with an ELF loader)
 
@@ -105,15 +118,16 @@ for a newer release and offer it (on the PS5, **Update** downloads it and hands 
 
 ### macOS (11 or later)
 
-Get `ps5-dump-forge-<version>-macos-universal.zip` (Apple Silicon and Intel) and unzip it anywhere.
+Open `ps5-dump-forge-<version>-macos-arm64.dmg` (Apple Silicon) or `...-macos-x86-64.dmg` (Intel) and drag
+PS5 Dump Forge to Applications.
 
 The app is ad-hoc signed only (no Apple Developer ID, not notarized), so macOS blocks the first launch ("PS5
 Dump Forge is damaged" or "cannot be opened"). Use **one** of these:
 
-1. **Terminal** (every macOS version), in the folder that holds the app, then double-click it:
+1. **Terminal** (every macOS version), then double-click the app:
 
    ```sh
-   xattr -dr com.apple.quarantine "PS5 Dump Forge.app"
+   xattr -dr com.apple.quarantine "/Applications/PS5 Dump Forge.app"
    ```
 
 2. **System Settings.** Double-click the app once and dismiss the warning, then in System Settings → Privacy
@@ -121,39 +135,38 @@ Dump Forge is damaged" or "cannot be opened"). Use **one** of these:
 
 ### Windows (10 or 11 on x86-64, 11 on arm64)
 
-- x86-64: `ps5-dump-forge-<version>-windows-x86-64.zip` uses the Microsoft Edge WebView2 Runtime, which
-  Windows 11 and most Windows 10 PCs already have. Without it, get `...-windows-x86-64-webview2.zip`: larger,
-  with its own copy of the runtime in a `WebView2` folder.
-- arm64: `ps5-dump-forge-<version>-windows-arm64.zip` (uses the WebView2 Runtime Windows 11 ships).
-
-Extract it to a folder you can write to (not Program Files, not a network share): `PS5 Dump Forge.exe` keeps
-its WebView data in a `data/webview` folder beside itself. The app is unsigned, so SmartScreen may block the
-first launch: click **More info**, then **Run anyway**. If WebView2 is missing or broken, the app says what to
-do instead of showing a blank window.
+Run `ps5-dump-forge-<version>-windows-x86-64.exe` or `...-windows-arm64.exe`. It uses the Microsoft Edge WebView2
+Runtime, which Windows 11 and most Windows 10 PCs already have. Keep it in a folder you can write to (not
+Program Files, not a network share): it keeps its WebView data in a `data/webview` folder beside itself. The app
+is unsigned, so SmartScreen may block the first launch: click **More info**, then **Run anyway**. If WebView2 is
+missing or broken, the app says what to do instead of showing a blank window.
 
 ### Linux (x86-64 or arm64, glibc 2.35 or later, e.g. Ubuntu 22.04 or newer)
 
-Extract `ps5-dump-forge-<version>-linux-x86-64.tar.gz` or `...-linux-arm64.tar.gz` (`tar -xzf`) to a folder
-you can write to and run `./forge.sh`. No FUSE, no install; keep `PS5 Dump Forge.AppDir` next to `forge.sh`
-(its WebView data goes in a `data/webview` folder beside it).
+`chmod +x ps5-dump-forge-<version>-linux-x86-64.AppImage` (or `...-linux-arm64.AppImage`) and run it from a
+folder you can write to; it keeps its WebView data in `data/` beside itself. Without FUSE 2 (`libfuse2`), run it
+with `--appimage-extract-and-run`.
 
 ### Command-line tool
 
-Every desktop archive also has `ps5-dump-forge` (`ps5-dump-forge.exe` on Windows):
+`ps5-dump-forge-cli-<version>-<os>-<arch>` (`.exe` on Windows) is its own download; `chmod +x` it on macOS and
+Linux. The Linux one is static, so it also runs on a NAS, Alpine or an older glibc. `update --install` replaces
+it with the newest release. Examples (renamed to `ps5-dump-forge`):
 
 ```sh
 ./ps5-dump-forge inspect PPSA01234.exfat
 ./ps5-dump-forge convert ~/Games/PPSA01234 --to ffpkg      # folder | exfat | ffpkg | ffpfs | ffpfsc | pkg (debug FPKG)
 ./ps5-dump-forge convert ~/Games/PPSA01234 --to ffpfsc --inner ffpkg   # inner: ffpkg (default) | exfat | ffpfs
 ./ps5-dump-forge convert ~/Games/PPSA01234 --to ffpfsc --level 6        # zlib level 0 (store) .. 9 (smallest), default 6
-./ps5-dump-forge convert ~/Games/PPSA01234 --to pkg --kraken fast       # fast (default) | balanced | smallest | stored
+./ps5-dump-forge convert ~/Games/PPSA01234 --to pkg --kraken fast       # smallest (default; fast on the PS5) | balanced | fast | stored
 ./ps5-dump-forge convert ~/Games/PPSA01234 --to exfat --full-verify     # check every byte, not a sample
 ./ps5-dump-forge convert Game.part1.rar --to ffpkg --password-stdin     # archive source; password from stdin
+./ps5-dump-forge convert CUSA01234-update.pkg --patch-base CUSA01234.pkg --to pkg   # a PS4 update merged into its game
 ```
 
 ## Build
 
-Rust (latest stable) and Node.js:
+Rust (the release `rust-toolchain.toml` pins; rustup picks it up) and Node.js:
 
 ```sh
 cargo test --workspace --release
@@ -178,7 +191,7 @@ system.
 Big thanks to **[PhantomPtr](https://github.com/phantomptr)** for
 **[ps5upload](https://github.com/phantomptr/ps5upload)**. Its Rust engine is the reference implementation this
 project learned the PS5 formats from: the FPKG package builder and reader (PFS, PFSC, Kraken, CNT/FIH,
-PlayGo, debug license), and the exFAT and UFS2 readers. Its crates are vendored here (`vendor/`, v7.0.22).
+PlayGo, debug license), and the exFAT and UFS2 readers. Its crates are vendored here (`vendor/`, v13.1.18).
 
 Big thanks to **[drakmor](https://github.com/drakmor)**, author of
 **[ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus)**, for the mount side this tool writes for and
@@ -187,10 +200,11 @@ rules the `.exfat`/`.ffpkg` writers follow, the format guidance in SMP's README 
 which makes debug `.pkg` installs possible.
 
 Thanks again to **[drakmor](https://github.com/drakmor)** for **[ampr_emu](https://github.com/drakmor/ampr_emu)**
-(GPL-3.0-or-later), the runtime that first made LZ4 asset packs work: its 0.4.2.1 release runtime is embedded
-unmodified, with its source archive in `vendor/ampr_emu/`. **[Lazy_AMPR](https://github.com/Nazky/Lazy_AMPR)**
-by Nazky was a reference for the packing strategy (no code taken). The LZ4 library (BSD-2-Clause) that
-Forge and ampr_emu compile in, and the HDE64 notice, are in `THIRD-PARTY-NOTICES.md`.
+(GPL-3.0-or-later), the runtime that first made LZ4 asset packs work. Forge now bundles its Rust fork,
+**[ampr-emu-ng](https://github.com/quer3q/ampr-emu-ng)** (v0.5.1, with its source archive in
+`vendor/ampr-emu-ng/`), which reads both zstd and LZ4 packs. **[Lazy_AMPR](https://github.com/Nazky/Lazy_AMPR)**
+by Nazky was a reference for the packing strategy (no code taken). The licences of the LZ4 library and of
+what ampr-emu-ng compiles in are in `THIRD-PARTY-NOTICES.md`.
 
 Thanks to **[Xxcco](https://github.com/Xxcco)** for the logo.
 

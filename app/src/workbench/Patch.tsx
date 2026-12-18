@@ -120,7 +120,7 @@ export function Patch(p: ToolProps) {
         </p>
         <div className="field">
           <div className="row">
-            <span className="out-box path grow">{base ? shown(base.path) : t.pick}</span>
+            <span className="out-box path grow">{base ? shown(base.path) : <span className="muted">{t.pick}</span>}</span>
             <button type="button" className="small" onClick={() => void chooseBase()}>
               <Icon name="folder" />
               {base ? t.changeBase : messages.common.pickButton}
@@ -154,7 +154,7 @@ export function Patch(p: ToolProps) {
         <div className="field">
           <span className="label">{t.output}</span>
           <div className="row">
-            <span className="out-box path grow">{out.target ? shown(out.target) : t.outputPending}</span>
+            <span className="out-box path grow">{out.target ? shown(out.target) : <span className="muted">{t.outputPending}</span>}</span>
             <button type="button" className="small" onClick={() => void out.choose(source)}>
               <Icon name="folder" />
               {messages.common.pickButton}

@@ -102,9 +102,9 @@ fn image_digests(pkg: &mut Pkg, cnt: &Container, blocks: u64) -> Result<Vec<[u8;
 /// ends where the FIH's inner block count (`0x90`) says; the writer assumes both.
 fn image_start(reader: &crate::Reader, fih: &[u8]) -> Result<u64> {
     let image = &reader.image;
-    let blocks: Vec<u64> = image.outer_blocks(0..image.size).collect();
-    let first = blocks.first().copied();
-    let straight = (blocks.iter().zip(first.unwrap_or(0)..)).all(|(&b, k)| b == k);
+    let mut blocks = image.outer_blocks(0..image.size).peekable();
+    let first = blocks.peek().copied();
+    let straight = blocks.zip(first.unwrap_or(0)..).all(|(b, k)| b == k);
     let (Some(first), true, true) = (first, straight, image.size.is_multiple_of(B)) else {
         return Err(err(
             WRONG_BASE,

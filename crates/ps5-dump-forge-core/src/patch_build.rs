@@ -124,6 +124,19 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
             base.content_id
         ));
     }
+    // The builder takes the id from param.json, the update's check from the container.
+    let base_param = serde_json::from_slice::<serde_json::Value>(
+        (base.param_json.strip_prefix(b"\xEF\xBB\xBF")).unwrap_or(&base.param_json),
+    );
+    if let Some(id) = (base_param.ok().as_ref())
+        .and_then(|j| j.get("contentId")?.as_str())
+        .filter(|id| *id != base.content_id)
+    {
+        findings.push(format!(
+            "the base's param.json is for {id}, its container for {}",
+            base.content_id
+        ));
+    }
     let base_ok = is_version(&base.version);
     if !base_ok {
         findings.push(format!(
@@ -132,6 +145,12 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
         ));
     }
     let own_version = text("contentVersion");
+    if own.is_some() && own_version.is_none() {
+        findings.push(format!(
+            "{PARAM} names no contentVersion: give it one above the base's {}",
+            base.version
+        ));
+    }
     if let Some(v) = own_version.as_ref().filter(|v| !is_version(v)) {
         findings.push(format!(
             "the folder's contentVersion {v:?} is not AA.BBB.CCC"
@@ -181,24 +200,28 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
     let mut tree: Box<dyn SourceTree> = Box::new(tree);
     let (info, findings) = preflight::input(tree.as_mut());
     ctx.progress("scan", 1, 1);
-    // The target beside the output, then the update (at most the target's size) next to it.
+    // The target beside the output (the base's stored image kept under the changed files), then
+    // the update (at most the target's size) next to it.
     let dir = out.parent().expect("output_path gives a parent");
     let size = crate::package::size(req, tree.as_mut(), &info, dir, ctx.cancel)
         .map_err(preflight_failed)?;
+    let kept = if req.patch_rebuild { 0 } else { base.image_len };
+    let target = crate::package::room(size).saturating_add(kept);
     if let Some(free) = crate::free_space(dir)
-        && free < crate::package::room(size).saturating_add(size)
+        && free < target.saturating_add(size)
     {
         return Err(preflight_failed(vec![format!(
             "not enough space in {}: about {} MiB for the target package plus up to {} MiB for the update, {} MiB free",
             dir.display(),
-            crate::package::room(size) / MIB,
+            target / MIB,
             size / MIB,
             free / MIB
         )]));
     }
 
+    // `.part`: a killed job's leftover is listed (`finalize::stale_parts`).
     let temp = out.with_file_name(format!(
-        ".forge-{}-{}.target.pkg",
+        ".forge-{}-{}.target.part",
         std::process::id(),
         ctx.job
     ));
@@ -299,11 +322,12 @@ fn check_patched(
         v.sort();
         v
     };
-    if list(&want) != list(&got) {
+    let files = list(&want);
+    if files != list(&got) {
         bail!("the update over its base does not list the files of the package it was made from");
     }
     if full {
-        for (path, size) in list(&want) {
+        for (path, size) in files {
             let mut at = 0;
             while at < size {
                 ctx.check()?;

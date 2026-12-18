@@ -1,12 +1,11 @@
 //! In-app self-updater for macOS `.app` bundles: downloads the release `.dmg` over HTTPS,
 //! verifies it against `SHA256SUMS`, mounts it read-only, verifies the `.app` inside, swaps the
-//! running bundle atomically, and relaunches once this process exits.
+//! running bundle (two renames, the old one kept until the relaunch is set), and relaunches once
+//! this process exits.
 
 use std::ffi::OsStr;
-use std::fs::{self, OpenOptions};
-use std::io::ErrorKind;
+use std::fs;
 use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,9 +18,10 @@ const BUNDLE_ID: &str = "io.github.quer3q.ps5-dump-forge";
 const APP_NAME: &str = "PS5 Dump Forge.app";
 static NEXT_WORK_ID: AtomicU64 = AtomicU64::new(1);
 
-/// `true` when running inside a macOS `*.app/Contents/MacOS/<exe>` bundle.
-pub(crate) fn is_bundled_app() -> bool {
-    current_app_bundle().is_some()
+/// `true` when running from a `*.app/Contents/MacOS/<exe>` bundle an update could replace:
+/// not translocated, not on a mounted image, its folder writable.
+pub(crate) fn can_update() -> bool {
+    current_app_bundle().is_some_and(|b| ensure_writable(&b).is_ok())
 }
 
 fn current_app_bundle() -> Option<PathBuf> {
@@ -51,42 +51,14 @@ fn is_translocated(bundle: &Path) -> bool {
 
 fn ensure_writable(bundle: &Path) -> Result<PathBuf, String> {
     if is_translocated(bundle) {
-        return Err(
-            "Move PS5 Dump Forge.app to Applications first, then open it again to update."
-                .to_string(),
-        );
+        return Err(self_update::MOVE_FIRST.to_string());
     }
     let meta = fs::symlink_metadata(bundle)
         .map_err(|e| format!("couldn't inspect {}: {e}", bundle.display()))?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
         return Err(format!("{} is not an app bundle", bundle.display()));
     }
-    let parent = bundle
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .ok_or_else(|| format!("{} has no parent folder", bundle.display()))?;
-    let seq = NEXT_WORK_ID.fetch_add(1, Ordering::Relaxed);
-    let probe = parent.join(format!(
-        ".ps5-dump-forge.write-probe-{}-{seq}",
-        std::process::id()
-    ));
-    let _ = fs::remove_file(&probe);
-    match OpenOptions::new().write(true).create_new(true).open(&probe) {
-        Ok(file) => {
-            drop(file);
-            let _ = fs::remove_file(&probe);
-            Ok(parent.to_path_buf())
-        }
-        Err(e) if e.kind() == ErrorKind::ReadOnlyFilesystem => Err(
-            "Move PS5 Dump Forge.app to Applications first, then open it again to update."
-                .to_string(),
-        ),
-        Err(e) if e.kind() == ErrorKind::PermissionDenied => Err(format!(
-            "PS5 Dump Forge doesn't have permission to update itself in {}.",
-            parent.display()
-        )),
-        Err(e) => Err(format!("couldn't write to {}: {e}", parent.display())),
-    }
+    self_update::writable_parent(bundle)
 }
 
 struct WorkGuard {
@@ -319,7 +291,8 @@ fn stage_update(
     Ok((guard, staged))
 }
 
-fn swap_bundle(target_app: &Path, staged: &Path, guard: &mut WorkGuard) -> Result<(), String> {
+/// The backup: the old bundle, which this process still runs from.
+fn swap_bundle(target_app: &Path, staged: &Path, guard: &mut WorkGuard) -> Result<PathBuf, String> {
     let parent = target_app
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -335,32 +308,27 @@ fn swap_bundle(target_app: &Path, staged: &Path, guard: &mut WorkGuard) -> Resul
     fs::rename(target_app, &backup)
         .map_err(|e| format!("couldn't replace {}: {e}", target_app.display()))?;
     if let Err(e) = fs::rename(staged, target_app) {
-        let _ = fs::rename(&backup, target_app);
-        return Err(format!(
-            "couldn't place new app at {}: {e}",
-            target_app.display()
-        ));
+        let placing = format!("couldn't place new app at {}: {e}", target_app.display());
+        return Err(match fs::rename(&backup, target_app) {
+            Ok(()) => placing,
+            Err(back) => {
+                // Neither copy is at the app's path: keep both.
+                guard.disarm_staged();
+                format!(
+                    "{placing}; putting the old app back failed too ({back}): it is at {}",
+                    backup.display()
+                )
+            }
+        });
     }
     guard.disarm_staged();
-    let _ = fs::remove_dir_all(&backup);
     let _ = fs::File::open(parent).and_then(|d| d.sync_all());
-    Ok(())
+    Ok(backup)
 }
 
 fn spawn_relaunch(target_app: &Path) -> Result<(), String> {
-    let pid = std::process::id().to_string();
-    Command::new("/bin/sh")
-        .args([
-            "-c",
-            "i=0; while kill -0 \"$1\" 2>/dev/null && [ \"$i\" -lt 100 ]; do sleep 0.1; i=$((i+1)); done; sleep 0.2; exec /usr/bin/open \"$2\"",
-            "_",
-            &pid,
-        ])
+    self_update::after_exit("sleep 0.2; exec /usr/bin/open \"$2\"")
         .arg(target_app)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("updated, but couldn't restart PS5 Dump Forge: {e}"))
@@ -386,18 +354,25 @@ pub(crate) fn install(app: &AppHandle, state: &AppState, version: &str) -> Resul
         || self_update::emit_installing(app),
     )?;
 
-    self_update::lock_for_swap(state)?;
+    let mut swapping = self_update::lock_for_swap(state)?;
 
-    if let Err(e) = swap_bundle(&target_app, &staged, &mut guard) {
-        self_update::unlock(state);
-        return Err(e);
-    }
+    let backup = match swap_bundle(&target_app, &staged, &mut guard) {
+        Ok(backup) => backup,
+        Err(e) => {
+            *swapping = false;
+            return Err(e);
+        }
+    };
     drop(guard);
 
+    // shortcut: a failed relaunch leaves the hidden backup, so the running app keeps its files;
+    // put the old bundle back here if `sh` ever fails to start.
     if let Err(e) = spawn_relaunch(&target_app) {
-        self_update::unlock(state);
+        *swapping = false;
         return Err(e);
     }
+    let _ = fs::remove_dir_all(&backup);
+    drop(swapping);
     app.exit(0);
     Ok(())
 }
@@ -577,7 +552,8 @@ mod tests {
         assert!(installing);
         assert_eq!(seen.first(), Some(&(0, Some(dmg_len))));
         assert_eq!(seen.last(), Some(&(dmg_len, Some(dmg_len))));
-        swap_bundle(&installed, &staged, &mut guard).unwrap();
+        let backup = swap_bundle(&installed, &staged, &mut guard).unwrap();
+        fs::remove_dir_all(backup).unwrap();
         drop(guard);
 
         assert_eq!(

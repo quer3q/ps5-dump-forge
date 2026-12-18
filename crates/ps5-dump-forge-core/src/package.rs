@@ -257,7 +257,7 @@ fn key_file(
     Ok(Some(tree.read(&path)?))
 }
 
-fn hex(key: [u8; 16]) -> String {
+pub(crate) fn hex(key: [u8; 16]) -> String {
     key.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -287,7 +287,8 @@ pub(crate) fn entitlements_key(
         return Ok(None);
     };
     let text = String::from_utf8_lossy(&b);
-    let Some(line) = (text.lines())
+    // A BOM would hide the first line's label.
+    let Some(line) = (text.trim_start_matches('\u{feff}').lines())
         .find(|l| (l.split_whitespace().next()).is_some_and(|w| w.eq_ignore_ascii_case(label)))
     else {
         return Ok(None);

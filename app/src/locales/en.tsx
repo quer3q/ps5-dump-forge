@@ -923,7 +923,7 @@ const en = {
     confirm: "Install",
     installPkg: "Install pkg",
     installPkgOn: (device: string) => `Install a package on ${device}`,
-    pickTitle: "Choose a package to install",
+    pickTitle: "Choose packages to install",
     // Install.tsx
     showList: (n: number) => `Show the ${num(n)} ${plural(n, { one: "package", other: "packages" })}`,
     titleMany: (n: number, device?: string) =>
@@ -1057,6 +1057,7 @@ const en = {
     notPkg: "Make patch needs the game's base package: pick a .pkg.",
     isPatch: "This package is itself a patch; the base is the game's own .pkg.",
     isDlc: "This package is additional content, not a game.",
+    isPs4: "A PS4 package can't be a base: Make patch is for PS5 games.",
     onDevice: "The base must be on this device.",
     heading: "Changes",
     lead: "A folder laid out like the game, holding only the files to change or add.",
@@ -1291,7 +1292,7 @@ const en = {
     hold: "Hold queue",
     start: "Start queue",
     heldNote: "Queue held: new jobs wait until you start it.",
-    filters: { all: "All", running: "Running", failed: "Failed", done: "Done" },
+    filters: { all: "All", running: "Active", failed: "Failed", done: "Done" },
     filterLabel: "Show",
     noneShown: "No jobs match this filter.",
   },

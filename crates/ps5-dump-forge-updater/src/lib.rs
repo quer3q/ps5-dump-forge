@@ -292,7 +292,9 @@ const MAX_JSON: u64 = 4 << 20;
 const MAX_CLI: u64 = 64 << 20;
 const MAX_APP: u64 = 256 << 20;
 const CLI_TIME: Duration = Duration::from_secs(120);
-const APP_TIME: Duration = Duration::from_secs(300);
+// The app download has no total cap (a slow line is fine): a stalled read ends it.
+const APP_CONNECT: Duration = Duration::from_secs(30);
+const APP_STALL: Duration = Duration::from_secs(60);
 
 /// This build's CLI release asset (`{v}` the version); `None` where no release carries one.
 pub fn cli_asset() -> Option<&'static str> {
@@ -458,7 +460,10 @@ pub fn download_asset_to_file_from_with_progress(
     let (name, listed, url) = prepare_release_asset(base, version, asset)?;
     let why = format!("couldn't download {name}");
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(APP_TIME))
+        .timeout_resolve(Some(APP_CONNECT))
+        .timeout_connect(Some(APP_CONNECT))
+        .timeout_per_read(Some(APP_STALL))
+        .timeout_per_write(Some(APP_STALL))
         .https_only(url.starts_with("https://"))
         .http_status_as_error(false)
         .build()

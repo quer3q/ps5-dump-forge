@@ -1,4 +1,4 @@
-// The Install screen: packages collected from Storage, the File explorer, Transfer and Connect,
+// The Install screen: packages collected from the File explorer, Transfer and Connect,
 // installed after one approval (here on the PS5, else on a paired online PS5 over FLINK).
 
 import { useEffect, useRef, useState } from "react";
@@ -75,7 +75,7 @@ export function Install(props: { dispatch: (a: Action) => void; onQueue: () => v
     run(async () => {
       setLine(null);
       const paths = await pickFiles({ directory: false, title: t.pickTitle, extensions: ["pkg"] }).catch(() => null);
-      // ponytail: a picked file shows its name only; facts come from the scan or the explorer's row.
+      // ponytail: a picked file shows its name only; a queued one shows what its sender knew.
       if (paths?.length) addInstall(paths.map((path) => ({ path })));
     });
 
@@ -203,7 +203,7 @@ export function Install(props: { dispatch: (a: Action) => void; onQueue: () => v
             onClick={() => platform !== null && !reason && void install()}
           >
             <Icon name="download" />
-            {t.installN(items.length)}
+            {items.length ? t.installN(items.length) : t.install}
           </button>
         </div>
         <CopyStatus line={line} onQueue={props.onQueue} />

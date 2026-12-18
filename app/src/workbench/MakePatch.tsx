@@ -12,12 +12,13 @@ import { Icon } from "../icons";
 import { ClosingCard, readRequest, ToolEmpty, ToolHeader, useToolJob, type ToolProps } from "./parts";
 
 // The wbMakePatch key refusing a base, undefined when it can be patched.
-export function makePatchRefusal(source: string | null, ins: Inspection | null): "onDevice" | "notPkg" | "isPatch" | "isDlc" | undefined {
+export function makePatchRefusal(source: string | null, ins: Inspection | null): "onDevice" | "notPkg" | "isPatch" | "isDlc" | "isPs4" | undefined {
   if (!source) return undefined;
   if (isNetwork(source)) return "onDevice";
   if (!/\.pkg$/i.test(source)) return "notPkg";
   if (ins?.patch) return "isPatch";
   if (ins?.additional_content) return "isDlc";
+  if (ins?.ps4_kind) return "isPs4";
   return undefined;
 }
 
@@ -27,7 +28,7 @@ export function MakePatch(p: ToolProps) {
   const bm = messages.build;
   const shown = usePeerPath();
   const { source, ins } = p;
-  const [changes, setChanges] = useState<string | null>(null);
+  const [changes, setChanges] = useState<{ base: string; path: string } | null>(null);
   const [dirPicked, setDirPicked] = useState<{ base: string; dir: string } | null>(null);
   const [level, setLevel] = useState<KrakenLevel | null>(null);
   const run = useToolJob(p.dispatch, () => {});
@@ -65,13 +66,14 @@ export function MakePatch(p: ToolProps) {
   const chooseChanges = async () => {
     const path = await pick({ directory: true, title: t.pickTitle, start: dirname(source) });
     if (path === null) return;
-    setChanges(path);
+    setChanges({ base: source, path });
   };
   const chooseDir = async () => {
     const d = await pick({ directory: true, title: t.pickOutput, start: dir });
     if (d !== null) setDirPicked({ base: source, dir: d });
   };
-  const reason = changes ? undefined : t.pickFirst;
+  const changesDir = changes?.base === source ? changes.path : null;
+  const reason = changesDir ? undefined : t.pickFirst;
   const title = (ins && (gameTitle(ins.title_names, ins.title_name) ?? ins.title_id)) || basename(source);
   const lines: SummaryLine[] = [
     { text: t.sumBase(title, ins?.version ?? "") },
@@ -79,7 +81,7 @@ export function MakePatch(p: ToolProps) {
     { text: bm.output(basename(target), shown(dir)) },
   ];
   const make = () =>
-    run.start(readRequest(changes!, null, { format: "pkg", output: target, patch_base: source, kraken_level: level0 }));
+    run.start(readRequest(changesDir!, null, { format: "pkg", output: target, patch_base: source, kraken_level: level0 }));
   return (
     <>
       {header}
@@ -93,10 +95,10 @@ export function MakePatch(p: ToolProps) {
         </p>
         <div className="field">
           <div className="row">
-            <span className="out-box path grow">{changes ? shown(changes) : t.pick}</span>
+            <span className="out-box path grow">{changesDir ? shown(changesDir) : <span className="muted">{t.pick}</span>}</span>
             <button type="button" className="small" onClick={() => void chooseChanges()}>
               <Icon name="folder" />
-              {changes ? t.change : messages.common.pickButton}
+              {changesDir ? t.change : messages.common.pickButton}
             </button>
           </div>
         </div>

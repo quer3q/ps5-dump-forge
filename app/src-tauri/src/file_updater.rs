@@ -3,10 +3,8 @@
 // Built under `test` on any unix too, so its tests run on a Mac.
 #![cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 
-use std::fs::{self, OpenOptions};
-use std::io::ErrorKind;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use tauri::AppHandle;
 
@@ -27,28 +25,30 @@ pub(crate) fn target() -> Option<PathBuf> {
     }
 }
 
-/// The folder the update is staged and swapped in; refused when it can't be written.
-fn ensure_writable(target: &Path) -> Result<PathBuf, String> {
-    let parent = target
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .ok_or_else(|| format!("{} has no parent folder", target.display()))?;
-    let probe = parent.join(format!(
-        ".ps5-dump-forge.write-probe-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_file(&probe);
-    match OpenOptions::new().write(true).create_new(true).open(&probe) {
-        Ok(file) => {
-            drop(file);
-            let _ = fs::remove_file(&probe);
-            Ok(parent.to_path_buf())
+/// False where an update would be refused (Program Files): the browser download stays.
+pub(crate) fn can_update() -> bool {
+    target().is_some_and(|t| self_update::writable_parent(&t).is_ok())
+}
+
+/// Removes the downloads an update that never finished left beside the app.
+pub(crate) fn sweep() {
+    let Some(target) = target() else { return };
+    let (Some(dir), Some(name)) = (target.parent(), target.file_name()) else {
+        return;
+    };
+    let prefix = format!(".{}.update-", name.to_string_lossy());
+    // A running download writes at least every minute (the stall timeout): an hour-old one is dead.
+    let stale = |e: &fs::DirEntry| {
+        (e.metadata().and_then(|m| m.modified()).ok())
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age.as_secs() > 3600)
+    };
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let found = entry.file_name();
+        let found = found.to_string_lossy();
+        if found.starts_with(&prefix) && found.ends_with(".tmp") && stale(&entry) {
+            let _ = fs::remove_file(entry.path());
         }
-        Err(e) if e.kind() == ErrorKind::PermissionDenied => Err(format!(
-            "PS5 Dump Forge doesn't have permission to update itself in {}.",
-            parent.display()
-        )),
-        Err(e) => Err(format!("couldn't write to {}: {e}", parent.display())),
     }
 }
 
@@ -57,7 +57,7 @@ pub(crate) fn install(app: &AppHandle, state: &AppState, version: &str) -> Resul
     let target = target().ok_or_else(|| {
         "PS5 Dump Forge can only update itself from its Windows app or Linux AppImage.".to_string()
     })?;
-    let dir = ensure_writable(&target)?;
+    let dir = self_update::writable_parent(&target)?;
     let name = target.file_name().unwrap_or_default().to_string_lossy();
     let tmp = dir.join(format!(".{name}.update-{}.tmp", std::process::id()));
     let _ = fs::remove_file(&tmp);
@@ -72,68 +72,66 @@ pub(crate) fn install(app: &AppHandle, state: &AppState, version: &str) -> Resul
     )
     .map_err(|e| e.to_string())?;
     self_update::emit_installing(app);
-    let staged = make_runnable(&tmp).map_err(|e| format!("couldn't prepare the update: {e}"));
-    let locked = staged.and_then(|()| self_update::lock_for_swap(state));
-    if let Err(e) = locked {
-        let _ = fs::remove_file(&tmp);
-        return Err(e);
-    }
+    let staged =
+        make_runnable(&tmp, &target).map_err(|e| format!("couldn't prepare the update: {e}"));
+    let mut swapping = match staged.and_then(|()| self_update::lock_for_swap(state)) {
+        Ok(guard) => guard,
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+    };
     if let Err(e) = ps5_dump_forge_updater::put_in_place(&tmp, &target) {
         let _ = fs::remove_file(&tmp);
-        self_update::unlock(state);
+        *swapping = false;
         return Err(format!("couldn't replace {}: {e}", target.display()));
     }
     #[cfg(unix)]
     let _ = fs::File::open(&dir).and_then(|d| d.sync_all());
     if let Err(e) = relaunch(&target) {
-        self_update::unlock(state);
+        *swapping = false;
         return Err(format!("updated, but couldn't restart PS5 Dump Forge: {e}"));
     }
+    drop(swapping);
     app.exit(0);
     Ok(())
 }
 
-/// The download is created 0600; the AppImage must run.
-fn make_runnable(file: &Path) -> std::io::Result<()> {
+/// The download is created 0600: it takes the mode of the AppImage it replaces.
+fn make_runnable(file: &Path, target: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
-    fs::set_permissions(file, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    fs::set_permissions(file, fs::metadata(target)?.permissions())?;
     #[cfg(not(unix))]
-    let _ = file;
+    let _ = (file, target);
     Ok(())
 }
 
-/// Starts `target` once this process has exited: it holds Connect's ports 9883 and 8094.
+/// Starts `target` once this process has exited.
 #[cfg(not(windows))]
 fn relaunch(target: &Path) -> std::io::Result<()> {
-    use std::os::unix::process::CommandExt;
     let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
-    let mut cmd = Command::new("/bin/sh");
-    cmd.args([
-        "-c",
-        "i=0; while kill -0 \"$1\" 2>/dev/null && [ \"$i\" -lt 100 ]; do sleep 0.1; i=$((i+1)); done; exec \"$2\"",
-        "_",
-        &std::process::id().to_string(),
-    ])
-    .arg(target);
+    let mut cmd = self_update::after_exit("exec \"$2\"");
+    cmd.arg(target);
     for (name, value) in env_changes(std::env::vars_os(), appdir.as_deref()) {
         match value {
             Some(v) => cmd.env(name, v),
             None => cmd.env_remove(name),
         };
     }
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .map(|_| ())
+    cmd.spawn().map(|_| ())
 }
 
 #[cfg(windows)]
 fn relaunch(target: &Path) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    // Absolute: a bare name is looked up in the app's own folder first.
+    let powershell = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .ok_or_else(|| std::io::Error::other("SystemRoot is not set"))?
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
     // The path goes through the environment, never into the script text.
-    Command::new("powershell")
+    Command::new(powershell)
         .args([
             "-NoProfile",
             "-NonInteractive",

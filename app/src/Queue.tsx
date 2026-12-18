@@ -76,7 +76,10 @@ export function Queue(props: { jobs: Job[]; dispatch: (a: Action) => void }) {
           <button
             type="button"
             className={held ? "small primary" : "small"}
-            onClick={() => void api.queueHold(!held).catch((e) => setError(errorText(e)))}
+            onClick={() => {
+              setError(null);
+              void api.queueHold(!held).catch((e) => setError(errorText(e)));
+            }}
           >
             <Icon name={held ? "play" : "pause"} />
             {held ? S.start : S.hold}
@@ -122,7 +125,7 @@ export function Queue(props: { jobs: Job[]; dispatch: (a: Action) => void }) {
           })}
         </div>
         )}
-        {held && <p className="muted queue-held">{S.heldNote}</p>}
+        {held && <p className="muted queue-held" role="status">{S.heldNote}</p>}
         {error && (
           <p className="bad" role="alert">
             {error}

@@ -927,7 +927,7 @@ const es: Messages = {
     confirm: "Instalar",
     installPkg: "Instalar pkg",
     installPkgOn: (device) => `Instalar un paquete en ${device}`,
-    pickTitle: "Elige un paquete para instalar",
+    pickTitle: "Elige paquetes para instalar",
     // Install.tsx
     showList: (n: number) => `Mostrar ${PKGS(n)}`,
     titleMany: (n: number, device?: string) =>
@@ -1058,6 +1058,7 @@ const es: Messages = {
     notPkg: "Crear parche necesita el paquete base del juego: elige un .pkg.",
     isPatch: "Ese paquete es en sí un parche; la base es el .pkg del propio juego.",
     isDlc: "Ese paquete es contenido adicional, no un juego.",
+    isPs4: "Un paquete de PS4 no puede ser la base: Crear parche es para juegos de PS5.",
     onDevice: "La base debe estar en este dispositivo.",
     heading: "Cambios",
     lead: "Una carpeta con la estructura del juego que contenga solo los archivos que cambian o se añaden.",
@@ -1292,7 +1293,7 @@ const es: Messages = {
     hold: "Retener la cola",
     start: "Iniciar la cola",
     heldNote: "Cola retenida: los trabajos nuevos esperan hasta que la inicies.",
-    filters: { all: "Todas", running: "En curso", failed: "Fallidas", done: "Terminadas" },
+    filters: { all: "Todas", running: "Activas", failed: "Fallidas", done: "Terminadas" },
     filterLabel: "Mostrar",
     noneShown: "Ninguna tarea coincide con este filtro.",
   },

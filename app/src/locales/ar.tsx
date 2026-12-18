@@ -1020,7 +1020,7 @@ const ar: Messages = {
     confirm: "تثبيت",
     installPkg: "تثبيت pkg",
     installPkgOn: (device) => `تثبيت حزمة على ${iso(device)}`,
-    pickTitle: "اختر حزمة لتثبيتها",
+    pickTitle: "اختر الحزم لتثبيتها",
     // Install.tsx
     showList: (n: number) => `عرض ${INST_PKGS(n)}`,
     titleMany: (n: number, device?: string) =>
@@ -1151,6 +1151,7 @@ const ar: Messages = {
     notPkg: `إنشاء التصحيح يحتاج إلى الحزمة الأساسية للعبة: اختر ${iso(".pkg")}.`,
     isPatch: `هذه الحزمة هي نفسها تصحيح؛ والأساس هو ${iso(".pkg")} الخاص باللعبة نفسها.`,
     isDlc: "هذه الحزمة محتوى إضافي، وليست لعبة.",
+    isPs4: "حزمة PS4 لا تصلح أساسًا: إنشاء التصحيح مخصص لألعاب PS5.",
     onDevice: "يجب أن تكون الحزمة الأساسية على هذا الجهاز.",
     heading: "التغييرات",
     lead: "مجلد مرتّب مثل اللعبة، ويحتوي فقط على الملفات المراد تغييرها أو إضافتها.",
@@ -1380,7 +1381,7 @@ const ar: Messages = {
     hold: "تعليق الطابور",
     start: "بدء الطابور",
     heldNote: "الطابور معلّق: تنتظر المهام الجديدة حتى تبدأ الطابور.",
-    filters: { all: "الكل", running: "قيد التشغيل", failed: "فشلت", done: "اكتملت" },
+    filters: { all: "الكل", running: "نشطة", failed: "فشلت", done: "اكتملت" },
     filterLabel: "عرض",
     noneShown: "لا توجد مهام تطابق هذا المرشّح.",
   },

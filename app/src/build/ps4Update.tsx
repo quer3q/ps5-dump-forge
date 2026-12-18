@@ -37,7 +37,7 @@ function Body({ ctx, state, set }: { ctx: BuildCtx; state: State; set: (p: Parti
   return (
     <div className="field">
       <div className="row">
-        <span className="out-box path grow">{state.update ?? t.ps4UpdateNone}</span>
+        <span className="out-box path grow">{state.update ?? <span className="muted">{t.ps4UpdateNone}</span>}</span>
         <button type="button" className="small" onClick={() => void choose()}>
           <Icon name="folder" />
           {state.update ? m.wbPatch.changeBase : m.common.pickButton}
@@ -68,7 +68,7 @@ export const ps4UpdateStep = defineStep<State>({
     if (!s.update) return [];
     if (isNetwork(s.update)) return [m.wbPatch.onDevice];
     if (s.error) return [s.error];
-    if (!s.info) return [];
+    if (!s.info) return [m.wbCheck.running];
     if (s.info.ps4_kind !== "patch") return [m.build.ps4UpdateNotUpdate];
     if (s.info.title_id !== c.ins!.title_id) return [m.wbPatch.otherGame(s.info.title_id ?? "", c.ins!.title_id ?? "")];
     return [];
