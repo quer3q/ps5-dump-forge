@@ -5,8 +5,8 @@
 import { dotted, num } from "../i18n";
 import type { Messages } from "./en";
 
-/** A flat image holds the game's files as they are: about as large as the game. */
-const FLAT = "게임 크기와 같음";
+const PKGS = (n: number) => `패키지 ${num(n)}개`;
+
 
 const ko: Messages = {
   // App.tsx
@@ -19,7 +19,6 @@ const ko: Messages = {
     connect: "연결",
     disconnected: "연결 안 됨",
     connected: (n: number) => `기기 ${num(n)}대`,
-    about: "정보",
     offline: "오프라인, 다시 시도 중…",
     stop: "중지",
     stillRunning: (n) => (n === 1 ? "작업이 아직 실행 중입니다" : `작업 ${num(n)}개가 아직 실행 중입니다`),
@@ -67,7 +66,6 @@ const ko: Messages = {
           ? `fakelib/에서 백포트 라이브러리 ${num(libs)}개를 제외합니다. 에뮬레이터(${emulators.join(", ")})와 다른 홈브루 라이브러리는 유지됩니다.`
           : `fakelib/에서 백포트 라이브러리 ${num(libs)}개를 제외합니다. 에뮬레이터(${emulators.join(", ")})는 유지됩니다.`,
     cantRemove: (why) => `백포트를 제거할 수 없습니다: ${why}`,
-    compare: "형식 비교",
     build: "빌드",
     likelyFail: (fmt) => (
       <>
@@ -83,39 +81,6 @@ const ko: Messages = {
   },
   // Formats.tsx
   formats: {
-    rating: { good: "좋음", ok: "절충", bad: "단점" },
-    columns: ["콘솔 속도", "디스크 사용량"],
-    rows: {
-      pkg: {
-        tagline: "펌웨어가 허용한다면 최선",
-        cells: ["네이티브, 최고 속도", "게임에 따라 30–60% 작음"],
-      },
-      zstd: { tagline: "ampr-emu-ng 사용", cells: ["더 빠른 로딩", "게임 크기를 최대 절반으로"] },
-      lz4: {
-        tagline: "ampr-emu-ng 사용",
-        cells: ["로딩 30–40% 빠름(업스트림 수치)", "게임 크기의 약 절반(업스트림 수치)"],
-      },
-      ffpkg: { tagline: "ShadowMountPlus에 권장", cells: ["이미지 최고 속도", FLAT] },
-      exfat: { tagline: "호환성", cells: ["이미지 최고 속도", FLAT] },
-      ffpfs: { tagline: "비압축 PFS", cells: ["이미지 최고 속도", FLAT] },
-      ffpfsc: {
-        tagline: "가장 작음",
-        cells: ["150–250 MB/s, 끊김이 있을 수 있음", "압축 수준에 따라 다름, 보통 30–60% 작음"],
-      },
-      folder: { tagline: "일반 게임 파일", cells: ["드라이브 최고 속도", FLAT] },
-    },
-    compare: "형식 비교",
-    compareLabel: "형식 비교",
-    format: "형식",
-    credits: "크레딧",
-    upstream: (app: string) =>
-      `업스트림 수치: ampr_emu와 Lazy_AMPR 개발자가 보고한 값이며 ${app}에서 측정한 값이 아닙니다. 게임에 따라 달라집니다.`,
-    bundled: "drakmor의 ampr_emu(GPL-3.0)는 ampr-emu-ng가 포크한 원본입니다. Forge는 더 이상 이를 번들하지 않으며, ‘설정’에서 유지하도록 하지 않는 한 게임의 ampr_emu를 ampr-emu-ng로 교체합니다. 소스 코드:",
-    lazy: "패킹 전략은 Nazky의 Lazy_AMPR를 기반으로 합니다:",
-    ng: "ZSTD 및 LZ4 팩은 수정 없이 번들된 유일한 AMPR 런타임인 ampr-emu-ng(GPL-3.0-or-later)에서 실행됩니다. 소스:",
-    logo: "로고는 Xxcco가 만들었습니다:",
-    unrar:
-      ".rar 파일은 함께 제공되는 UnRAR 라이브러리(Alexander Roshal 제작)로 읽습니다(압축 해제만, UnRAR 라이선스 적용).",
     language: "언어",
     system: "시스템",
     notifications: "작업이 끝나면 알림 표시",
@@ -335,6 +300,7 @@ const ko: Messages = {
     failed: "실패",
     cancelling: "취소 중…",
     queued: "대기 중",
+    held: "보류됨",
     dismiss: "닫기",
     retry: "다시 시도",
     retrying: "시작 중",
@@ -371,23 +337,16 @@ const ko: Messages = {
   // Storage text shared by Files.tsx, Packages.tsx, Edit.tsx and common.tsx (FreeSpace)
   library: {
     cantDelete: "삭제할 수 없습니다:",
-    deleted: (path) => `삭제됨: ${path}`,
     storageTip: "콘솔 내부 저장소(/data) 여유 공간",
     free: (free, total) => (
       <>
         {total} 중 <b>{free}</b> 사용 가능
       </>
     ),
-    cards: "카드 보기",
-    list: "목록 보기",
-    remove: (n) => `${n} 삭제`,
     deleting: (n) => `${n} 삭제 중`,
-    showAs: "보기 방식",
   },
-  // Storage.tsx, Files.tsx: the Storage tab (File explorer | Package installer)
+  // Storage.tsx, Files.tsx: the Storage tab (File explorer)
   storage: {
-    views: "저장소 보기",
-    files: "파일 탐색기",
     title: "파일 탐색기",
     roots: "드라이브",
     location: "위치",
@@ -574,6 +533,7 @@ const ko: Messages = {
     size: "크기",
     files: (n) => `파일 ${num(n)}개`,
     contentId: "콘텐츠 ID",
+    entitlementKey: "엔타이틀먼트 키",
     noAmpr: "eboot.bin이 libSceAmpr를 가져오지 않음",
     traceRuntime: "이전 LZ4 트레이스 런타임",
     noRuntime: "런타임 없음",
@@ -898,22 +858,12 @@ const ko: Messages = {
     helpInstallTitle: "클릭 한 번으로 PS5에 Dump Forge 설치",
     helpInstallText: "Dump Forge 설치 카드로 콘솔에 페이로드를 보내세요. GitHub에서 맞는 버전(또는 최신 버전)을 내려받아 실행합니다.",
   },
-  // Packages.tsx (Storage's Package installer), InstallDialog.tsx, Files.tsx and Connect.tsx's Install pkg
+  // Install.tsx, InstallDialog.tsx, Files.tsx and Connect.tsx's Install pkg
   install: {
-    view: "패키지 설치",
-    packages: "패키지",
-    refresh: "새로 고침",
-    scanning: "패키지를 찾는 중",
-    none: "이 콘솔에서 패키지를 찾지 못했습니다.",
-    noneHint: "콘솔 저장 공간이나 USB 드라이브에 .pkg 파일을 복사한 다음 새로 고침을 누르세요.",
-    truncated: "목록이 완전하지 않을 수 있음",
-    limits: "검색이 한도 중 하나에 걸려 멈췄습니다. 일부 패키지가 빠져 있을 수 있습니다.",
-    cantScan: "검색할 수 없습니다:",
     cantInstall: "설치할 수 없습니다:",
     content: { game: "게임", patch: "패치", additional_content: "추가 콘텐츠", unknown: "알 수 없음" },
     install: "설치",
     installName: (name) => `${name} 설치`,
-    started: (name: string) => `${name}을(를) 설치하는 중입니다. 작업은 ‘대기열’에 있습니다.`,
     tag: "설치",
     title: "이 패키지를 설치할까요?",
     titleOn: (device) => `이 패키지를 ${device}에 설치할까요?`,
@@ -929,7 +879,27 @@ const ko: Messages = {
     installPkg: "pkg 설치",
     installPkgOn: (device) => `${device}에 패키지 설치`,
     pickTitle: "설치할 패키지 선택",
-    sent: (device: string) => `${device}에서 패키지를 설치하는 중입니다. 작업은 ‘대기열’에 있습니다.`,
+    // Install.tsx
+    showList: (n: number) => `${PKGS(n)} 보기`,
+    titleMany: (n: number, device?: string) =>
+      device ? `${device}에 ${PKGS(n)}를 설치할까요?` : `${PKGS(n)}를 설치할까요?`,
+    total: "전체 크기",
+    screen: "설치",
+    add: "패키지 추가",
+    clear: "비우기",
+    queued: "설치할 패키지",
+    emptyTitle: "목록에 패키지가 없습니다",
+    emptyHint: "‘저장소’ 또는 ‘전송’에서 패키지의 설치를 누르거나 여기에서 패키지를 추가하세요.",
+    remove: (name: string) => `목록에서 ${name} 제거`,
+    installN: (n: number) => `${PKGS(n)} 설치`,
+    installOn: "설치할 곳",
+    noPs5: "온라인인 페어링된 PS5가 없습니다. ‘연결’을 열어 페어링하거나 깨우세요.",
+    openConnect: "‘연결’ 열기",
+    needPackages: "먼저 패키지를 추가하세요.",
+    offline: (device: string) => `${device}이(가) 오프라인입니다. 깨우거나 다른 PS5를 선택하세요.`,
+    startedMany: (n: number, device?: string) =>
+      device ? `${device}에서 ${PKGS(n)}를 설치하는 중입니다. 작업은 ‘대기열’에 있습니다.` : `${PKGS(n)}를 설치하는 중입니다. 작업은 ‘대기열’에 있습니다.`,
+    failedSome: (n: number) => `${PKGS(n)}를 시작하지 못했습니다:`,
   },
   // Build's and Edit's Restore metadata online switch (build/options.tsx, Edit.tsx)
   metadata: {
@@ -1246,6 +1216,7 @@ const ko: Messages = {
     settings: "설정",
     queue: "대기열",
     transfer: "전송",
+    install: "설치",
     collapse: "메뉴 접기",
     expand: "메뉴 펼치기",
   },
@@ -1264,6 +1235,9 @@ const ko: Messages = {
     retryFailed: (n: number): string => (n > 0 ? `실패한 작업 다시 시도(${num(n)})` : "실패한 작업 다시 시도"),
     retrying: (i: number, n: number) => `다시 시도하는 중: ${num(n)}개 중 ${num(i)}번째`,
     clearFinished: "끝난 작업 지우기",
+    hold: "대기열 보류",
+    start: "대기열 시작",
+    heldNote: "대기열이 보류 중입니다. 새 작업은 대기열을 시작할 때까지 기다립니다.",
     filters: { all: "전체", running: "실행 중", failed: "실패", done: "완료" },
     filterLabel: "표시",
     noneShown: "이 필터에 맞는 작업이 없습니다.",

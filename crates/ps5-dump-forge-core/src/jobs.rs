@@ -41,6 +41,8 @@ struct State {
     /// What each unfinished job reads or writes, which [`Inner::delete_path`] leaves alone.
     paths: HashMap<JobId, Vec<PathBuf>>,
     threads: Vec<JoinHandle<()>>,
+    /// The queue is held: no waiting job is admitted (a running one goes on). Memory only.
+    held: bool,
 }
 
 impl Inner {
@@ -57,6 +59,15 @@ impl Inner {
 
     pub(crate) fn set_external_busy(&self, busy: Busy) {
         *self.busy.lock().unwrap_or_else(|e| e.into_inner()) = Some(busy);
+    }
+
+    pub(crate) fn set_held(&self, held: bool) {
+        self.state().held = held;
+        self.turn.notify_all();
+    }
+
+    pub(crate) fn held(&self) -> bool {
+        self.state().held
     }
 
     pub(crate) fn set_protected(&self, protected: Protected) {
@@ -565,7 +576,7 @@ impl Inner {
             } else {
                 &state.queue
             };
-            if queue.front() == Some(&job) {
+            if queue.front() == Some(&job) && !state.held {
                 return Ok(());
             }
             state = self.turn.wait(state).unwrap_or_else(|e| e.into_inner());
@@ -810,6 +821,35 @@ impl<'a> Ctx<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn held_queue_admits_nobody_until_started() {
+        let inner = Inner::new(Box::new(|_| {}));
+        inner.state().queue.extend([1, 2, 3]);
+        inner.set_held(true);
+        let cancel = |_| Arc::new(AtomicBool::new(false));
+        let (c1, c2, c3) = (cancel(1), cancel(2), cancel(3));
+        let spawn = |job, c: &Arc<AtomicBool>| {
+            let (i, c) = (inner.clone(), c.clone());
+            std::thread::spawn(move || i.wait_turn(job, false, &c))
+        };
+        let (first, second, third) = (spawn(1, &c1), spawn(2, &c2), spawn(3, &c3));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!first.is_finished() && !second.is_finished());
+        // Cancelled while held, a waiter behind the front and then the front itself: both end cancelled.
+        c3.store(true, Ordering::Relaxed);
+        c1.store(true, Ordering::Relaxed);
+        inner.turn.notify_all();
+        for h in [third, first] {
+            assert_eq!(h.join().unwrap().unwrap_err().to_string(), "cancelled");
+        }
+        // The cancelled jobs leave the queue as a real job's guard does; the next one waits for the start.
+        drop((Leave(&inner, 1), Leave(&inner, 3)));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!second.is_finished());
+        inner.set_held(false);
+        second.join().unwrap().unwrap();
+    }
 
     #[test]
     fn uses_is_the_delete_guard() {

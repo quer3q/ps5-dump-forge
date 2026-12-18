@@ -304,6 +304,10 @@ pub struct ConvertRequest {
     /// the folders of the DLC `dlc::package` packages).
     #[serde(default)]
     pub strip_dlc_emu: bool,
+    /// For an FPKG of additional content: its entitlement key, 32 hex digits, written into the
+    /// licence.
+    #[serde(default)]
+    pub entitlement_key: Option<String>,
     /// For an archive source that needs one. Never serialized.
     #[serde(default, skip_serializing)]
     pub archive_password: Option<ArchivePassword>,
@@ -622,6 +626,16 @@ impl Jobs {
         self.inner.set_external_busy(busy);
     }
 
+    /// Holds the queue (or starts it): while held, started jobs wait; running ones go on. Memory only.
+    pub fn set_held(&self, held: bool) {
+        self.inner.set_held(held);
+    }
+
+    /// Whether the queue is held ([`Jobs::set_held`]).
+    pub fn held(&self) -> bool {
+        self.inner.held()
+    }
+
     /// Sets what replacing never touches, as `protected` is for [`Jobs::delete_path`].
     pub fn set_protected(&self, protected: Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>) {
         self.inner.set_protected(protected);
@@ -704,6 +718,9 @@ pub struct Inspection {
     /// A PS4 game, update or add-on (`game|patch|addon`); `None` for a PS5 one.
     #[serde(default)]
     pub ps4_kind: Option<ps5upload_fpkg::ps4_pkg::Ps4Kind>,
+    /// An additional-content `.pkg`'s entitlement key, 32 lowercase hex, from its `license.info`.
+    #[serde(default)]
+    pub entitlement_key: Option<String>,
     /// Plain ELF executables, not fake-signed SELF; a conversion signs them.
     pub unsigned: Vec<String>,
 }

@@ -219,6 +219,87 @@ fn synced_build<T>(built: ps5upload_fpkg::Result<T>, synced: io::Result<()>) -> 
     })
 }
 
+/// The 16 bytes of 32 hex digits.
+pub(crate) fn entitlement_key(hex: &str) -> Option<[u8; 16]> {
+    // from_str_radix alone takes a `+` sign.
+    if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut key = [0u8; 16];
+    for (b, pair) in key.iter_mut().zip(hex.as_bytes().chunks(2)) {
+        *b = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(key)
+}
+
+pub(crate) const KEY_DAT: &str = "entitlement_key.dat";
+const ENTITLEMENTS: &str = "entitlements.txt";
+
+/// `dir`'s file `name` read whole (`dir` ends in `/` or is empty); `None` when there is none.
+fn key_file(
+    tree: &mut dyn SourceTree,
+    dir: &str,
+    name: &str,
+    max: u64,
+) -> anyhow::Result<Option<Vec<u8>>> {
+    let path = format!("{dir}{name}");
+    let Some(f) = tree
+        .files()
+        .iter()
+        .find(|f| f.path.eq_ignore_ascii_case(&path))
+    else {
+        return Ok(None);
+    };
+    let (path, size) = (f.path.clone(), f.size);
+    if size > max {
+        bail!("{path} is over {max} bytes");
+    }
+    Ok(Some(tree.read(&path)?))
+}
+
+fn hex(key: [u8; 16]) -> String {
+    key.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The key of a dumper's `entitlement_key.dat` in `dir` of the tree: 16 raw bytes or 32 hex digits
+/// in text, as lowercase hex.
+pub(crate) fn key_dat(tree: &mut dyn SourceTree, dir: &str) -> anyhow::Result<Option<String>> {
+    let Some(b) = key_file(tree, dir, KEY_DAT, 1024)? else {
+        return Ok(None);
+    };
+    let key = <[u8; 16]>::try_from(b.as_slice()).ok().or_else(|| {
+        let text = std::str::from_utf8(&b).ok()?;
+        entitlement_key(text.trim())
+    });
+    match key {
+        Some(k) => Ok(Some(hex(k))),
+        None => bail!("{dir}{KEY_DAT}: not 16 bytes or 32 hex digits"),
+    }
+}
+
+/// The key of the root `entitlements.txt` line for `label` (`<label> <32 hex>` per line), as
+/// lowercase hex; the other lines are not looked at.
+pub(crate) fn entitlements_key(
+    tree: &mut dyn SourceTree,
+    label: &str,
+) -> anyhow::Result<Option<String>> {
+    let Some(b) = key_file(tree, "", ENTITLEMENTS, 1 << 20)? else {
+        return Ok(None);
+    };
+    let text = String::from_utf8_lossy(&b);
+    let Some(line) = (text.lines())
+        .find(|l| (l.split_whitespace().next()).is_some_and(|w| w.eq_ignore_ascii_case(label)))
+    else {
+        return Ok(None);
+    };
+    let words: Vec<&str> = line.split_whitespace().collect();
+    match words[..] {
+        [_, key] => entitlement_key(key).map(|k| Some(hex(k))),
+        _ => None,
+    }
+    .ok_or_else(|| anyhow!("{ENTITLEMENTS}: the line for {label} is not `<label> <32 hex digits>`"))
+}
+
 /// The builder's request for `req`: a production package, its threads and Kraken level.
 fn build_request(
     req: &ConvertRequest,
@@ -231,6 +312,8 @@ fn build_request(
     request.threads = req.compression_threads;
     request.imports_ampr = Some(imports_ampr);
     request.delta = delta;
+    // Validated in preflight.
+    request.entitlement_key = req.entitlement_key.as_deref().and_then(entitlement_key);
     request.level = match req.kraken_level {
         KrakenLevel::Fast => Level::Fast,
         KrakenLevel::Balanced => Level::Balanced,
@@ -739,6 +822,37 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn dumper_key_files() {
+        struct One(Vec<SourceFile>, Vec<u8>);
+        impl SourceTree for One {
+            fn files(&self) -> &[SourceFile] {
+                &self.0
+            }
+            fn read(&mut self, _: &str) -> ps5upload_fpkg::Result<Vec<u8>> {
+                Ok(self.1.clone())
+            }
+            fn describe(&self) -> String {
+                String::new()
+            }
+        }
+        let dat = |bytes: &[u8]| {
+            let file = SourceFile {
+                path: KEY_DAT.into(),
+                size: bytes.len() as u64,
+            };
+            key_dat(&mut One(vec![file], bytes.to_vec()), "")
+        };
+        let want = "00112233445566778899aabbccddeeff";
+        let raw: Vec<u8> = (0..16).map(|i| i * 0x11).collect();
+        assert_eq!(dat(&raw).unwrap().as_deref(), Some(want));
+        let text = format!("\n {}\r\n", want.to_uppercase());
+        assert_eq!(dat(text.as_bytes()).unwrap().as_deref(), Some(want));
+        assert!(dat(b"0011").is_err());
+        assert!(dat(&[b'z'; 32]).is_err());
+        assert!(dat(&[0; 2000]).is_err());
+    }
 
     /// The builder stand-in: writes until `abort` is set (or 10 s pass); returns the bytes.
     fn writing(file: &mut std::fs::File, abort: &AtomicBool) -> u64 {

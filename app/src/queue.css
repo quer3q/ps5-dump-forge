@@ -9,7 +9,8 @@
 .queue-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .queue-filter { flex-basis: 100%; }
 .queue-filter .chip-count { color: var(--muted); font-variant-numeric: tabular-nums; }
-.queue-head .bad { flex-basis: 100%; margin: 0; }
+.queue-head .bad,
+.queue-head .queue-held { flex-basis: 100%; margin: 0; }
 
 /* Segmented bar (issue #70): one segment per stage, as wide as its weight; passed ones full,
    the current one filled to --p with a sheen while the job runs, later ones the track. */

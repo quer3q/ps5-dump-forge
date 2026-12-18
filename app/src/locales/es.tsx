@@ -5,8 +5,8 @@
 import { dotted, num, plural } from "../i18n";
 import type { Messages } from "./en";
 
-/** A flat image holds the game's files as they are: about as large as the game. */
-const FLAT = "Igual al tamaño del juego";
+const PKGS = (n: number) => `${num(n)} ${plural(n, { one: "paquete", many: "paquetes", other: "paquetes" })}`;
+
 const FILES = { one: "archivo", many: "archivos", other: "archivos" };
 const CHECKS = { one: "comprobación", many: "comprobaciones", other: "comprobaciones" };
 
@@ -21,7 +21,6 @@ const es: Messages = {
     connect: "Conectar",
     disconnected: "Desconectado",
     connected: (n: number) => plural(n, { one: `${num(n)} dispositivo`, many: `${num(n)} dispositivos`, other: `${num(n)} dispositivos` }),
-    about: "Acerca de",
     offline: "Sin conexión, reintentando…",
     stop: "Detener",
     stillRunning: (n) =>
@@ -81,7 +80,6 @@ const es: Messages = {
             ? `; el emulador (${emulators.join(", ")}) se conserva.`
             : `; los emuladores (${emulators.join(", ")}) se conservan.`),
     cantRemove: (why) => `No se puede quitar el backport: ${why}`,
-    compare: "Comparar formatos",
     build: "Crear",
     likelyFail: (fmt) => (
       <>
@@ -97,39 +95,6 @@ const es: Messages = {
   },
   // Formats.tsx
   formats: {
-    rating: { good: "Bueno", ok: "Compromiso", bad: "Desventaja" },
-    columns: ["Velocidad en consola", "Tamaño en disco"],
-    rows: {
-      pkg: {
-        tagline: "El mejor, si tu firmware lo permite",
-        cells: ["Nativa, velocidad completa", "Entre 30 y 60% menos, según el juego"],
-      },
-      zstd: { tagline: "Con ampr-emu-ng", cells: ["Carga más rápida", "Hasta la mitad del tamaño del juego"] },
-      lz4: {
-        tagline: "Con ampr-emu-ng",
-        cells: ["Carga entre 30 y 40% más rápida, según sus autores", "Más o menos la mitad del juego, según sus autores"],
-      },
-      ffpkg: { tagline: "Recomendado para ShadowMountPlus", cells: ["Velocidad completa de imagen", FLAT] },
-      exfat: { tagline: "Compatibilidad", cells: ["Velocidad completa de imagen", FLAT] },
-      ffpfs: { tagline: "PFS sin comprimir", cells: ["Velocidad completa de imagen", FLAT] },
-      ffpfsc: {
-        tagline: "El más pequeño",
-        cells: ["150–250 MB/s, puede dar tirones", "Depende del nivel de compresión, normalmente entre 30 y 60% menos"],
-      },
-      folder: { tagline: "Archivos del juego sin más", cells: ["Velocidad completa de la unidad", FLAT] },
-    },
-    compare: "Comparar formatos",
-    compareLabel: "Comparación de formatos",
-    format: "Formato",
-    credits: "Créditos",
-    upstream: (app: string) =>
-      `Cifras de sus autores: lo que indican los autores de ampr_emu y Lazy_AMPR, no medido por ${app}; varían según el juego.`,
-    bundled: "ampr_emu de drakmor (GPL-3.0), del que deriva ampr-emu-ng. Forge ya no lo incluye: sustituye el ampr_emu de un juego por ampr-emu-ng, salvo que Ajustes lo conserve. Código fuente:",
-    lazy: "La estrategia de empaquetado se basa en Lazy_AMPR de Nazky:",
-    ng: "Los paquetes ZSTD y LZ4 funcionan con ampr-emu-ng (GPL-3.0-or-later), el único runtime de AMPR incluido, sin modificar. Código fuente:",
-    logo: "El logotipo es obra de Xxcco:",
-    unrar:
-      "Los archivos .rar se leen con la biblioteca UnRAR incluida, de Alexander Roshal (solo extracción, bajo la licencia de UnRAR).",
     language: "Idioma",
     system: "Sistema",
     notifications: "Avisar al terminar una tarea",
@@ -367,6 +332,7 @@ const es: Messages = {
     failed: "Error",
     cancelling: "Cancelando…",
     queued: "En cola",
+    held: "Retenido",
     dismiss: "Descartar",
     retry: "Reintentar",
     retrying: "Iniciando",
@@ -404,23 +370,16 @@ const es: Messages = {
   // Storage text shared by Files.tsx, Packages.tsx, Edit.tsx and common.tsx (FreeSpace)
   library: {
     cantDelete: "No se puede eliminar:",
-    deleted: (path) => `Eliminado ${path}`,
     storageTip: "Espacio libre en el almacenamiento interno de la consola (/data)",
     free: (free, total) => (
       <>
         Libre: <b>{free}</b> de {total}
       </>
     ),
-    cards: "Vista de tarjetas",
-    list: "Vista de lista",
-    remove: (n) => `Eliminar ${n}`,
     deleting: (n) => `Eliminando ${n}`,
-    showAs: "Mostrar como",
   },
-  // Storage.tsx, Files.tsx: the Storage tab (File explorer | Package installer)
+  // Storage.tsx, Files.tsx: the Storage tab (File explorer)
   storage: {
-    views: "Vista de almacenamiento",
-    files: "Explorador de archivos",
     title: "Explorador de archivos",
     roots: "Unidades",
     location: "Ubicación",
@@ -622,6 +581,7 @@ const es: Messages = {
     size: "Tamaño",
     files: (n) => `${num(n)} ${plural(n, FILES)}`,
     contentId: "ID de contenido",
+    entitlementKey: "Clave de derechos",
     noAmpr: "eboot.bin no importa libSceAmpr",
     traceRuntime: "Runtime de trazado LZ4 antiguo",
     noRuntime: "Sin runtime",
@@ -947,22 +907,12 @@ const es: Messages = {
     helpInstallTitle: "Instala Dump Forge en una PS5 con un clic",
     helpInstallText: "Usa la tarjeta para instalar Dump Forge y enviar el payload a la consola. Descarga de GitHub la versión correspondiente (o la más reciente) y la inicia.",
   },
-  // Packages.tsx (Storage's Package installer), InstallDialog.tsx, Files.tsx and Connect.tsx's Install pkg
+  // Install.tsx, InstallDialog.tsx, Files.tsx and Connect.tsx's Install pkg
   install: {
-    view: "Instalador de paquetes",
-    packages: "Paquetes",
-    refresh: "Actualizar",
-    scanning: "Buscando paquetes",
-    none: "No se encontraron paquetes en esta consola.",
-    noneHint: "Copia un archivo .pkg al almacenamiento de la consola o a una unidad USB y pulsa Actualizar.",
-    truncated: "Puede que la lista esté incompleta",
-    limits: "La búsqueda se detuvo en uno de sus límites: puede que falten algunos paquetes.",
-    cantScan: "No se puede buscar:",
     cantInstall: "No se puede instalar:",
     content: { game: "Juego", patch: "Parche", additional_content: "Contenido adicional", unknown: "Desconocido" },
     install: "Instalar",
     installName: (name) => `Instalar ${name}`,
-    started: (name: string) => `Instalando ${name}. La tarea aparece en “Cola”.`,
     tag: "Instalación",
     title: "¿Instalar este paquete?",
     titleOn: (device) => `¿Instalar este paquete en ${device}?`,
@@ -978,7 +928,27 @@ const es: Messages = {
     installPkg: "Instalar pkg",
     installPkgOn: (device) => `Instalar un paquete en ${device}`,
     pickTitle: "Elige un paquete para instalar",
-    sent: (device: string) => `${device} está instalando el paquete. La tarea aparece en “Cola”.`,
+    // Install.tsx
+    showList: (n: number) => `Mostrar ${PKGS(n)}`,
+    titleMany: (n: number, device?: string) =>
+      device ? `¿Instalar ${PKGS(n)} en ${device}?` : `¿Instalar ${PKGS(n)}?`,
+    total: "Tamaño total",
+    screen: "Instalar",
+    add: "Añadir paquetes",
+    clear: "Vaciar",
+    queued: "Paquetes por instalar",
+    emptyTitle: "No hay paquetes en la lista",
+    emptyHint: "Pulsa Instalar en un paquete de Almacenamiento o Transferencia, o añade paquetes aquí.",
+    remove: (name: string) => `Quitar ${name} de la lista`,
+    installN: (n: number) => `Instalar ${PKGS(n)}`,
+    installOn: "Instalar en",
+    noPs5: "No hay ninguna PS5 vinculada en línea. Abre “Conectar” para vincular o despertar una.",
+    openConnect: "Abrir “Conectar”",
+    needPackages: "Añade primero un paquete.",
+    offline: (device: string) => `${device} está desconectada. Actívala o elige otra PS5.`,
+    startedMany: (n: number, device?: string) =>
+      device ? `${device} está instalando ${PKGS(n)}. Las tareas aparecen en la Cola.` : `Instalando ${PKGS(n)}. Las tareas aparecen en la Cola.`,
+    failedSome: (n: number) => `${PKGS(n)} no se iniciaron:`,
   },
   // Build's and Edit's Restore metadata online switch (build/options.tsx, Edit.tsx)
   metadata: {
@@ -1300,6 +1270,7 @@ const es: Messages = {
     settings: "Ajustes",
     queue: "Cola",
     transfer: "Transferencia",
+    install: "Instalar",
     collapse: "Contraer menú",
     expand: "Expandir menú",
   },
@@ -1318,6 +1289,9 @@ const es: Messages = {
     retryFailed: (n: number): string => (n > 0 ? `Reintentar fallidas (${num(n)})` : "Reintentar fallidas"),
     retrying: (i: number, n: number) => `Reintentando ${num(i)} de ${num(n)}`,
     clearFinished: "Quitar terminadas",
+    hold: "Retener la cola",
+    start: "Iniciar la cola",
+    heldNote: "Cola retenida: los trabajos nuevos esperan hasta que la inicies.",
     filters: { all: "Todas", running: "En curso", failed: "Fallidas", done: "Terminadas" },
     filterLabel: "Mostrar",
     noneShown: "Ninguna tarea coincide con este filtro.",

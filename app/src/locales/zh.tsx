@@ -6,8 +6,8 @@
 import { dotted, num } from "../i18n";
 import type { Messages } from "./en";
 
-/** A flat image holds the game's files as they are: about as large as the game. */
-const FLAT = "与游戏大小相同";
+const PKGS = (n: number) => `${num(n)} 个安装包`;
+
 
 const zh: Messages = {
   // App.tsx
@@ -20,7 +20,6 @@ const zh: Messages = {
     connect: "连接",
     disconnected: "未连接",
     connected: (n: number) => `${num(n)} 台设备`,
-    about: "关于",
     offline: "已离线，正在重试…",
     stop: "停止",
     stillRunning: (n) => (n === 1 ? "仍有一个任务在运行" : `仍有 ${num(n)} 个任务在运行`),
@@ -65,7 +64,6 @@ const zh: Messages = {
           : "。"
         : `；模拟器（${emulators.join("、")}）${other ? "及其他自制库" : ""}保留。`),
     cantRemove: (why) => `无法移除向下移植：${why}`,
-    compare: "比较格式",
     build: "构建",
     likelyFail: (fmt) => (
       <>
@@ -81,39 +79,6 @@ const zh: Messages = {
   },
   // Formats.tsx
   formats: {
-    rating: { good: "优点", ok: "折中", bad: "缺点" },
-    columns: ["主机上的速度", "占用空间"],
-    rows: {
-      pkg: {
-        tagline: "最佳，前提是固件允许",
-        cells: ["原生，全速", "减少 30–60%，视游戏而定"],
-      },
-      zstd: { tagline: "需 ampr-emu-ng", cells: ["加载更快", "最多可缩小到游戏的一半"] },
-      lz4: {
-        tagline: "需 ampr-emu-ng",
-        cells: ["加载快 30–40%（上游数据）", "约为游戏大小的一半（上游数据）"],
-      },
-      ffpkg: { tagline: "ShadowMountPlus 推荐格式", cells: ["镜像全速", FLAT] },
-      exfat: { tagline: "兼容性", cells: ["镜像全速", FLAT] },
-      ffpfs: { tagline: "未压缩的 PFS", cells: ["镜像全速", FLAT] },
-      ffpfsc: {
-        tagline: "体积最小",
-        cells: ["150–250 MB/s，可能卡顿", "取决于压缩级别，通常减少 30–60%"],
-      },
-      folder: { tagline: "普通游戏文件", cells: ["硬盘全速", FLAT] },
-    },
-    compare: "比较格式",
-    compareLabel: "格式比较",
-    format: "格式",
-    credits: "致谢",
-    upstream: (app: string) =>
-      `上游数据：来自 ampr_emu 和 Lazy_AMPR 作者的报告，并非 ${app} 实测；具体因游戏而异。`,
-    bundled: "ampr_emu 由 drakmor 开发（GPL-3.0），ampr-emu-ng 是它的分支。Forge 不再内置它：除非在“设置”中选择保留，否则会用 ampr-emu-ng 替换游戏中的 ampr_emu。源代码：",
-    lazy: "打包策略基于 Nazky 的 Lazy_AMPR：",
-    ng: "ZSTD 和 LZ4 包运行于 ampr-emu-ng（GPL-3.0-or-later）；它是唯一内置的 AMPR 运行时，原样内置，未作修改。源代码：",
-    logo: "标志由 Xxcco 设计：",
-    unrar:
-      ".rar 压缩包由内置的 UnRAR 库（作者 Alexander Roshal）读取（仅解压，遵循 UnRAR 许可）。",
     language: "语言",
     system: "跟随系统",
     notifications: "任务完成时通知我",
@@ -330,6 +295,7 @@ const zh: Messages = {
     failed: "失败",
     cancelling: "正在取消…",
     queued: "排队中",
+    held: "已保留",
     dismiss: "移除",
     retry: "重试",
     retrying: "正在启动",
@@ -366,23 +332,16 @@ const zh: Messages = {
   // Storage text shared by Files.tsx, Packages.tsx, Edit.tsx and common.tsx (FreeSpace)
   library: {
     cantDelete: "无法删除：",
-    deleted: (path) => `已删除 ${path}`,
     storageTip: "主机内部存储（/data）的可用空间",
     free: (free, total) => (
       <>
         可用 <b>{free}</b>，共 {total}
       </>
     ),
-    cards: "卡片视图",
-    list: "列表视图",
-    remove: (n) => `删除 ${n}`,
     deleting: (n) => `正在删除 ${n}`,
-    showAs: "显示方式",
   },
-  // Storage.tsx, Files.tsx: the Storage tab (File explorer | Package installer)
+  // Storage.tsx, Files.tsx: the Storage tab (File explorer)
   storage: {
-    views: "存储视图",
-    files: "文件浏览器",
     title: "文件浏览器",
     roots: "驱动器",
     location: "位置",
@@ -569,6 +528,7 @@ const zh: Messages = {
     size: "大小",
     files: (n) => `${num(n)} 个文件`,
     contentId: "内容 ID",
+    entitlementKey: "授权密钥",
     noAmpr: "eboot.bin 未导入 libSceAmpr",
     traceRuntime: "旧版 LZ4 追踪运行时",
     noRuntime: "无运行时",
@@ -883,22 +843,12 @@ const zh: Messages = {
     helpInstallTitle: "一键在 PS5 上安装 Dump Forge",
     helpInstallText: "使用安装 Dump Forge 卡片将载荷发送到主机。它会从 GitHub 下载对应版本（或最新版本）并启动。",
   },
-  // Packages.tsx (Storage's Package installer), InstallDialog.tsx, Files.tsx and Connect.tsx's Install pkg
+  // Install.tsx, InstallDialog.tsx, Files.tsx and Connect.tsx's Install pkg
   install: {
-    view: "安装包安装器",
-    packages: "安装包",
-    refresh: "刷新",
-    scanning: "正在查找安装包",
-    none: "这台主机上没有找到安装包。",
-    noneHint: "将 .pkg 文件复制到主机存储或 USB 驱动器，然后点击“刷新”。",
-    truncated: "列表可能不完整",
-    limits: "搜索达到了某项上限而停止：可能缺少部分安装包。",
-    cantScan: "无法搜索：",
     cantInstall: "无法安装：",
     content: { game: "游戏", patch: "补丁", additional_content: "附加内容", unknown: "未知" },
     install: "安装",
     installName: (name) => `安装 ${name}`,
-    started: (name: string) => `正在安装 ${name}。任务显示在“队列”中。`,
     tag: "安装",
     title: "安装此安装包？",
     titleOn: (device) => `在 ${device} 上安装此安装包？`,
@@ -914,7 +864,27 @@ const zh: Messages = {
     installPkg: "安装 pkg",
     installPkgOn: (device) => `在 ${device} 上安装安装包`,
     pickTitle: "选择要安装的安装包",
-    sent: (device: string) => `${device} 正在安装安装包。任务显示在“队列”中。`,
+    // Install.tsx
+    showList: (n: number) => `显示${PKGS(n)}`,
+    titleMany: (n: number, device?: string) =>
+      device ? `在 ${device} 上安装 ${PKGS(n)}？` : `安装 ${PKGS(n)}？`,
+    total: "总大小",
+    screen: "安装",
+    add: "添加安装包",
+    clear: "清空",
+    queued: "待安装的安装包",
+    emptyTitle: "没有排队的安装包",
+    emptyHint: "在“存储”或“传输”中点按安装包的“安装”，或在此添加安装包。",
+    remove: (name: string) => `从列表中移除 ${name}`,
+    installN: (n: number) => `安装 ${PKGS(n)}`,
+    installOn: "安装到",
+    noPs5: "没有在线的已配对 PS5。请打开“连接”进行配对或唤醒。",
+    openConnect: "打开“连接”",
+    needPackages: "请先添加安装包。",
+    offline: (device: string) => `${device} 处于离线状态。请唤醒它或选择另一台 PS5。`,
+    startedMany: (n: number, device?: string) =>
+      device ? `${device} 正在安装 ${PKGS(n)}。任务显示在“队列”中。` : `正在安装 ${PKGS(n)}。任务显示在“队列”中。`,
+    failedSome: (n: number) => `${PKGS(n)} 未能开始：`,
   },
   // Build's and Edit's Restore metadata online switch (build/options.tsx, Edit.tsx)
   metadata: {
@@ -1231,6 +1201,7 @@ const zh: Messages = {
     settings: "设置",
     queue: "队列",
     transfer: "传输",
+    install: "安装",
     collapse: "收起菜单",
     expand: "展开菜单",
   },
@@ -1249,6 +1220,9 @@ const zh: Messages = {
     retryFailed: (n: number): string => (n > 0 ? `重试失败的任务（${num(n)}）` : "重试失败的任务"),
     retrying: (i: number, n: number) => `正在重试第 ${num(i)} 个，共 ${num(n)} 个`,
     clearFinished: "清除已结束的任务",
+    hold: "保留队列",
+    start: "开始队列",
+    heldNote: "队列已保留：新任务会等到你开始队列后才运行。",
     filters: { all: "全部", running: "运行中", failed: "失败", done: "完成" },
     filterLabel: "显示",
     noneShown: "没有符合此筛选的任务。",

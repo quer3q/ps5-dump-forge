@@ -105,6 +105,7 @@ fn request(source: &Path, format: Format, output: &Path, inner: Option<Format>) 
         patch_base: None,
         patch_rebuild: false,
         strip_dlc_emu: false,
+        entitlement_key: None,
     }
 }
 

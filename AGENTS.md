@@ -26,7 +26,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   generated output names), `prefetch.rs` (read-ahead thread), `delete.rs` (Edit's and Storage's delete,
   Storage's move; `in_use`, the job-path guard; a `flink://` path handed to its peer, `delete_remote`/`move_remote`;
   a NAS path through its adapter, `nas_delete`/`nas_move`/`nas_root`), `listing.rs` (`list_dir`; `list_explorer`, the PS5 explorer's ShadowMount+ rule), `library_roots.rs` (PS5 filesystem classifier, the refused-folder
-  list) and `library.rs` (`scan_packages`, the Package installer's `.pkg` walk; `folder_refusal`; `archive_game_root`). `ps4.rs` (PS4 games: open a PS4 `.pkg`, detect the kind, the generated `param.json`, the update merge, the PS4 package target and its refusals).
+  list) and `library.rs` (`scan_packages`, a `.pkg` walk the UI no longer calls; `folder_refusal`; `archive_game_root`). `ps4.rs` (PS4 games: open a PS4 `.pkg`, detect the kind, the generated `param.json`, the update merge, the PS4 package target and its refusals).
   `check.rs` (a Dump check job, reads only; `convert::open_stamped` and `lz4::unpack_all` are the openers it shares with Compare and the pack paths; `archive::open(source, password, ctx, format, stamp)`; `JobReport` derives `Default`, reports are built `..Default::default()`; `used_paths` reserves a check's source only, a compare's both games, no output), `compare.rs` (a Compare job), `languages.rs` (`read`/`report`: a game's files by language; `leave_out`: the tree without files; `Jobs::languages`).
   `install.rs` (an install job: a `.pkg` served on a 127.0.0.1 port of its own and handed to the PS5's
   installer, `ps5/installer.c`). Edits: `edit.rs` (`Edited`: the `Edit`s folded
@@ -165,6 +165,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   (`ps5_dump_forge_updater::cli_asset`) and its link; `update --install` downloads it, checks it against the
   release's SHA256SUMS and replaces the running binary (unix: temp beside it, 0755, rename; Windows: the running
   exe renamed to `<exe>.old`, removed on a later run).
+  `convert --entitlement-key <32 hex>` sends `ConvertRequest.entitlement_key` (additional content to `.pkg`).
   `convert --dlc <content id>...` (repeatable) sends `ConvertRequest.dlc`, `-o` the folder (default: the game's).
   `convert --restore-metadata` sends `ConvertRequest.restore_metadata`; `edit --restore-metadata [--metadata-url U]
   [--original-runtime]` sends `ConvertRequest.recover_metadata` (alone or with other changes).
@@ -240,7 +241,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `npm run build:http` (Vite mode `http`) builds the web UI into `app/dist-http`: `transport-http.tsx`
   replaces `transport-tauri.tsx`, `main-http.tsx` runs `launcher.ts`
   (start the payload via elfldr) and `appcache.ts` first.
-  Shell: `App.tsx` (the side rail of screens (Build, Queue, Transfer, Workbench, Storage, Connect, Settings, About), its foot; L2/R2), `prefs.tsx` (`forge.ui`: theme, scheme, rail,
+  Shell: `App.tsx` (the side rail of screens (Build, Queue, Transfer, Workbench, Storage, Connect, Settings, Install), its foot; L2/R2), `prefs.tsx` (`forge.ui`: theme, scheme, rail,
   advanced folds, the replace switch, the default output folder, the last source folder, the last FPKG Kraken level picked).
   Build screen (`app/src/build/`; Convert and Pack merged): `Build.tsx` (folds `STEPS`, the summary, the space
   line, Build / Add to queue), `steps.ts` (the step contract), `packs.tsx` (the Target step: packs and format,
@@ -252,12 +253,11 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   and Discard questions, what an add brings: `fromHost`, `dropped`), `EditApply.tsx` (mode, `edit_check`,
   confirm, uploads), `explorer.ts` (pure: the tree, the pending changes' fold, a port of core's `Edited`
   rules, `planAdds` (clashes), `pendingReducer` (batches), `toEdits`, `checkable`, `stagingNames`).
-  Queue screen: `Queue.tsx` (head, filters, Retry failed, Clear finished), `JobList.tsx` (`JobsCard`, each job's
+  Queue screen: `Queue.tsx` (head, filters, Hold/Start queue, Retry failed, Clear finished), `queueHeld.ts` (the held flag's store), `JobList.tsx` (`JobsCard`, each job's
   card: segmented bar, stage crumbs, result, log panel), `jobs.ts` (the reducer, `STAGE_WEIGHT`,
   `stageFraction`), `queue.css`.
-  Storage screen: `Storage.tsx` (view switch, PS5 only), `Files.tsx` (the File explorer), `FilesTabs.tsx`
-  (its devices, `platformIcon`; `useRowDrag`, shared with Transfer), `Packages.tsx` (the PS5's Package installer); `InstallDialog.tsx` (the one
-  "Install this package?" question and `installRequest`, shared with Connect's Install pkg and Transfer).
+  Storage screen: `Storage.tsx` (the File explorer alone), `Files.tsx` (the File explorer), `FilesTabs.tsx`
+  (its devices, `platformIcon`; `useRowDrag`, shared with Transfer); `InstallDialog.tsx` (`confirmInstall(infos[])`, the one install question, and `installRequest`); `Install.tsx` (the Install screen) and `installQueue.ts` (its queue).
   Transfer screen: `Transfer.tsx` (the device tabs, the two panes, Copy and Install, drags and system
   drops, `transferRequest`; the web build's This browser upload and download), `TransferPane.tsx` (one
   device's pane: listing, batch selection, `dragPaths`, `transferDropTarget`), `transfer.css`.
@@ -270,7 +270,6 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `useSavedNames` (kept until a name or address changes); `common.tsx`'s `useFreeSpace` (the free-space line, Build's and Workbench's), `usePeerPath`/`useDeviceName` read
   names only, so a poll that changes nothing re-renders nothing). `Picker.tsx`: the tabbed picker (a tab per online device; this device's bookmarks on its tab).
   Settings screen: `Settings.tsx` (appearance, advanced, language, output names, the PS5 notification switch).
-  About screen: `Formats.tsx` (features, Compare formats, credits).
   `app/scripts/*.mjs`: plain-node checks (`check-paths`, `check-poller`, `check-launcher`, `check-update`,
   `check-upload` (the upload URL's encoding against the server's decoder, `upload` over a mocked XHR),
   `check-explorer` (`explorer.ts`: the fold mirrors core's `Edited` rules; the folder-merge case is checked
@@ -500,7 +499,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   ≥ 90% of the blocks stay RAW; one log line `auto-loose: N large files kept loose (incompressible samples): …`.
 - Never touch the source: junk (`.DS_Store`, `._*`, `.fseventsd`, ...) is filtered, not deleted.
   Three exceptions, by user decision, each an explicit request:
-  1. Deleting Edit files' source, a File explorer or Package installer row (the trash button of the Edit
+  1. Deleting Edit files' source, a File explorer row (the trash button of the Edit
      card or of a row, or its Delete key; one **No** / **Yes, delete**
      dialog and one route; core `Jobs::delete_path(path, protected)`
      → `DeleteError` `Refused`/`Missing`/`Busy`/`Failed`, `core/src/delete.rs`; server
@@ -591,7 +590,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `01.000.000`, masterVersion `01.00`, requiredSystemSoftwareVersion `0x0100000000000000`, the comment's name else
   `<game> - <label>`; nothing else of the game reads through it: the builder reads `sce_sys/icon0.*` by name),
   which the PS5 installs as an add-on (checked on a console: The Quarry's `[PSAL]` entry listed as installed); the
-  builder adds the debug licence as for any package (`cnt_write::license_extras`). The game's own
+  builder adds the debug licence as for any package (`cnt_write::license_extras`); a section's `entitlement_key=` (32 hex, else `dlc::package` fails naming the section) is that package's key, else `entitlement_key.dat` at the root of its data folder, else the game root's `entitlements.txt` line `<label> <32 hex>` (label: the content id's last part; files a dumper such as unified-fpkger writes; .dat at most 1 KiB, .txt 1 MiB; a malformed one fails that DLC naming the file) (`ConvertRequest.entitlement_key` with `dlc` is refused). The game's own
   package is built as it is (emulator, `dlc_emu.ini` and `addcontN` kept) unless `ConvertRequest.strip_dlc_emu` (CLI `--strip-dlc-emu`; FPKG of a game only, else a preflight finding; Build's **Leave out the DLC emulator**, shown with `dlc_emu.ini` DLC, on by default; `dlc::strip_emu`): `dlc_emu.ini`, root `fakelib/` and `fakelib2/` `libSceAppContent`, `libSceNpEntitlementAccess` and `libSceGameUpdate` (`.sprx`/`.prx`) and the data folders of the DLC `dlc::package` packages are left out, one log line lists them; refused with `delete_source` (the source holds the only copy of that DLC data; Build turns Delete the source off while it's on, `deleteSourceStrip`). Workbench's DLC packages tool (`workbench/Dlc.tsx`; it was Build's DLC step, `build/dlc.tsx`, gone): the picked game's buildable DLC
   (`Dlc.section`), each checked by default, an output folder (beside the game, or picked) with its free space, a closing card whose
   **Build N packages** starts this one job (FPKG; no password for a locked archive, its job fails saying so). Build keeps no DLC step:
@@ -680,8 +679,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   removed; a failure part way says "N of M entries were moved before it and stay"). ponytail: checked at
   preflight; a target changed between the check and its rename isn't seen.
 - Shell (by user decision, the redesign after kraken-mount): a side rail (`<nav className="rail">`, `App.tsx`) with the screen
-  on its right; the rail lists Build, Queue, Transfer, Workbench, Storage, Connect, Settings and About (`TAB_ORDER`, by user
-  decision; Workbench's tab id is `workbench`, its icon the anvil; Transfer has its own `transfer` icon; the About screen's id stays `formats`), collapses to icons (its
+  on its right; the rail lists Build, Queue, Transfer, Workbench, Storage, Install, Connect and Settings (`TAB_ORDER`, by user
+  decision; Workbench's tab id is `workbench`, its icon the anvil; Transfer has its own `transfer` icon), collapses to icons (its
   toggle, kept in `forge.ui`) and under 700px becomes a bottom bar. No screen has a page header (by user decision:
   the rail names it; Queue's title is gone too, its counts lead its head). Every screen stays mounted (a half-filled
   form survives a switch); `#connect` opens Connect, else Build. Its foot: the Connect status (a button that opens
@@ -697,7 +696,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   contract (`BuildStep`, `defineStep`): `available`, `context` (facts for the later steps, `DeriveCtx`),
   `onSource` (a new source, or the page emptied after a start: choices that stick kept), `Body`, `request`,
   `summary` (`SummaryLine`s, `warn` or `muted`) and `findings` (why Build can't start); a new feature is one step
-  file plus one entry in `STEPS`. Target (a small Compare formats in its head) has the Packs and Format rows of
+  file plus one entry in `STEPS`. Target has the Packs and Format rows of
   36px chips (`button.b-chip`, the level chips' size): Packs **None** then **More** (opened: **zstd**, **LZ4** and a small How pack
   works; only None for a patch or additional content); a green dot marks None and FPKG as recommended. Backport
   is its own card: the Remove backport switch, off with a muted line why when it doesn't apply (no backport;
@@ -941,7 +940,16 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
     (else `preflight::ADDITIONAL_CONTENT_TARGET`; Build offers only Folder and fpkg, default fpkg (`AC_TARGETS`),
     and only the None packs chip), its param.json category not checked. The `.pkg` builder no longer
     refuses it (vendor patch 0019; `content_class` gives 0x21 when param.json has neither
-    `applicationCategoryType` nor `applicationDrmType`, else the game classes 0x20/0x26; package.rs notes "packaged as additional content (DLC) or an update").
+    `applicationCategoryType` nor `applicationDrmType`, else the game classes 0x20/0x26; package.rs notes "packaged as additional content (DLC) or an update"). Its licence is the game form unless
+    `ConvertRequest.entitlement_key` (32 hex, vendor patch 0033, #112): additional content (0x21) then gets Sony's own
+    (content type 33, the key in `license.dat`/`license.info`); a key for a game is an error, no key leaves every byte as it was;
+    preflight refuses a key beyond a conversion to `.pkg`, from any source (other modes, patches, PS4 sources, `dlc`).
+    Without a typed key, such a conversion of a source with no root `eboot.bin` takes the key from its root `entitlement_key.dat`
+    (16 raw bytes or 32 hex digits; malformed fails the job naming it), else, for a local `.pkg` source, its own licence's key (a
+    keyed DLC rebuilt keeps it); the job logs `fpkg: entitlement key from <where>`, never
+    the key. `inspect` reports a `.pkg`'s key (`Inspection.entitlement_key`, `fpkg::entitlement_key`: the protected `license.info`
+    entry 0x0401 decrypted with the default passcode, type 33 at 0x40, the key at 0x30; local PS5 packages only, `None` on any
+    read problem): the CLI's `entitlement key:` line and Edit's Game facts.
   - **Patch packages** (user request, from issue #7): a `.pkg` starting `\x7FLIH` (a debug patch; layout
     measured on one, PPSA23566 01.006, no public spec) is a 64 KiB header with `{offset, size}` pairs for
     the patched package's FIH block (`0x20`), its CNT (`0x30`) and a stored zip of PlayGo/relocation tables
@@ -1001,24 +1009,20 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   DLC is not merged: an add-on stays its own package (own content id, installed under `/user/addcont`), installed with Install, which
   already took PS4 packages.
 - Storage (the screen after Edit, `app/src/Storage.tsx`; by user decision the Library view and its backend
-  are gone: no game scan, no covers): on a computer the File explorer alone; on the PS5 one card (design "D")
-  whose head is the view switch (`.seg.view-switch`, `role="radiogroup"`, smaller than the rail's items so it
-  never reads as a second navbar): **[folder] File explorer** (the default) | **[package] Package
-  installer** (below), then the view's actions (under 400px the labels are visually hidden, still the radios'
-  names); each view owns its card and head, a copy of the switch in each; the view and each device tab's
-  folder live in memory only; every view stays mounted. Its install jobs show in the
+  are gone: no game scan, no covers, and no Package installer view): the File explorer alone, on a computer and on the PS5; each device tab's
+  folder lives in memory only. Its install jobs show in the
   Queue. On the PS5 each view's head shows the internal storage first, before Refresh (`FreeSpace` in
   `common.tsx`): "Free 312 GB of 825 GB" (decimal GB, whole numbers, one decimal under 10 GB), from `POST
   /api/storage` → `{free, total}` (`statfs` of `/data`) or `null` (a computer, or `statfs` failing), renewed
-  with each listing (by user request). Its reads (a package scan, inspections, naming, `host_tree`,
+  with each listing (by user request). Its reads (inspections, naming, `host_tree`,
   `edit_check`, `pack_estimate`) share the server's cap of 2 concurrent source reads: a read waits for a slot
   first, at most 4 waiting, 429 when it stays full for 30 s, 409 once stopping.
-  - **Roots** (the Package installer, the PS5's explorer): the server's `Roots::current()`: `/data` and each
+  - **Roots** (the PS5's explorer): the server's `Roots::current()`: `/data` and each
     drive while mounted (the browse roots; no `/mnt/shadowmnt`), classified by FreeBSD `statfs`
     (`MNT_LOCAL` and ufs, msdosfs, exfat, exfatfs, bfs, nullfs, cd9660, udf, zfs). Then `/user/app`, the installed
     games (issue #78, by user decision): listed and read (an installed FPKG's `app.pkg` a Build or Edit source; a retail
     one refused by the reader), served only while it resolves to itself, never reached by a paired device
-    (`reach`/`above`) nor scanned by the Package installer (`Roots::writable`); the UI lists it only while Settings'
+    (`reach`/`above`) nor scanned by `scan_packages` (`Roots::writable`); the UI lists it only while Settings'
     "Show installed games" is on (`prefs.tsx` `shownRoots`, PS5 listings only); Build's output for such a source
     defaults to `/data/homebrew`, else `/data` where that folder is missing (`target.tsx`). Read only (core `edit_job::installed_inside`: at or inside
     `/user/app` or `/mnt/<drive>/user/app`, as typed or resolved; `installed_here` only where jobs run on the PS5):
@@ -1042,7 +1046,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
     {id, path, kind}` (one per screen; the screen switches and loads it; Edit refuses it while changes are
     being applied); its Delete uses the same `confirmDelete` (`app/src/delete.tsx`), `delete_path` and
     refusals as Edit, then `notifyDeleted`, which Edit, Build and the File explorer all hear.
-- File explorer (the Storage screen's first view, `app/src/Files.tsx`): Edit's explorer (classes, crumbs, Up,
+- File explorer (the Storage screen, `app/src/Files.tsx`): Edit's explorer (classes, crumbs, Up,
   filter, `role="grid"`, the same keys, at most 2,000 rows) with no pending list, no Apply and no note: every action
   happens at once, a destructive one after the question. From 880px two panes (by user decision): a folder
   tree ("Folders") beside the list, the chain from the root to the folder shown, each folder on it with its
@@ -1066,8 +1070,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   action (a failed one too), when the view shows and on others' deletes (one heard during this view's own
   action waits for its end; a folder on the chain that went is left). The grid stays mounted while a folder
   lists (a spinner only past 150 ms); Refresh is `aria-disabled` + `aria-busy` until its answer.
-  On the PS5 a `.pkg` row (not a link, not at the roots) has **Install** (`installHere`: the install question,
-  then an install job, below). **Device tabs** (by user decision; `FilesTabs.tsx`, drawn by `DeviceTabs.tsx`):
+  A `.pkg` row (not a link, not at the roots) has **Install** on the PS5 and on a computer's tab of a paired PS5 (`FilesDevice.ps5`, the peer's key id): it adds the package to the Install screen's queue (for that PS5 on a paired PS5's tab, on either platform) and opens it, below. **Device tabs** (by user decision; `FilesTabs.tsx`, drawn by `DeviceTabs.tsx`):
   one tab per paired Forge (a PS5 or a computer, `flink://<key_id>`) and per saved NAS (its `nasRoot`, its
   SMB/FTP/NFS tag); on the PS5's page **This device** first; a computer has no tab of its own (by user decision:
   its files are the Transfer screen's left pane), and with no device online an empty panel with **Open
@@ -1095,22 +1098,13 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `list_explorer` lists; on the PS5 it hides ShadowMount+'s mount
   folder (a path in it is 400, entries resolving into it left out) and marks `mounted` images (a
   **Mounted** tag, and once above the list a note saying why; Edit/Convert (Build) only). Elsewhere it is `list_dir` (Tauri ignores the flag).
-- Package installer (the Storage screen's second view, the PS5 only, `app/src/Packages.tsx`): every `.pkg` under the
-  server's current roots (any case), scanned on the first visit and on Refresh, nothing kept; core
-  `scan_packages(roots)` (`library.rs`: the package walk's limits above, game folders entered too; each
-  package read only by `fpkg::peek`, its header and container, a few KiB, a patch's blocks not placed) →
-  `PackageScan {entries: [PackageEntry {path, size, platform, content_id, title_id, title_name, title_names, version,
-  content, has_cover}], truncated}`, `content` `game`/`patch`/`additional_content`/`unknown` (unreadable, or a
-  content type Forge doesn't know: listed untitled, the console judges it), `platform` `ps4`/`ps5`/`unknown` from
-  the first four bytes alone (`\x7FCNT` a PS4 package, `\x7FFIH`/`\x7FLIH` a PS5 one), so even a package no
-  reader opens is labelled; sorted by title, untitled last;
-  server `POST /api/package_scan {}` (the 2-read cap, 409 once stopping, 400 on a computer; the app has none).
-  Rows (a package icon, no cover read): title (else title ID, else file name), title ID, version, size, a
-  platform tag (**PS4**/**PS5**, blue, `PLATFORM` in `Packages.tsx`; none where neither magic is there) and a
-  content tag (Patch orange, Additional content violet), the path, **Install** and right of it a trash button
-  (by user request: `confirmDelete`'s file variant and `delete_path`; the row leaves the list, no rescan);
-  the head shows the free space, Refresh and a Cards / List toggle (List the default, memory only).
-  The File explorer's Install on a `.pkg` row (PS5) shows the package icon, as Connect's Install pkg and the Transfer screen's Install on <PS5>.
+- Package scan (no UI; `scan_packages(roots)` in `library.rs` and server `POST /api/package_scan {}` remain: the 2-read cap, 409 once stopping, 400 on a computer; the app has none): every `.pkg` under the
+  server's current roots (any case), the package walk's limits above, game folders entered too; each
+  package read only by `fpkg::peek` → `PackageScan {entries: [PackageEntry {path, size, platform, content_id, title_id, title_name, title_names, version,
+  content, has_cover}], truncated}`, `content` `game`/`patch`/`additional_content`/`unknown`, `platform` `ps4`/`ps5`/`unknown` from
+  the first four bytes alone; sorted by title, untitled last.
+  The File explorer's Install on a `.pkg` row shows the package icon, as Connect's Install pkg and the Transfer screen's Install on <PS5>.
+- Install screen (`app/src/Install.tsx`, rail tab `install`; queue in `app/src/installQueue.ts`, memory only): the File explorer's `.pkg` row Install (on the PS5, or on a computer's paired-PS5 tab), Transfer's Install on <PS5> and Connect's Install pkg add their packages to the queue (`queueInstall`) and open the screen; none installs by itself. It lists the queued packages (icon, title, version, platform and content tags; remove per row, **Clear**, **Add packages** through the picker); a package that started leaves the queue, one that failed stays with its error. **Install** asks once (`confirmInstall(infos[])`: one package as a single question; several a closed count fold, `<details className="fold">`, holding the list with sizes; outside it the total and the reinstall warning if any is a game). On the PS5 it starts one install job per package in queue order (core runs them FIFO in the transfer slot); a package queued for a paired PS5 (Connect's Install pkg, Transfer's Install on <PS5>) goes to that PS5 (`connect.install`; offline: it stays queued with an error, never sent elsewhere), one queued without a PS5 on a computer to the screen's choice (a select when several online; none online: a note with **Open Connect**); a path is queued once, for its last PS5.
 - Install (user request; core `install.rs`, `ps5/installer.c`): `ConvertRequest.install` (a `.pkg` here, on a
   peer or a NAS; `source`, `output` and `format` ignored) is an install job, stages `preflight`, `install`; off
   the PS5, with any edit, extract, transfer, LZ4, zstd, backport or replace option, or for a file that isn't a
@@ -1130,11 +1124,11 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   byte was served and 2 s pass with no request; 5 min with no request fails it, a cancel says the PS5 may still
   list the download. Nothing is written here. ponytail: done means every byte was fetched once; whether the PS5
   finishes the install is not seen. It runs in the transfer slot (an install waits behind a transfer and the
-  reverse), its package guarded as a job's source. UI: one question (`InstallDialog.tsx` `confirmInstall`: the
-  facts known, Cancel focused, a reinstall warning unless a patch or additional content), from the Package
-  installer, the File explorer's `.pkg` row, the Transfer screen's **Install on <PS5>** (below) and Connect's
-  **Install pkg**: an online paired PS5's row in the Devices list picks a `.pkg` on this device (inside its
-  share root) and asks that PS5 (Tauri `connect_install {keyId, path}`, server `POST /api/connect/install
+  reverse), its package guarded as a job's source. UI: the Install screen's queue (above) asks once
+  (`InstallDialog.tsx` `confirmInstall`: the facts known, Cancel focused, a reinstall warning unless a patch or
+  additional content), fed from the File explorer's `.pkg` row, the Transfer screen's
+  **Install on <PS5>** (below) and Connect's **Install pkg** (an online paired PS5's row in the Devices list: the packages picked join the queue with that PS5
+  chosen); on a computer the screen asks the chosen PS5 for each package (on this device, inside its share root) (Tauri `connect_install {keyId, path}`, server `POST /api/connect/install
   {key_id, path}` → `{job}`; FLINK RPC `install {path}`, relative to the caller's share root, plain names
   only, answered only where the PS5's server set `Connect::set_install`, else `this device can't install
   packages`), which reads it over FLINK; the job is mirrored here. A `path` of `flink://<that key_id>/<rel>`
@@ -1424,9 +1418,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   SMB/NFS root's shares or exports not selectable; a peer's or FTP server's root is a folder like any other; another device chosen, or it gone offline, drops its side's
   batch). A side's action bar: **Copy N items to <other side>** into the other pane's folder shown (off, its
   title saying why, while that device is offline or the pane shows no folder) and, for a batch of only `.pkg`
-  files, **Install on <PS5>** (the install question per package, a Cancel stops the rest; on the PS5 an
-  install job here, which reads `flink://` and NAS paths itself; on a computer with a paired PS5 chosen,
-  `connect.install` on that PS5, a package of its own by `install_here`: Install, above). A row (or the batch
+  files, **Install on <PS5>** (adds them to the Install screen's queue and opens it: Install screen, above). A row (or the batch
   holding it) dragged onto the other pane copies it into the folder row under the pointer, else the folder
   shown (`useRowDrag` from `FilesTabs.tsx`, `transferDropTarget`; the ghost reads "N items"); in the app,
   files dropped from the system onto a pane copy there the same way. This browser's pane (web build): files
@@ -1459,7 +1451,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   from 980px. Left: the This device card (name, platform, the page's 220px QR code in the web build, no
   caption (hidden under 600px), the IP tile: the session `url`'s host on the
   web, `ThisDevice.ip` in the app, else "Unknown"; no notes (by user request); a
-  plain `.small` **How to connect** in its head, as Build's How pack works and Compare formats), then (by user
+  plain `.small` **How to connect** in its head, as Build's How pack works), then (by user
   request, the desktop app only; not the PS5's page) **Dump Forge on PS5** (a plain card, no pitch): a PS5
   address (a saved PS5's IP prefilled, port 9021 by default) and **Install on PS5**, one click: `update.ts`
   `ps5Release` asks GitHub for this app's version's release carrying `ps5-dump-forge-<v>-ps5.elf`, else the latest
@@ -1508,7 +1500,14 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   started again one after another, the old rows kept as the per-job Retry keeps its row, D4; a row it retried
   isn't retried twice); **Clear finished** (this device's only); it and a row's Dismiss also drop those
   finished jobs from the server's job table (`POST /api/forget_jobs {ids}` → `null`, `Table::forget`, unfinished ids
-  ignored; Tauri a no-op), so a reload doesn't restore them (another open page keeps them until its reload); filters All / Running / Failed / Done. No reorder
+  ignored; Tauri a no-op), so a reload doesn't restore them (another open page keeps them until its reload); filters All / Running / Failed / Done. **Hold queue** / **Start queue** (one toggle, label flips, pause/play icon;
+  Start has the primary look; also on an empty Queue): while held, core's `wait_turn` admits no waiting job on either slot
+  (heavy, transfer/install) - a running job goes on, Cancel of a held one works - the head says "Queue held: new jobs wait
+  until you start it.", each unstarted job of this device reads **Held** (not Queued) and Build's button reads **Add to
+  queue** (`useQueueHeld`). Memory only (off at start; `Jobs::set_held`/`held`), this device only (a peer's mirrored jobs are
+  untouched); at most 8 unfinished jobs on the server, held ones too (429 says start the queue); held jobs count as unfinished for quit, self-update and takeover (409, worded for the held queue); a held job doesn't keep the PS5 awake (`awake()` is taken after its turn). `POST /api/queue_hold {held}` →
+  `held`; `GET /api/jobs` carries `held` (the poller sets the store, so every page and a reload follow); Tauri
+  `queue_hold {held}` / `queue_held` → bool (the Queue asks on mount). No reorder
   (D6). By type (`jobType`: install, transfer, check (Dump check), compare, metadata (a preview), edit for edits, a metadata restore and Extract, pack for any LZ4 or zstd pack or unpack
   (`packJob`), else convert; check, compare and metadata rows show the game, no format pill) a row is a tile in the app's black (`--inset`, by user decision; no edge ring) with its
   type's tag: Edit blue (`.tag.edit`), Dump check, Compare and Metadata tags, Pack (`.tag.lz4`), Transfer and Install green (`.tag.transfer`,
@@ -1577,11 +1576,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `common.tsx`), and the pack formats ZSTD and LZ4 in capitals (by user decision, every language; ids,
   request fields, file names like `ampr_zstd.index` and CLI flags stay lowercase; older lines here still write `zstd`), and in running text in bold (`Prose`); paths and file names keep the extension. The debug
   FPKG is labelled `FPKG`; its files, the `Format`/`Kind` id and the CLI flag stay `pkg`. Format copy and
-  the About screen's formats table (`app/src/Formats.tsx`) follow ShadowMountPlus 1.7's README and release notes.
-  About (by user decision, the redesign: the feature tiles are gone): Compare formats (a row per format in its hue: FPKG, zstd packs, LZ4 packed folder,
-  ffpkg, exfat, ffpfs, ffpfsc, folder; each rating a `.chip` with an icon, never colour alone; Build's Compare
-  formats opens it), then Credits on a card of its own. The page's QR code lives on the Connect screen (web build).
-- Settings (the screen before About, `app/src/Settings.tsx`; by user decision): **Appearance** (theme dark /
+  format copy follow ShadowMountPlus 1.7's README and release notes. The page's QR code lives on the Connect screen (web build).
+- Settings (the last screen, `app/src/Settings.tsx`; by user decision): **Appearance** (theme dark /
   light, colour scheme (nine swatches, cobalt first), the UI language select: System + each language), **Advanced**
   ("Always show advanced options": every Build fold open; the bundled ampr-emu-ng's version, from the session's
   `bundled_ng_version`, Tauri `bundled_ng_version`; "Replace ampr_emu with ampr-emu-ng", on by default, sent as
@@ -1816,6 +1812,7 @@ cargo run -p ps5-dump-forge-cli -- convert <zstd_packed_dir> --to folder --zstd-
 cargo run -p ps5-dump-forge-cli -- convert <game_dir> --to pkg --keep-ampr-emu   # keep a game's ampr_emu (by default ampr-emu-ng replaces it)
 cargo run -p ps5-dump-forge-cli -- convert <game_dir> --to pkg --dlc <content id>... [-o <folder>]   # DLC's own fpkgs, from the game's dlc_emu.ini
 cargo run -p ps5-dump-forge-cli -- convert <game_dir> --to pkg --strip-dlc-emu   # FPKG without dlc_emu.ini, its fakelib modules and the DLC data folders
+cargo run -p ps5-dump-forge-cli -- convert <dlc_folder> --to pkg --entitlement-key <32 hex>   # additional content's licence carries the key
 cargo run -p ps5-dump-forge-cli -- convert <patch.pkg> --patch-base <base.pkg> --to folder   # a LIH patch applied to its base (any target)
 cargo run -p ps5-dump-forge-cli -- convert <update.pkg> --patch-base <game.pkg> --to pkg|folder|exfat|...   # a PS4 update merged into its game (pkg: a PS4 package)
 cargo run -p ps5-dump-forge-cli -- convert <patch_folder> --patch-base <base.pkg> --to pkg [--patch-rebuild] [-o <x.pkg>]   # an update (LIH) of a Forge-built base + folder

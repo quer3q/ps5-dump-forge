@@ -7,8 +7,10 @@ import logo from "./assets/logo.png";
 import { closeOverlays, dirname, isNetwork, Modal, notifyDeleted, panelId, tabId, usePeerPath, type SourceSelection } from "./common";
 import { Connect, PairPrompt } from "./Connect";
 import { Build } from "./build/Build";
-import { Formats } from "./Formats";
 import { useMessages } from "./i18n";
+import { getQueueHeld, isHeldJob } from "./queueHeld";
+import { Install } from "./Install";
+import { setInstallOpener } from "./installQueue";
 import type { Messages } from "./locales/en";
 import { Icon } from "./icons";
 import { Workbench } from "./workbench/Workbench";
@@ -26,9 +28,9 @@ import { jobName, sourceLine } from "./JobList";
 import { jobsReducer, remoteJobs, timeLeft, type Job } from "./jobs";
 import { useOnlineCount, useRemoteJobs } from "./useConnectState";
 
-type Tab = "build" | "workbench" | "queue" | "storage" | "transfer" | "connect" | "settings" | "formats";
+type Tab = "build" | "workbench" | "queue" | "storage" | "transfer" | "connect" | "settings" | "install";
 /** The rail's order, which L2 / R2 and the arrow keys step through. */
-const TAB_ORDER: readonly Tab[] = ["build", "queue", "transfer", "workbench", "storage", "connect", "settings", "formats"];
+const TAB_ORDER: readonly Tab[] = ["build", "queue", "transfer", "workbench", "storage", "install", "connect", "settings"];
 const TAB_ICON: Record<Tab, IconName> = {
   build: "convert",
   workbench: "anvil",
@@ -37,7 +39,7 @@ const TAB_ICON: Record<Tab, IconName> = {
   transfer: "transfer",
   connect: "link",
   settings: "settings",
-  formats: "info",
+  install: "package",
 };
 // Memoized screens: a progress, log or Connect poll event reaches only the Queue and the rail.
 const BuildScreen = memo(Build);
@@ -45,6 +47,7 @@ const WorkbenchScreen = memo(Workbench);
 const StorageScreen = memo(Storage);
 const TransferScreen = memo(Transfer);
 const ConnectScreen = memo(Connect);
+const InstallScreen = memo(Install);
 
 /** The same array until a job's id, request or result changes. */
 function useSettled(jobs: Job[]): Job[] {
@@ -62,6 +65,7 @@ function useSettled(jobs: Job[]): Job[] {
 export function App() {
   const t = useMessages().app;
   const rail = useMessages().rail;
+  const jt = useMessages().jobs;
   const prefs = usePrefs();
   const [tab, setTab] = useState<Tab>(() => (location.hash === "#connect" ? "connect" : "build"));
   const online = useOnlineCount();
@@ -101,7 +105,10 @@ export function App() {
   // Build reads `kind` only as folder or not.
   const buildGame = useCallback((path: string, folder: boolean) => convertEntry({ path, kind: folder ? "folder" : "pkg" }), [convertEntry]);
   useEffect(() => setLiveJobs(jobs), [jobs]);
-  const openFormats = useCallback(() => goTo("formats"), [goTo]);
+  useEffect(() => {
+    setInstallOpener(() => goTo("install"));
+    return () => setInstallOpener(null);
+  }, [goTo]);
   const openQueue = useCallback(() => goTo("queue"), [goTo]);
   const openConnect = useCallback(() => goTo("connect"), [goTo]);
   // A new id each time, so the same root is chosen again.
@@ -269,6 +276,7 @@ export function App() {
               { id: "transfer", label: rail.transfer, title: rail.transfer },
               { id: "workbench", label: t.workbench, title: t.workbench },
               { id: "storage", label: t.storage, title: t.storage },
+              { id: "install", label: rail.install, title: rail.install },
               // The badge: the phone bar's Connect status (the foot's is hidden there; display: none above 700px).
               { id: "connect", label: t.connect, title: t.connect, badge: (
                 <span className={online > 0 ? "conn-badge on" : "conn-badge"}>
@@ -276,7 +284,6 @@ export function App() {
                 </span>
               ) },
               { id: "settings", label: rail.settings, title: rail.settings },
-              { id: "formats", label: t.about, title: t.about },
             ]}
           />
           <div className="rail-foot">
@@ -328,12 +335,10 @@ export function App() {
             aria-labelledby={tabId("screen", "build")}
             hidden={tab !== "build"}
           >
-            {/* onCompare: the link goes away with its screen, so focus moves to the tab now shown. */}
             <BuildScreen
               selection={convertSel}
               jobs={settled}
               dispatch={dispatch}
-              onCompare={openFormats}
               active={tab === "build"}
               onQueue={openQueue}
               openWorkbench={openWorkbench}
@@ -407,12 +412,12 @@ export function App() {
             <Settings shown={tab === "settings"} />
           </div>
           <div
-            id={panelId("screen", "formats")}
+            id={panelId("screen", "install")}
             role="tabpanel"
-            aria-labelledby={tabId("screen", "formats")}
-            hidden={tab !== "formats"}
+            aria-labelledby={tabId("screen", "install")}
+            hidden={tab !== "install"}
           >
-            <Formats shown={tab === "formats"} />
+            <InstallScreen dispatch={dispatch} onQueue={openQueue} onConnect={openConnect} />
           </div>
         </main>
         </div>
@@ -466,7 +471,7 @@ export function App() {
                       <span className="quit-name">
                         {jobName(j, shown, t.job)}
                       </span>
-                      <span className="muted">{jobState(j, t)}</span>
+                      <span className="muted">{jobState(j, t, jt.held)}</span>
                     </li>
                   ))}
                 </ul>
@@ -605,8 +610,8 @@ function GitHubLink() {
   );
 }
 
-function jobState(j: Job, t: Messages["app"]): string {
-  if (j.stage === undefined) return t.queued;
+function jobState(j: Job, t: Messages["app"], held: string): string {
+  if (j.stage === undefined) return isHeldJob(getQueueHeld(), j) ? held : t.queued;
   const left = timeLeft(j);
   return t.progress(Math.floor(100 * j.shown), left && !left.step ? prettyDuration(left.ms) : null);
 }

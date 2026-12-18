@@ -18,7 +18,7 @@ It also transfers files and converts on the fly between devices on every platfor
 - **Archives as sources**: a `.zip`, `.7z` or `.rar` holding one game is browsed, converted or packed like a folder.
 - **Pack**: compress a game's assets into zstd packs or LZ4 packs, and unpack them again; a packed game converts to any format like any other.
 - **Storage**: a **Library** of your games to convert and edit, and a **File explorer** to rename, move and delete files and folders (on a computer, a paired PS5's too), with drag and drop between them.
-- **Package installer on the PS5**: lists every `.pkg` on the console's storage and drives and installs one, **PS4 packages too** (read from their own `param.sfo`, tagged PS4 beside the PS5 ones); a `.pkg` on a computer installs on a paired PS5 from Connect, read over the network.
+- **Install tab**: collects `.pkg` packages, **PS4 packages too**, and installs them all after one confirmation, on the PS5 itself or, from a computer, on a paired PS5 that reads them over the network.
 - **Edit** a dump or image: browse its files, rename, delete, add or replace files and folders, then apply the changes in place or by rebuilding the image; extract files and folders from any source. The game card shows the cover, title, required firmware, backport firmware (`fakelib/`), embedded DLC and `param.json`; leftover `.part` files from interrupted jobs are listed under it when there are any.
 - **Connect, transfers and on-the-fly conversion**: another Forge or a NAS (SMB, FTP, NFS), found by **Autodiscovery**, is a source and an output. Convert straight between devices or copy files; nothing is staged on this device.
 - **Additional content**: a DLC or an update (no `eboot.bin`, a valid `param.json`) is labelled everywhere, editable, and packs into a debug FPKG.
@@ -46,10 +46,10 @@ The app's **Pack** tab compresses a game's assets into packs that a runtime inst
 
 ## Storage
 
-The **Storage** tab holds the **Library** (the games found in a folder you choose, or on the PS5's drives)
-and a **File explorer**. Both open a game in Edit or Convert, and the Library deletes one after you confirm.
+The **Storage** tab is a **File explorer**: it opens a game in Edit or Convert and deletes one after you confirm.
 
-On the PS5, the **Package installer** view lists every `.pkg` on the console's storage and drives, with its title.
+**Install** on a `.pkg` (in the File explorer, on the Transfer tab or on a paired PS5 in Connect) adds it to the
+**Install** tab. That tab installs the whole list after one confirmation.
 
 ## Editing a game
 
@@ -73,8 +73,8 @@ at every start, or an address under **Add a device**), and you allow it on the o
 show the same check number. A NAS (SMB, FTP, NFS) is saved the same way; one saved by IP that comes back on a new
 address under the same name moves there by itself. While online, paired and saved devices are tabs in the file pickers:
 their games are converted and their folders take outputs, but in Edit they are only browsed and extracted from.
-**File Transfer** copies files and folders between any of them. A paired PS5's **Install pkg** installs a
-`.pkg` from this computer on the console, which reads it over the network. In a browser, the tab's QR code opens the page
+**File Transfer** copies files and folders between any of them. A paired PS5's **Install pkg** adds `.pkg` files
+from this computer to the Install tab for that console, which reads them over the network. In a browser, the tab's QR code opens the page
 on a phone, and File Transfer can upload to or download from the device serving the page.
 
 In the desktop app, **Dump Forge on PS5** installs Dump Forge on a console in one click: type its address and press

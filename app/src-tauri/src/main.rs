@@ -467,6 +467,23 @@ async fn cancel_job(app: AppHandle, id: JobId) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn queue_hold(app: AppHandle, held: bool) -> Result<bool, String> {
+    blocking(app, move |app, state| {
+        state.jobs(app).set_held(held);
+        Ok(held)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn queue_held(app: AppHandle) -> Result<bool, String> {
+    blocking(app, move |_, state| {
+        Ok(state.jobs.get().is_some_and(Jobs::held))
+    })
+    .await
+}
+
+#[tauri::command]
 async fn stale_parts(app: AppHandle, dirs: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
     blocking(app, move |_, _| {
         let mut seen = Vec::new();
@@ -1345,6 +1362,8 @@ fn main() {
             generated_output,
             start_job,
             cancel_job,
+            queue_hold,
+            queue_held,
             stale_parts,
             delete_path,
             move_path,

@@ -1,10 +1,9 @@
 // The one "Install this package?" question and the install job it starts on this device.
 
-import { api, prettyBytes, type ConvertRequest, type PackageContent } from "./api";
-import { Modal, openOverlay } from "./common";
+import { prettyBytes, type ConvertRequest, type PackageContent, type PackagePlatform } from "./api";
+import { basename, Modal, openOverlay } from "./common";
 import { gameTitle, useMessages } from "./i18n";
 import { Icon } from "./icons";
-import type { Action } from "./jobs";
 import { readable } from "./peers";
 
 /** What the question shows; a fact left out is not shown. */
@@ -16,17 +15,22 @@ export interface InstallInfo {
   title_id?: string | null;
   version?: string | null;
   content?: PackageContent;
+  platform?: PackagePlatform;
   /** Another device installs it (Connect's Install pkg): its name. */
   device?: string;
 }
 
-export function confirmInstall(info: InstallInfo): Promise<boolean> {
+/** One question for any number of packages. */
+/** The name a package goes by: its title, else its title ID, else its file name. */
+export const packageLabel = (i: InstallInfo): string => gameTitle(i.title_names, i.title_name ?? null) || i.title_id || basename(i.path);
+
+export function confirmInstall(infos: InstallInfo[]): Promise<boolean> {
   return new Promise((resolve) => {
     let yes = false;
     openOverlay(
       (close) => (
         <InstallDialog
-          info={info}
+          infos={infos}
           close={close}
           onYes={() => {
             yes = true;
@@ -53,18 +57,14 @@ export function installRequest(path: string): ConvertRequest {
   };
 }
 
-/** Asks, then starts an install job here (the PS5); false: cancelled; rejects with the start's error. */
-export async function installHere(info: InstallInfo, dispatch: (a: Action) => void): Promise<boolean> {
-  if (!(await confirmInstall(info))) return false;
-  const request = installRequest(info.path);
-  const id = await api.startJob(request);
-  dispatch({ type: "started", id, request });
-  return true;
-}
-
-function InstallDialog(props: { info: InstallInfo; close: () => void; onYes: () => void }) {
+function InstallDialog(props: { infos: InstallInfo[]; close: () => void; onYes: () => void }) {
   const t = useMessages().install;
-  const i = props.info;
+  const many = props.infos.length > 1;
+  const i = props.infos[0];
+  // One device for all, else each package names its own.
+  const devices = new Set(props.infos.map((x) => x.device));
+  const device = devices.size === 1 ? i.device : undefined;
+  const total = props.infos.reduce((n, x) => n + (x.size ?? 0), 0);
   const title = gameTitle(i.title_names, i.title_name ?? null);
   const known: [string, string | null | undefined, boolean][] = [
     [t.file, readable(i.path), true],
@@ -75,7 +75,7 @@ function InstallDialog(props: { info: InstallInfo; close: () => void; onYes: () 
   ];
   const facts = known.filter((f): f is [string, string, boolean] => !!f[1]);
   // A patch or an add-on installs beside the game; a game (or an unreadable package) may replace the one installed.
-  const reinstall = i.content !== "patch" && i.content !== "additional_content";
+  const reinstall = props.infos.some((x) => x.content !== "patch" && x.content !== "additional_content");
   return (
     <Modal close={props.close} className="modal card" role="alertdialog" labelledBy="inst-title" describedBy="inst-text">
       <div className="modal-head">
@@ -83,19 +83,43 @@ function InstallDialog(props: { info: InstallInfo; close: () => void; onYes: () 
           <Icon name="package" />
         </span>
         <h2 id="inst-title" dir="auto">
-          {i.device ? t.titleOn(i.device) : t.title}
+          {many ? t.titleMany(props.infos.length, device) : device ? t.titleOn(device) : t.title}
         </h2>
       </div>
-      <dl className="tiles device-facts">
-        {facts.map(([label, value, path]) => (
-          <div className={path || label === t.game ? "tile wide" : "tile"} key={label}>
-            <dt>{label}</dt>
-            <dd className={path ? "mono" : undefined} dir={path ? "ltr" : "auto"}>
-              {value}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      {many ? (
+        <>
+          <details className="fold">
+            <summary>{t.showList(props.infos.length)}</summary>
+            <ul className="install-list">
+              {props.infos.map((x) => (
+                <li key={x.path}>
+                  <span dir="auto">{packageLabel(x)}</span>
+                  <span className="muted">
+                    {devices.size > 1 && x.device && <bdi>{x.device} · </bdi>}
+                    {typeof x.size === "number" && <bdi>{prettyBytes(x.size)}</bdi>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </details>
+          {total > 0 && (
+            <p className="muted">
+              {t.total}: <bdi>{prettyBytes(total)}</bdi>
+            </p>
+          )}
+        </>
+      ) : (
+        <dl className="tiles device-facts">
+          {facts.map(([label, value, path]) => (
+            <div className={path || label === t.game ? "tile wide" : "tile"} key={label}>
+              <dt>{label}</dt>
+              <dd className={path ? "mono" : undefined} dir={path ? "ltr" : "auto"}>
+                {value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <div id="inst-text">
         <p className="muted">{t.text}</p>
         {reinstall && (

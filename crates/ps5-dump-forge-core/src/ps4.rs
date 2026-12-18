@@ -273,6 +273,7 @@ pub(crate) fn refusal(req: &ConvertRequest, kind: Ps4Kind) -> Option<&'static st
         || req.remove_backport
         || req.restore_metadata
         || req.strip_dlc_emu
+        || req.entitlement_key.is_some()
         || !req.dlc.is_empty()
         || req.pack_profile.is_some()
     {

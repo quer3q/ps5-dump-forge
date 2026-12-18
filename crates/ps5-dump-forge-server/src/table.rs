@@ -210,6 +210,7 @@ mod tests {
             patch_base: None,
             patch_rebuild: false,
             strip_dlc_emu: false,
+            entitlement_key: None,
         }
     }
 

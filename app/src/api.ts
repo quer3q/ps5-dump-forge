@@ -5,6 +5,7 @@ import { msg, num } from "./i18n";
 import { basename } from "./paths";
 import { readable, type NasProtocol } from "./peers";
 import { shownRoots } from "./prefs";
+import { setQueueHeld } from "./queueHeld";
 import type { DropEvent, DropItem, PickOptions, Unlisten } from "./transport";
 
 export type { DropEvent, DropItem, HostTree } from "./transport";
@@ -362,6 +363,8 @@ export interface Inspection {
   additional_content?: boolean;
   /** A PS4 game, update or add-on; null for a PS5 one. */
   ps4_kind?: "game" | "patch" | "addon" | null;
+  /** An additional-content .pkg's entitlement key, 32 hex. */
+  entitlement_key?: string | null;
   lz4?: Lz4Facts | null;
   zstd_packed?: boolean;
   cover: string | null;
@@ -423,30 +426,11 @@ export type PackageContent = "game" | "patch" | "additional_content" | "unknown"
 /** Which console the package is for, by the magic its header carries. */
 export type PackagePlatform = "ps4" | "ps5" | "unknown";
 
-/** The title fields are null when its container can't be read. */
-export interface PackageEntry {
-  path: string;
-  size: number;
-  platform: PackagePlatform;
-  content_id: string | null;
-  title_id: string | null;
-  title_name: string | null;
-  title_names: Record<string, string>;
-  version: string | null;
-  content: PackageContent;
-  has_cover: boolean;
-}
-
 /** Bytes per second each way over `bytes`. */
 export interface SpeedTest {
   up_bytes_per_s: number;
   down_bytes_per_s: number;
   bytes: number;
-}
-
-export interface PackageScan {
-  entries: PackageEntry[];
-  truncated: boolean;
 }
 
 /** A link's `path` is where it points, resolved. */
@@ -668,6 +652,8 @@ export const api = {
     signal?: AbortSignal,
   ) => transport.stage(source, gamePath, file, onProgress, signal),
   forgetJobs: (ids: number[]) => transport.forgetJobs(ids),
+  queueHold: (held: boolean) => transport.queueHold(held).then((h) => (setQueueHeld(h), h)),
+  queueHeld: () => transport.queueHeld().then((h) => (setQueueHeld(h), h)),
   discardStaged: (source: string) => transport.discardStaged(source),
   cancelJob: (id: JobId) => invoke<void>("cancel_job", { id }),
   /** The page asks first; core refuses links, roots and anything a job uses. */
@@ -690,7 +676,6 @@ export const api = {
   /** The app: the home folder; null in the http build. */
   homeFolder: () => (web ? Promise.resolve(null) : invoke<string | null>("home_folder")),
   bundledNgVersion: () => invoke<string | null>("bundled_ng_version"),
-  packageScan: () => transport.packageScan(),
   staleParts: (dirs: string[]) => invoke<string[]>("stale_parts", { dirs }),
   /** The http build does nothing here (the row shows the path). */
   reveal: (id: JobId) => invoke<void>("reveal", { id }),

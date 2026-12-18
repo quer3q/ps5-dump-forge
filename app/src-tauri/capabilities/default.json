@@ -16,6 +16,8 @@
     "allow-generated-output",
     "allow-start-job",
     "allow-cancel-job",
+    "allow-queue-hold",
+    "allow-queue-held",
     "allow-stale-parts",
     "allow-delete-path",
     "allow-move-path",

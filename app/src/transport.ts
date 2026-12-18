@@ -1,6 +1,6 @@
 // What api.ts runs on, picked at build time by the `forge-transport` alias (vite.config.ts): transport-tauri.tsx or transport-http.tsx. Types only.
 
-import type { JobId, PackageScan, SpeedTest } from "./api";
+import type { JobId, SpeedTest } from "./api";
 
 export type Unlisten = () => void;
 
@@ -90,6 +90,10 @@ export interface Transport {
   discardStaged(source: string): Promise<void>;
   /** http build: drops these finished jobs from the server's list so a reload does not restore them; the app keeps none. */
   forgetJobs(ids: number[]): Promise<void>;
+  /** Holds or starts this device's queue; resolves with the new state. */
+  queueHold(held: boolean): Promise<boolean>;
+  /** Whether it is held now (the http build follows the poller). */
+  queueHeld(): Promise<boolean>;
   /** Tauri `connect_<cmd>` or `/api/connect/<cmd>` (`state` a GET), snake_case keys both ways; `nas_save` resolves with its bare id. */
   connect<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
   /** http build: Connect's phone upload; `replace`: a file at that name is replaced. The app rejects. */
@@ -102,7 +106,6 @@ export interface Transport {
     replace?: boolean,
   ): Promise<string>;
   connectDownloadUrl(path: string): string | null;
-  packageScan(): Promise<PackageScan>;
   /** Tauri `connect_install {keyId, path}` (camelCase), `POST /api/connect/install {key_id, path}`. */
   connectInstall(keyId: string, path: string): Promise<JobId>;
   /** 128 MiB each way over FLINK's lanes, nothing on disk; Tauri takes `{keyId, run}`, the server `{key_id, run}`. */

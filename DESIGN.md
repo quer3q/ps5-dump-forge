@@ -120,15 +120,13 @@ Each is an ink on its own tint.
 | `--lz4-ink` / `--lz4-tint` / `--lz4-line` | The pack hue: `.tag.lz4` on a pack job |
 | `--danger-wash` / `--danger-text` / `--danger-title` | A job's `.error-box`, a blocking finding (`ul.findings li.block`) |
 | `--warn-wash` | `ul.findings li`, `.tile.damaged` |
-| `--rate-good-ink` / `--rate-good-tint`, `--rate-ok-ink` / `--rate-ok-tint`, `--rate-bad-ink` / `--rate-bad-tint` | About's rating chips (`.chip.good`, `.chip.ok`, `.chip.bad`) |
 | `--pk-ink`, `--pk-green`, `--pk-cyan`, `--pk-glow` | A packed source's AMPR tile (`.tile.neon.packed`) |
 | `--wash` / `--wash-hi` | An explorer row's hover / focus fill |
 | `--orange` | The brand glow's orange (the logo's shadow), never text |
 
 **Format hues.** `.fmt-*` sets `--h` (text), `--h-bg` (tint) and `--h-line`; a light value for each
 follows under `html[data-theme="light"] .fmt-*`. They mark a format wherever it is named as a fact:
-the `.tag.fmt` pills (`FormatPill` in `common.tsx`), a job's format pill, About's
-Compare formats rows and the Kraken level chips (below).
+the `.tag.fmt` pills (`FormatPill` in `common.tsx`), a job's format pill and the Kraken level chips (below).
 
 | Format | Class | Dark `--h` | Light `--h` |
 |---|---|---|---|
@@ -158,7 +156,7 @@ No `border` draws an edge. What separates rows of one list is a 1px `--line` div
 of the list's edges (`inset-inline: 12px`): `.xrow::after` and `ul.rows > li::after` (the explorers,
 the picker, plain row lists), none under the last row. Vite's safari14 target lowers logical inset/radius into a multi-argument `:lang()` Chromium drops, so those rules are written physically with a `[dir="rtl"]` override. The other lines are dividers of the same weight
 inside a padded box: `.settings-row + .settings-row`, `.quit-jobs li + li`, `.rail-foot` above the
-rail's foot, and `.storage-actions .library-views` before the Package installer's Cards/List buttons.
+rail's foot.
 
 Shadows (`--shadow`) belong to layers that float: `.menu`, `.modal`, `.update-toast`, the phone's
 bottom rail. A card has none.
@@ -185,7 +183,7 @@ bottom rail. A card has none.
   chosen = a soft fill + 600.
   - `.seg` / `.seg-opt`: a segmented track (`--inset`, 3px padding) of pill options; chosen
     (`.on`, `aria-pressed`, `aria-checked`) `--accent-soft` + `--fg`. Used by the view switch
-    (`.seg.view-switch`: Storage's views, Connect's filter), the picker's device
+    (`.seg.view-switch`: Connect's filter), the picker's device
     tabs (`.seg.pick-tabs`) and Settings' theme choice. Edit's mode choice is a `.seg.formats.inner` of
     `.seg-choice.mode-hue` options: In place in the Done green (`.mode-green`), Rebuild in the danger red
     (`.mode-red`), each option's text in its hue chosen or not.
@@ -214,7 +212,7 @@ bottom rail. A card has none.
   sideways. `button.dev-tab-add` (+, quiet) at the end opens Connect.
 - **Format chips in one colour.** Build's format row (`button.b-chip`, no `.fmt-*` class) and its
   packs row choose in the accent's soft fill, as every other choice does. A format keeps its hue where
-  it is shown as a fact (`.tag.fmt`, About).
+  it is shown as a fact (`.tag.fmt`).
 - **Level chips are toned by package size** (`button.b-lv`, 36px, the existing level icons: the pack preset
   and the FPKG Kraken level): the smallest output green (`.lv-green`, `--ok`), the middle teal (`.lv-teal`,
   `--lv-teal`, styles.css), the quickest amber (`.lv-amber`, `--warn`), stored gray (`.lv-gray`, `--muted`);
@@ -287,8 +285,8 @@ replaced the old sticky header and its tab bar. `.content` scrolls on its own; `
 - **Rail** (`.rail`, `--rail-w` 15rem): a `--rail` card with `--radius-lg`, 12px off the window's start
   edge (the right in RTL). `.rail-head`: the logo (`.brand`, 30px, its orange glow a `drop-shadow` that
   follows its shape) and the collapse button (`button.rail-toggle`). `.rail-nav`: one vertical tablist
-  (`RailNav` in `App.tsx`; Up, Down, Home, End) of Build, Queue, Transfer, Workbench (the anvil icon), Storage, Connect, Settings,
-  About. No screen has a page header: the rail names it.
+  (`RailNav` in `App.tsx`; Up, Down, Home, End) of Build, Queue, Transfer, Workbench (the anvil icon), Storage, Install, Connect,
+  Settings. No screen has a page header: the rail names it.
 - **Items** (`.rail .rail-item`): 40px, `--radius`, a 20px icon and a `.rail-label`; `--fg-2` until
   hovered (`--surface-2`). Selected (`aria-selected="true"`): `--accent-soft`, `--fg`, 600, its icon in
   `--accent`. A tab's unfinished jobs show as `.count` at the label's end (`--fg` on `--page`; on the
@@ -310,7 +308,7 @@ replaced the old sticky header and its tab bar. `.content` scrolls on its own; `
 
 - **Build** (`.screen.build`, `build/*.tsx`, `build/build.css`; Convert and Pack in one): a column of step
   cards with no numbers (`.build-steps` > `.card.build-step`): Source (`.src-2b`), Target (Packs and
-  Format `.b-chips`, the level chips, the result panel; a small Compare formats in its head, How pack works
+  Format `.b-chips`, the level chips, the result panel, How pack works
   among the opened pack chips), Backport (the Remove backport switch, off with a muted `.b-why` line when it
   doesn't apply), Options (Restore metadata online with its Recommended notice, Delete the source, the
   Advanced fold with Full verification), Summary. A **From Workbench** step comes first when Languages sent a hand-off (below); Build has
@@ -344,10 +342,9 @@ replaced the old sticky header and its tab bar. `.content` scrolls on its own; `
   (`.explorer`, `.explorer-well`, `.xgrid` of `.xrow`s: `.xname`, `.xsize`, `.xact`) marks changes with
   `.tag.xmark`, a drop target with the accent's soft fill (`.xrow.drop`, `.explorer-well.drop`); the
   `.pending-bar` above it carries the count, `.edit-mode` and the uploads' `.upload-line`.
-- **Storage** (`.storage-card`, `.storage-head` with `.seg.view-switch` first on the PS5, `.storage-actions`):
+- **Storage** (`.storage-card`, `.storage-head`, `.storage-actions`):
   the File explorer (`.files-panes`, `.files-tree` beside the list from 880px, its current folder in the
-  accent's soft fill; the device tabs above it, each tab's card a `.dev-window`) and on the PS5 the Package installer (`.library-well`,
-  `.library-cards` of `.library-card` or `.library-rows` of `.library-row`). The PS5's free space reads in
+  accent's soft fill; the device tabs above it, each tab's card a `.dev-window`) alone. The PS5's free space reads in
   `.library-storage`.
 - **Transfer** (`.transfer-screen`, `transfer.css`): the device tabs (`.transfer-tabs`) over one
   `.card.dev-window.transfer-window` holding `.transfer-panes`: two `.transfer-pane`s side by
@@ -364,8 +361,7 @@ replaced the old sticky header and its tab bar. `.content` scrolls on its own; `
   hint at the start, the control at the end, an inset divider between rows): Appearance (theme as a
   `.seg`, scheme as `.swatches`, the language), Advanced (always show the folds, the ampr_emu choice
   with the bundled ampr-emu-ng's version as a `.tag`), Output names and, on the PS5, notifications.
-- **About**: Compare formats (`.fmt-table` of `.fmt-row`, ratings as
-  `.chip.good` / `.ok` / `.bad`: tint, icon and text) and Credits (`.credit-list`).
+- **Install** (`Install.tsx`): a `.card.library.install-card` of the queued packages (`.library-rows` of `.library-row`, a failed one with a `.note-line.block`; an `.empty` panel when none) with Add packages and Clear in its `.storage-head`, then a `.card.compact.install-go` with the target select (a computer) or a warn `.note-line` with Open Connect, and the primary Install button.
 - **Picker** (`.modal.picker`, 560px): device tabs (`.seg.pick-tabs`), `.crumbs`, this device's bookmark chips (`.bm-strip`, local tab only, no toggle), an inset list (`ul.rows.pick-list` of `button.pick-row`; `.chosen` in the accent's
   soft fill, `.off` greyed) and `.pick-foot`.
 - **Dialogs** (`.modal-backdrop` > `.modal`, 440px, `--card` with `--shadow`): one question each, Cancel
@@ -448,7 +444,7 @@ fold chevrons, the rail toggle, the spinners, the waiting dots (`.dots`), and a 
 
 ## Copy
 
-- Plain user language: say what a format is for, not its spec. About explains the formats.
+- Plain user language: say what a format is for, not its spec.
 - The debug package is labelled FPKG wherever it is shown; files are saved as `.pkg`, and the internal
   id and the CLI flag stay `pkg`. The UI names formats without the dot.
 - Errors lead with a sentence a user understands ("Can't build this game as **exfat**:"), then quote

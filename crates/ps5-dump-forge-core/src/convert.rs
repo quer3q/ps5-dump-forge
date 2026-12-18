@@ -756,6 +756,18 @@ fn strip_dlc_refusal(req: &ConvertRequest) -> Option<&'static str> {
         ))
 }
 
+/// Why `entitlement_key` can't go with this request: a plain conversion to `.pkg` only, from any
+/// source (a DLC `.pkg` rebuilt with its key too).
+fn entitlement_refusal(req: &ConvertRequest) -> Option<&'static str> {
+    let key = req.entitlement_key.as_deref()?;
+    if crate::package::entitlement_key(key).is_none() {
+        return Some("entitlement_key: 32 hex digits");
+    }
+    (other_modes(req) || req.format != Format::Pkg || req.patch_base.is_some()).then_some(
+        "entitlement_key: only with a conversion to .pkg (a DLC's key is its dlc_emu.ini's)",
+    )
+}
+
 /// A patch over its base, opened as the whole updated game; both files are stamped.
 fn open_patched(source: &Path, base: &Path) -> anyhow::Result<(Box<dyn SourceTree>, SourceStamp)> {
     let stamp = SourceStamp::take(source, Kind::Pkg)?.with_parts(&[base.to_path_buf()])?;
@@ -783,6 +795,7 @@ pub(crate) fn convert(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobRepo
         .or_else(|| crate::patch_build::refusal(req, make_patch))
         .or_else(|| patch_base_refusal(req, make_patch))
         .or_else(|| strip_dlc_refusal(req))
+        .or_else(|| entitlement_refusal(req))
     {
         return Err(preflight_failed(vec![why.to_string()]));
     }
@@ -885,7 +898,8 @@ pub(crate) fn build(
     if !req.edits.is_empty() && rebuild.is_none() {
         return crate::edit_job::run(req, ctx);
     }
-    let req = rebuild.as_ref().unwrap_or(req);
+    let mut req = rebuild.as_ref().unwrap_or(req);
+    let keyed;
     let rebuild = rebuild.is_some();
     ctx.stages(&stages(req));
     ctx.progress("scan", 0, 1);
@@ -964,14 +978,52 @@ pub(crate) fn build(
     {
         return Err(preflight_failed(vec![why.to_string()]));
     }
-    let source = match dlc {
+    let (source, found) = match dlc {
         Some(id) => {
-            let (tree, line) = crate::dlc::package(source, id)?;
+            let (tree, line, found) = crate::dlc::package(source, id)?;
             ctx.log(line);
-            tree
+            (tree, found)
         }
-        None => source,
+        None => {
+            let mut source = source;
+            // A dumper's key beside a DLC folder's files; a game (`eboot.bin`) ignores it.
+            let plain = req.format == Format::Pkg
+                && ps4.is_none()
+                && req.patch_base.is_none()
+                && !other_modes(req);
+            let found = match (&req.entitlement_key, plain) {
+                (Some(k), _) => Some((k.clone(), "typed key".to_string())),
+                (None, true)
+                    if !source
+                        .files()
+                        .iter()
+                        .any(|f| f.path.eq_ignore_ascii_case("eboot.bin")) =>
+                {
+                    match crate::package::key_dat(source.as_mut(), "")? {
+                        Some(k) => Some((k, crate::package::KEY_DAT.to_string())),
+                        // A keyed DLC `.pkg` rebuilt keeps its key (its licence isn't in the tree).
+                        None if kind == Kind::Pkg && !crate::remote::is_remote(&req.source) => {
+                            ps5_dump_forge_fpkg::entitlement_key(&req.source).map(|k| {
+                                let hex = k.iter().map(|b| format!("{b:02x}")).collect();
+                                (hex, "the source package's licence".to_string())
+                            })
+                        }
+                        None => None,
+                    }
+                }
+                _ => None,
+            };
+            (source, found)
+        }
     };
+    if let Some((key, from)) = found {
+        ctx.log(format!("fpkg: entitlement key from {from}"));
+        keyed = ConvertRequest {
+            entitlement_key: Some(key),
+            ..req.clone()
+        };
+        req = &keyed;
+    }
     let source = match req.leave_out.is_empty() {
         true => source,
         false => crate::languages::leave_out(source, &req.leave_out)

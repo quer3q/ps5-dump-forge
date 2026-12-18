@@ -308,18 +308,28 @@ pub fn playgo_scenario_extra(language: Option<&str>, game: &GameLanguages) -> Ex
 
 /// The debug license entries for `content_id`: `license.dat` (0x0400, key 3) and
 /// `license.info` (0x0401, key 4), as in Sony's and LibProsperoPkg's packages.
-pub fn license_extras(content_id: &str) -> Vec<ExtraEntry> {
+pub fn license_extras(content_id: &str, ac_key: Option<[u8; 16]>) -> Vec<ExtraEntry> {
+    let (dat, info) = match ac_key {
+        Some(k) => (
+            crate::license::license_dat_ac(content_id, k).to_vec(),
+            crate::license::license_info_ac(content_id, k).to_vec(),
+        ),
+        None => (
+            crate::license::license_dat(content_id).to_vec(),
+            crate::license::license_info(content_id).to_vec(),
+        ),
+    };
     vec![
         ExtraEntry {
             id: 0x0400,
             name: "license.dat",
-            data: crate::license::license_dat(content_id).to_vec(),
+            data: dat,
             key_index: Some(3),
         },
         ExtraEntry {
             id: 0x0401,
             name: "license.info",
-            data: crate::license::license_info(content_id).to_vec(),
+            data: info,
             key_index: Some(4),
         },
     ]

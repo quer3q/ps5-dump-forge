@@ -10,6 +10,7 @@ import { Icon } from "../icons";
 import { jobType, type Action, type Job } from "../jobs";
 import { getPrefs } from "../prefs";
 import { inspectSource } from "../password";
+import { useQueueHeld } from "../queueHeld";
 import { useOutput } from "../target";
 import { backportStep } from "./backport";
 import { fromWorkbenchStep } from "./fromWorkbench";
@@ -163,7 +164,6 @@ export function Build(props: {
   active: boolean;
   /** A game the File explorer opened here; each new `id` is read once. */
   selection?: SourceSelection | null;
-  onCompare: () => void;
   onQueue?: () => void;
   /** `path`: the game the tool opens on. */
   openWorkbench: (tool: ToolId, path?: string) => void;
@@ -415,7 +415,8 @@ export function Build(props: {
   // The panel shows a compressed size but core checks room for the uncompressed one.
   const raw = !!est && est.estimated_bytes < est.logical_bytes * 0.95 && (!!derived.packKind || fmt === "pkg" || fmt === "ffpfsc");
 
-  const queue = props.jobs.some(heavy);
+  const held = useQueueHeld();
+  const queue = held || props.jobs.some(heavy);
   const [queued, setQueued] = useState(false);
   useEffect(() => {
     if (!queued) return;
@@ -507,12 +508,6 @@ export function Build(props: {
               <div className="build-step-head">
                 <h3 id={`b-step-${s.id}`}>{s.title()}</h3>
                 {s.id === fromWorkbenchStep.id && <span className="tag blue">{wb.isNew}</span>}
-                {s.id === "packs" && (
-                  <button type="button" className="small b-head-btn" onClick={props.onCompare}>
-                    <Icon name="table" />
-                    {t.compare}
-                  </button>
-                )}
               </div>
               <ResultSlot.Provider value={s.id === "packs" ? panel : null}>
                 <s.Body ctx={ctx} state={states[s.id]} set={(patch: object) => setStep(s.id, patch)} />

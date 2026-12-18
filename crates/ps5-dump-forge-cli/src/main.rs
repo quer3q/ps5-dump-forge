@@ -24,6 +24,7 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
                          [--level 0..9] [--lz4-unpack | --lz4-pack]
                          [--lz4-level 0|3..12] [--keep-ampr-emu]
                          [--patch-base <base.pkg> [--patch-rebuild]] [--strip-dlc-emu]
+                         [--entitlement-key <32 hex>]
        ps5-dump-forge convert <game> --to pkg --dlc <content id>... [-o <folder>]
        ps5-dump-forge convert <source> --to folder|exfat|ffpkg|ffpfs|ffpfsc --zstd-pack
                          [--zstd-level 1..22]
@@ -135,6 +136,10 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
   --strip-dlc-emu
             with --to pkg: leave the DLC emulator out of a game's package (dlc_emu.ini, its
             fakelib modules and the DLC folders); build the DLC with Workbench's DLC packages
+  --entitlement-key
+            with --to pkg of a DLC (no eboot.bin): its 16-byte key, 32 hex digits, written into the
+            package's licence as Sony's additional content has it; without it, a DLC's
+            entitlement_key.dat (or, for --dlc, the game's entitlements.txt) is used
   --check   with edit: report whether the edits fit, in place or rebuilt (EditCheck JSON on
             stdout); exits 1 when the mode the command would run doesn't. Nothing is edited,
             but an interrupted edit's undo journal beside the image is settled first
@@ -229,6 +234,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
     let mut patch_base = None;
     let mut patch_rebuild = false;
     let mut strip_dlc_emu = false;
+    let mut entitlement_key = None;
     let mut password_stdin = false;
     while let Some(arg) = args.next() {
         let mut value = |flag: &str| args.next().ok_or(format!("{flag} needs a value"));
@@ -242,6 +248,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
             "--delete-source" => delete_source = true,
             "--restore-metadata" => restore_metadata = true,
             "--strip-dlc-emu" => strip_dlc_emu = true,
+            "--entitlement-key" => entitlement_key = Some(text(value("--entitlement-key")?)?),
             "--patch-rebuild" => patch_rebuild = true,
             "--patch-base" => patch_base = Some(PathBuf::from(value("--patch-base")?)),
             "--to" => to = Some(parse_format(&text(value("--to")?)?)?),
@@ -407,6 +414,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                     patch_base,
                     patch_rebuild,
                     strip_dlc_emu,
+                    entitlement_key,
                 },
                 password_stdin,
             })
@@ -577,6 +585,7 @@ fn base_request(source: PathBuf, format: Format) -> ConvertRequest {
         patch_base: None,
         patch_rebuild: false,
         strip_dlc_emu: false,
+        entitlement_key: None,
     }
 }
 
@@ -957,6 +966,9 @@ fn inspect(path: &Path, password: Option<&ArchivePassword>, json: bool) -> ExitC
     );
     if let Some(k) = found.ps4_kind {
         text += &format!("ps4:        {}\n", k.as_str());
+    }
+    if let Some(k) = &found.entitlement_key {
+        text += &format!("entitlement key: {k}\n");
     }
     if let Some(v) = &found.forge_version {
         text += &format!("forge:      v{v}\n");

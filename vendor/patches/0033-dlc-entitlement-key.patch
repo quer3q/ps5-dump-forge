@@ -1,0 +1,177 @@
+diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
+index 25c6387..2e878e2 100644
+--- a/ps5upload-fpkg/src/build.rs
++++ b/ps5upload-fpkg/src/build.rs
+@@ -103,6 +103,9 @@ pub struct BuildRequest {
+     /// Build a delta target over this base (see [`crate::delta`]): a Kraken, plaintext build
+     /// that keeps the base's stored image and appends the rest. `None` in every constructor.
+     pub delta: Option<std::sync::Arc<crate::delta::DeltaBase>>,
++    /// The entitlement key of an additional-content package, written into its licence (type 33).
++    /// Refused for anything else.
++    pub entitlement_key: Option<[u8; 16]>,
+ }
+ 
+ /// The game as the build reads it, made from the source as it was opened, or why it can't be.
+@@ -150,6 +153,7 @@ impl BuildRequest {
+             env_overrides: true,
+             playgo_placeholders: true,
+             imports_ampr: None,
++            entitlement_key: None,
+             delta: None,
+         }
+     }
+@@ -186,6 +190,7 @@ impl BuildRequest {
+             env_overrides: false,
+             playgo_placeholders: false,
+             imports_ampr: None,
++            entitlement_key: None,
+             delta: None,
+         }
+     }
+@@ -1062,7 +1067,16 @@ fn prepare_with(
+     check_cancel(control)?;
+     // The debug license the console's launch checks need (see `license`), generated for this
+     // content id. A dump's own license files are never used: they belong to another console.
+-    extras.extend(cnt_write::license_extras(&content_id));
++    let is_dlc = cnt_write::content_class(&param_json, files.iter().any(|f| f.path == "eboot.bin"))
++        .0
++        == 0x21;
++    if request.entitlement_key.is_some() && !is_dlc {
++        return format_err("an entitlement key belongs to additional content only".to_string());
++    }
++    extras.extend(cnt_write::license_extras(
++        &content_id,
++        request.entitlement_key,
++    ));
+     // The game's own languages. Its dump's PlayGo scenario and chunk table are left out above as
+     // stale copies, but what they say about languages is the game's. Packages used to declare
+     // all 31 languages for a game that has neither file, and the console then listed a language
+diff --git a/ps5upload-fpkg/src/cnt_write.rs b/ps5upload-fpkg/src/cnt_write.rs
+index 4d84553..7cb79fa 100644
+--- a/ps5upload-fpkg/src/cnt_write.rs
++++ b/ps5upload-fpkg/src/cnt_write.rs
+@@ -308,18 +308,28 @@ pub fn playgo_scenario_extra(language: Option<&str>, game: &GameLanguages) -> Ex
+ 
+ /// The debug license entries for `content_id`: `license.dat` (0x0400, key 3) and
+ /// `license.info` (0x0401, key 4), as in Sony's and LibProsperoPkg's packages.
+-pub fn license_extras(content_id: &str) -> Vec<ExtraEntry> {
++pub fn license_extras(content_id: &str, ac_key: Option<[u8; 16]>) -> Vec<ExtraEntry> {
++    let (dat, info) = match ac_key {
++        Some(k) => (
++            crate::license::license_dat_ac(content_id, k).to_vec(),
++            crate::license::license_info_ac(content_id, k).to_vec(),
++        ),
++        None => (
++            crate::license::license_dat(content_id).to_vec(),
++            crate::license::license_info(content_id).to_vec(),
++        ),
++    };
+     vec![
+         ExtraEntry {
+             id: 0x0400,
+             name: "license.dat",
+-            data: crate::license::license_dat(content_id).to_vec(),
++            data: dat,
+             key_index: Some(3),
+         },
+         ExtraEntry {
+             id: 0x0401,
+             name: "license.info",
+-            data: crate::license::license_info(content_id).to_vec(),
++            data: info,
+             key_index: Some(4),
+         },
+     ]
+diff --git a/ps5upload-fpkg/src/license.rs b/ps5upload-fpkg/src/license.rs
+index 8333aa3..77442e4 100644
+--- a/ps5upload-fpkg/src/license.rs
++++ b/ps5upload-fpkg/src/license.rs
+@@ -18,6 +18,7 @@ pub const LICENSE_INFO_LEN: usize = 512;
+ 
+ /// The license content type of an application (game or app).
+ const APPLICATION: u16 = 32;
++const ADDITIONAL_CONTENT: u16 = 33;
+ 
+ /// SHA-256 DigestInfo prefix for a PKCS#1 v1.5 signature.
+ const SHA256_DIGEST_INFO: [u8; 19] = [
+@@ -40,6 +41,20 @@ pub fn license_dat_for(
+     content_id: &str,
+     drm_type: u16,
+     content_type: u16,
++) -> [u8; LICENSE_DAT_LEN] {
++    dat(content_id, drm_type, content_type, None)
++}
++
++/// The additional-content licence LibProsperoPkg writes: type 33, `d[86..88]` 0, `key` in the secret.
++pub fn license_dat_ac(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_DAT_LEN] {
++    dat(content_id, PS5_DRM, ADDITIONAL_CONTENT, Some(key))
++}
++
++fn dat(
++    content_id: &str,
++    drm_type: u16,
++    content_type: u16,
++    key: Option<[u8; 16]>,
+ ) -> [u8; LICENSE_DAT_LEN] {
+     let cid = content_id.as_bytes();
+     let mut d = [0u8; LICENSE_DAT_LEN];
+@@ -52,7 +67,7 @@ pub fn license_dat_for(
+     d[80..82].copy_from_slice(&512u16.to_be_bytes());
+     d[82..84].copy_from_slice(&drm_type.to_be_bytes());
+     d[84..86].copy_from_slice(&content_type.to_be_bytes());
+-    d[86..88].copy_from_slice(&3u16.to_be_bytes());
++    d[86..88].copy_from_slice(&(if key.is_some() { 0u16 } else { 3 }).to_be_bytes());
+     d[103] = 1;
+ 
+     // The key block: the second half of SHA-256(content id padded to 48), encrypted under the
+@@ -62,6 +77,9 @@ pub fn license_dat_for(
+     let h = Sha256::digest(padded);
+     let mut block = [0u8; 144];
+     block[..16].copy_from_slice(&h[16..32]);
++    if let Some(k) = key {
++        block[112..128].copy_from_slice(&k);
++    }
+     crate::crypto::aes128_cbc_encrypt(
+         &keys::RIF_DEBUG_KEY,
+         h[..16].try_into().unwrap(),
+@@ -90,6 +108,13 @@ pub fn license_info_for(content_id: &str, content_type: u16) -> [u8; LICENSE_INF
+     d
+ }
+ 
++/// The `license.info` of an additional-content package: `key` at 0x30, type 33.
++pub fn license_info_ac(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_INFO_LEN] {
++    let mut d = license_info_for(content_id, ADDITIONAL_CONTENT);
++    d[48..64].copy_from_slice(&key);
++    d
++}
++
+ /// PKCS#1 v1.5 signature of a SHA-256 digest with the debug RIF key.
+ fn sign_sha256(digest: &[u8]) -> [u8; 256] {
+     let mut em = [0xffu8; 256];
+@@ -145,4 +170,26 @@ mod tests {
+         assert_eq!(&info[68..72], &[0, 0, 0, 32]);
+         assert_eq!(&info[76..80], &[0, 0, 0, 1]);
+     }
++
++    #[test]
++    fn additional_content_licence_carries_the_key() {
++        let key = [0x0b; 16];
++        let lic = license_dat_ac(CID, key);
++        assert_eq!(&lic[84..88], &[0, 33, 0, 0]);
++        let mut block: [u8; 144] = lic[624..768].try_into().unwrap();
++        crate::crypto::aes128_cbc_decrypt(
++            &keys::RIF_DEBUG_KEY,
++            lic[608..624].try_into().unwrap(),
++            &mut block,
++        );
++        assert_eq!(&block[112..128], &key);
++        let info = license_info_ac(CID, key);
++        assert_eq!(&info[48..64], &key);
++        assert_eq!(&info[64..72], &[0, 0, 0, 0, 0, 0, 0, 33]);
++        // Keyless output is unchanged.
++        let old = license_dat(CID);
++        assert_eq!(&old[84..88], &[0, 32, 0, 3]);
++        assert_eq!(old, license_dat_for(CID, PS5_DRM, APPLICATION));
++        assert_eq!(license_info(CID)[48..64], [0; 16]);
++    }
+ }

@@ -13,6 +13,8 @@ const COMMANDS: &[&str] = &[
     "generated_output",
     "start_job",
     "cancel_job",
+    "queue_hold",
+    "queue_held",
     "stale_parts",
     "delete_path",
     "move_path",

@@ -348,7 +348,7 @@ export function openOverlay(render: (close: () => void) => ReactNode, onClosed?:
 
 /** Not a button taken out of the Tab order (a TabList's or ViewSwitch's unselected options). */
 export const FOCUSABLE =
-  'button:not(:disabled):not([tabindex="-1"]), a[href], input:not(:disabled), [tabindex]:not([tabindex="-1"])';
+  'button:not(:disabled):not([tabindex="-1"]), a[href], input:not(:disabled), summary, [tabindex]:not([tabindex="-1"])';
 
 /** Escape and a click outside close it; Tab stays inside (old WebKit has no `inert`). Without `close` it takes no keys at all (the PS5's Circle leaves the page). */
 export function Modal(props: {
@@ -742,6 +742,12 @@ function Facts({ ins, full, rest, ampr }: { ins: Inspection; full: boolean; rest
         <div className="tile wide">
           <dt>{t.contentId}</dt>
           <dd className={ins.content_id ? "value mono" : "value"}>{ins.content_id ?? "—"}</dd>
+        </div>
+      )}
+      {full && ins.entitlement_key && (
+        <div className="tile wide">
+          <dt>{t.entitlementKey}</dt>
+          <dd className="value mono">{ins.entitlement_key}</dd>
         </div>
       )}
       {full && ins.forge_version !== null && (

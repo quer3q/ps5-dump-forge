@@ -20,6 +20,7 @@ import { Icon, type IconName } from "./icons";
 import { canRetry as retryable, DEFAULT_ZSTD_LEVEL, isCancelled, jobType, packJob, stageFraction, stageWeight, timeLeft, type Action, type Job, type JobType } from "./jobs";
 import { LEVEL_OF, type PackLevel } from "./build/formats";
 import { readable } from "./peers";
+import { isHeldJob, useQueueHeld } from "./queueHeld";
 import { askReplace } from "./replace";
 import { refreshConnect, useSavedNames } from "./useConnectState";
 
@@ -124,6 +125,7 @@ const JobCard = memo(function JobCard(props: { job: Job; fresh: boolean; dispatc
   const { job, fresh, dispatch } = props;
   const t = useMessages().jobs;
   const installTag = useMessages().install.tag;
+  const held = useQueueHeld();
   const [cancelling, setCancelling] = useState(false);
   const [retrying, setRetrying] = useState(false);
   /** Still listed (a Dismiss unmounts it). */
@@ -217,7 +219,7 @@ const JobCard = memo(function JobCard(props: { job: Job; fresh: boolean; dispatc
     status = "Ok" in result ? t.done : cancelled ? t.cancelled : t.failed;
     tone = "Ok" in result ? "green" : cancelled ? "" : "red";
   } else if (stopping) [status, tone] = [t.cancelling, ""];
-  else if (job.stage === undefined) [status, tone] = [t.queued, ""];
+  else if (job.stage === undefined) [status, tone] = [isHeldJob(held, job) ? t.held : t.queued, ""];
   else [status, tone] = [(t.stages as Record<string, string | undefined>)[job.stage] ?? job.stage, "blue"];
   const running = !result && job.stage !== undefined;
   const [now, setNow] = useState(() => Date.now());

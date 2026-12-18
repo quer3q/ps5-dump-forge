@@ -1,6 +1,5 @@
 /* Build's Target step (the prototype's chosen "Format step" layout): big chips, the recommended
    dot, colour-coded levels, and the result size in a panel beside the choices. */
-.screen.build .build-step-head .b-head-btn { margin-inline-start: auto; }
 /* The result panel takes the choices' full height and only its content's width. */
 .screen.build .b-split { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 20px; align-items: stretch; }
 .screen.build .b-choices { display: grid; gap: 14px; min-width: 0; }

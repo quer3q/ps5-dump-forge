@@ -50,6 +50,7 @@ pub(crate) fn refusal(req: &ConvertRequest, make_patch: bool) -> Option<&'static
         || !req.leave_out.is_empty()
         || req.delete_source
         || req.strip_dlc_emu
+        || req.entitlement_key.is_some()
         || req.remove_backport
         || req.lz4.is_some()
         || req.zstd_pack

@@ -1,7 +1,7 @@
 // The Queue screen: every job of this device and its paired peers, newest first, under a head
 // with the counts, Retry failed, Clear finished and a filter.
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { api, errorText } from "./api";
 import { useMessages } from "./i18n";
@@ -9,6 +9,7 @@ import { Icon } from "./icons";
 import { JobsCard, retriedJobs, retryJob } from "./JobList";
 import { canRetry, isCancelled, type Action, type Job } from "./jobs";
 import type { Messages } from "./locales/en";
+import { useQueueHeld } from "./queueHeld";
 import "./queue.css";
 
 type Filter = keyof Messages["queue"]["filters"];
@@ -34,6 +35,9 @@ export function Queue(props: { jobs: Job[]; dispatch: (a: Action) => void }) {
   const [retrying, setRetrying] = useState<{ i: number; n: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const busy = useRef(false);
+  const held = useQueueHeld();
+  // The app starts unheld and the web page follows the poller; this also covers a webview reload.
+  useEffect(() => void api.queueHeld().catch(() => {}), []);
 
   const count: Record<State, number> = { running: 0, queued: 0, failed: 0, done: 0, cancelled: 0 };
   for (const j of jobs) count[stateOf(j)]++;
@@ -60,22 +64,25 @@ export function Queue(props: { jobs: Job[]; dispatch: (a: Action) => void }) {
     }
   };
 
-  if (jobs.length === 0)
-    return (
-      <div className="screen jobs-screen">
-        <div className="card queue-empty">
-          <p className="muted">{S.empty}</p>
-        </div>
-      </div>
-    );
-
   return (
     <div className="screen jobs-screen">
       <div className="queue-head">
-        <p className="muted queue-counts" role="status">
-          {S.counts(count.running, count.queued, count.failed, count.done)}
-        </p>
+        {jobs.length > 0 && (
+          <p className="muted queue-counts" role="status">
+            {S.counts(count.running, count.queued, count.failed, count.done)}
+          </p>
+        )}
         <div className="queue-actions">
+          <button
+            type="button"
+            className={held ? "small primary" : "small"}
+            onClick={() => void api.queueHold(!held).catch((e) => setError(errorText(e)))}
+          >
+            <Icon name={held ? "play" : "pause"} />
+            {held ? S.start : S.hold}
+          </button>
+          {jobs.length > 0 && (
+            <>
           <button
             type="button"
             className="small"
@@ -100,7 +107,10 @@ export function Queue(props: { jobs: Job[]; dispatch: (a: Action) => void }) {
             <Icon name="trash" />
             {S.clearFinished}
           </button>
+            </>
+          )}
         </div>
+        {jobs.length > 0 && (
         <div className="kind-chips queue-filter" role="group" aria-label={S.filterLabel}>
           {(Object.keys(S.filters) as Filter[]).map((f) => {
             const n = jobs.filter((j) => shownBy(f, stateOf(j))).length;
@@ -111,13 +121,19 @@ export function Queue(props: { jobs: Job[]; dispatch: (a: Action) => void }) {
             );
           })}
         </div>
+        )}
+        {held && <p className="muted queue-held">{S.heldNote}</p>}
         {error && (
           <p className="bad" role="alert">
             {error}
           </p>
         )}
       </div>
-      {shown.length > 0 ? (
+      {jobs.length === 0 ? (
+        <div className="card queue-empty">
+          <p className="muted">{S.empty}</p>
+        </div>
+      ) : shown.length > 0 ? (
         <JobsCard jobs={shown} dispatch={dispatch} id="jobs-queue" />
       ) : (
         <div className="card queue-empty">

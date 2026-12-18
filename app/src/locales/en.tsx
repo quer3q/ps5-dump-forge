@@ -5,14 +5,11 @@
 import type { ReactNode } from "react";
 
 import type { Format, KrakenLevel } from "../api";
-import type { Rating, Row } from "../Formats";
 import type { ClientText } from "../http-client";
 import { dotted, num, plural } from "../i18n";
 import type { Failure } from "../launcher";
 import type { Engine, PackLevel } from "../build/formats";
 import type { Note } from "../target";
-
-const FLAT = "Equal to the game size";
 
 const en = {
   // App.tsx
@@ -25,7 +22,6 @@ const en = {
     connect: "Connect",
     disconnected: "Disconnected",
     connected: (n: number) => plural(n, { one: `${num(n)} device`, other: `${num(n)} devices` }),
-    about: "About",
     offline: "Offline, retrying…",
     stop: "Stop",
     stillRunning: (n: number): string => (n === 1 ? "A job is still running" : `${num(n)} jobs are still running`),
@@ -72,7 +68,6 @@ const en = {
           : "."
         : `; ${emulators.length === 1 ? "the emulator" : "the emulators"} (${emulators.join(", ")})${other ? " and other homebrew libraries" : ""} ${emulators.length === 1 && !other ? "stays" : "stay"}.`),
     cantRemove: (why: string) => `Can't remove the backport: ${why}`,
-    compare: "Compare formats",
     build: "Build",
     likelyFail: (fmt: string): ReactNode => (
       <>
@@ -86,41 +81,8 @@ const en = {
       </>
     ),
   },
-  // Formats.tsx
+  // Settings.tsx: language, notifications
   formats: {
-    rating: { good: "Good", ok: "Trade-off", bad: "Drawback" } satisfies Record<Rating, string>,
-    columns: ["Console speed", "Size on disk"],
-    rows: {
-      pkg: {
-        tagline: "Best, if your firmware allows",
-        cells: ["Native, full speed", "30–60% less, depending on the game"],
-      },
-      zstd: { tagline: "With ampr-emu-ng", cells: ["Faster loading", "Up to half the game size"] },
-      lz4: {
-        tagline: "With ampr-emu-ng",
-        cells: ["30–40% faster loading, upstream's numbers", "About half the game size, upstream's numbers"],
-      },
-      ffpkg: { tagline: "Recommended for ShadowMountPlus", cells: ["Full image speed", FLAT] },
-      exfat: { tagline: "Compatibility", cells: ["Full image speed", FLAT] },
-      ffpfs: { tagline: "Uncompressed PFS", cells: ["Full image speed", FLAT] },
-      ffpfsc: {
-        tagline: "Smallest",
-        cells: ["150–250 MB/s, may stutter", "Depends on the compression level, usually 30–60% less"],
-      },
-      folder: { tagline: "Plain game files", cells: ["Full drive speed", FLAT] },
-    } satisfies Record<Format | "zstd", Row>,
-    compare: "Compare formats",
-    compareLabel: "Format comparison",
-    format: "Format",
-    credits: "Credits",
-    upstream: (app: string) =>
-      `Upstream's numbers: what the authors of ampr_emu and Lazy_AMPR report, not measured by ${app}; they vary by game.`,
-    bundled: "ampr_emu by drakmor (GPL-3.0), which ampr-emu-ng forks. Forge no longer bundles it: it replaces a game's ampr_emu with ampr-emu-ng unless Settings keeps it. Source:",
-    lazy: "The packing strategy builds on Lazy_AMPR by Nazky:",
-    ng: "ZSTD and LZ4 packs run on ampr-emu-ng (GPL-3.0-or-later), the one AMPR runtime bundled, unmodified. Source:",
-    logo: "The logo is by Xxcco:",
-    unrar:
-      ".rar archives are read with the bundled UnRAR library by Alexander Roshal (extract only, under the UnRAR license).",
     language: "Language",
     system: "System",
     notifications: "Notify when a job finishes",
@@ -359,6 +321,7 @@ const en = {
     failed: "Failed",
     cancelling: "Cancelling…",
     queued: "Queued",
+    held: "Held",
     dismiss: "Dismiss",
     retry: "Retry",
     retrying: "Starting",
@@ -396,23 +359,16 @@ const en = {
   // Storage text shared by Files.tsx, Packages.tsx, Edit.tsx and common.tsx (FreeSpace)
   library: {
     cantDelete: "Can't delete:",
-    deleted: (path: string) => `Deleted ${path}`,
     storageTip: "Free space on the console's internal storage (/data)",
     free: (free: string, total: string) => (
       <>
         Free <b>{free}</b> of {total}
       </>
     ),
-    cards: "Card view",
-    list: "List view",
-    remove: (n: string) => `Delete ${n}`,
     deleting: (n: string) => `Deleting ${n}`,
-    showAs: "Show as",
   },
-  // Storage.tsx, Files.tsx: the Storage tab (File explorer | Package installer)
+  // Storage.tsx, Files.tsx: the Storage tab (the File explorer)
   storage: {
-    views: "Storage view",
-    files: "File explorer",
     title: "File explorer",
     roots: "Drives",
     location: "Location",
@@ -609,6 +565,7 @@ const en = {
     size: "Size",
     files: (n: number) => `${num(n)} ${plural(n, { one: "file", other: "files" })}`,
     contentId: "Content ID",
+    entitlementKey: "Entitlement key",
     noAmpr: "eboot.bin does not import libSceAmpr",
     traceRuntime: "Old LZ4 trace runtime",
     noRuntime: "No runtime",
@@ -946,22 +903,12 @@ const en = {
     helpInstallTitle: "Install Dump Forge on a PS5 in one click",
     helpInstallText: "Use the Install Dump Forge card to send the payload to the console. It downloads the matching version from GitHub (or the latest) and starts it.",
   },
-  // Packages.tsx (Storage's Package installer), InstallDialog.tsx, Files.tsx and Connect.tsx's Install pkg
+  // Install.tsx, InstallDialog.tsx, Files.tsx and Connect.tsx's Install pkg
   install: {
-    view: "Package installer",
-    packages: "Packages",
-    refresh: "Refresh",
-    scanning: "Looking for packages",
-    none: "No packages found on this console.",
-    noneHint: "Copy a .pkg file to the console's storage or a USB drive, then press Refresh.",
-    truncated: "List may be incomplete",
-    limits: "The search stopped at one of its limits: some packages may be missing.",
-    cantScan: "Can't search:",
     cantInstall: "Can't install:",
     content: { game: "Game", patch: "Patch", additional_content: "Additional content", unknown: "Unknown" },
     install: "Install",
     installName: (name: string) => `Install ${name}`,
-    started: (name: string) => `Installing ${name}. The job is listed in Queue.`,
     tag: "Install",
     title: "Install this package?",
     titleOn: (device: string) => `Install this package on ${device}?`,
@@ -977,7 +924,29 @@ const en = {
     installPkg: "Install pkg",
     installPkgOn: (device: string) => `Install a package on ${device}`,
     pickTitle: "Choose a package to install",
-    sent: (device: string) => `${device} is installing the package. The job is listed in Queue.`,
+    // Install.tsx
+    showList: (n: number) => `Show the ${num(n)} ${plural(n, { one: "package", other: "packages" })}`,
+    titleMany: (n: number, device?: string) =>
+      device ? `Install ${num(n)} packages on ${device}?` : `Install ${num(n)} packages?`,
+    total: "Total size",
+    screen: "Install",
+    add: "Add packages",
+    clear: "Clear",
+    queued: "Packages to install",
+    emptyTitle: "No packages queued",
+    emptyHint: "Press Install on a package in Storage or Transfer, or add packages here.",
+    remove: (name: string) => `Remove ${name} from the list`,
+    installN: (n: number) => `Install ${num(n)} ${plural(n, { one: "package", other: "packages" })}`,
+    installOn: "Install on",
+    noPs5: "No paired PS5 is online. Open Connect to pair or wake one.",
+    openConnect: "Open Connect",
+    needPackages: "Add a package first.",
+    offline: (device: string) => `${device} is offline. Wake it or choose another PS5.`,
+    startedMany: (n: number, device?: string) =>
+      device
+        ? `${device} is installing ${num(n)} ${plural(n, { one: "package", other: "packages" })}. The jobs are listed in Queue.`
+        : `Installing ${num(n)} ${plural(n, { one: "package", other: "packages" })}. The jobs are listed in Queue.`,
+    failedSome: (n: number) => `${num(n)} ${plural(n, { one: "package", other: "packages" })} didn't start:`,
   },
   // Build's Restore metadata online switch (build/options.tsx); the Queue's tag
   metadata: {
@@ -1300,6 +1269,7 @@ const en = {
     settings: "Settings",
     queue: "Queue",
     transfer: "Transfer",
+    install: "Install",
     collapse: "Collapse menu",
     expand: "Expand menu",
   },
@@ -1318,6 +1288,9 @@ const en = {
     retryFailed: (n: number): string => (n > 0 ? `Retry failed (${num(n)})` : "Retry failed"),
     retrying: (i: number, n: number) => `Retrying ${num(i)} of ${num(n)}`,
     clearFinished: "Clear finished",
+    hold: "Hold queue",
+    start: "Start queue",
+    heldNote: "Queue held: new jobs wait until you start it.",
     filters: { all: "All", running: "Running", failed: "Failed", done: "Done" },
     filterLabel: "Show",
     noneShown: "No jobs match this filter.",

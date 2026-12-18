@@ -135,6 +135,8 @@ struct Entry {
     mount: Option<String>,
     /// The `#` comment right above the section (the DLC's name in some releases).
     title: Option<String>,
+    /// `entitlement_key=` as written: the DLC package's licence key.
+    key: Option<String>,
 }
 
 impl Entry {
@@ -220,6 +222,7 @@ fn entries(text: &str) -> Vec<Entry> {
                 .unwrap_or_else(|| "INSTALLED".into()),
             mount: key("mount_point"),
             title,
+            key: key("entitlement_key"),
         });
     }
     out
@@ -290,14 +293,17 @@ pub(crate) fn strip_emu(
     ))
 }
 
+/// A DLC's licence key and where it came from.
+type Keyed = Option<(String, String)>;
+
 /// The `.pkg` tree of the DLC `content_id` that the game's `dlc_emu.ini` lists: its `mount_point`
 /// folder's files when it has data, with `sce_sys/param.json` generated where the folder has none
 /// (a licence alone is that one file: the PS5 installs it as the add-on, granting the licence).
-/// Also the log line saying which.
+/// Also the log line saying which, and the section's `entitlement_key`.
 pub(crate) fn package(
     mut tree: Box<dyn SourceTree>,
     content_id: &str,
-) -> anyhow::Result<(Box<dyn SourceTree>, String)> {
+) -> anyhow::Result<(Box<dyn SourceTree>, String, Keyed)> {
     // As the ini's ids: an `-ac` suffix dropped.
     let id = content_id_of(content_id);
     let content_id = id.as_deref().unwrap_or(content_id);
@@ -308,8 +314,34 @@ pub(crate) fn package(
     else {
         bail!("{content_id} is not a [PSAC] or [PSAL] entry of the game's {DLC_EMU}");
     };
+    if let Some(k) = &entry.key
+        && crate::package::entitlement_key(k).is_none()
+    {
+        bail!(
+            "{DLC_EMU} [{}] {content_id}: entitlement_key is not 32 hex digits",
+            entry.section
+        );
+    }
     let folder = entry.data_folder(&files);
     let prefix = folder.as_ref().map(|f| format!("{f}/")).unwrap_or_default();
+    // ini, then the data folder's dumper file, then the game's `entitlements.txt`.
+    let key = match entry.key.clone() {
+        Some(k) => Some((k, "dlc_emu.ini".to_string())),
+        None => {
+            let dat = match folder {
+                Some(_) => crate::package::key_dat(tree.as_mut(), &prefix)?,
+                None => None,
+            };
+            match dat {
+                Some(k) => Some((k, format!("{prefix}{}", crate::package::KEY_DAT))),
+                None => {
+                    let label = content_id.rsplit('-').next().unwrap_or(content_id);
+                    crate::package::entitlements_key(tree.as_mut(), label)?
+                        .map(|k| (k, "entitlements.txt".to_string()))
+                }
+            }
+        }
+    };
     let mut listed: Vec<SourceFile> = match &folder {
         Some(_) => (files.iter())
             .filter_map(|f| {
@@ -419,7 +451,7 @@ pub(crate) fn package(
         param,
         id: content_id.to_string(),
     };
-    Ok((Box::new(tree), line))
+    Ok((Box::new(tree), line, key))
 }
 
 /// Where each of `req.dlc`'s packages goes: (content id, `<output>/<content id>.pkg`).
@@ -746,6 +778,63 @@ mod tests {
         assert_eq!(out.len(), 4);
     }
 
+    #[test]
+    fn ini_entitlement_key_goes_to_its_package() {
+        let id = "EP0000-CUSA00000_00-AAAAAAAAAAAAAAAA";
+        let pkg = |key: &str| {
+            let ini = format!("[PSAC]\ncontent_id={id}\nentitlement_key={key}\n");
+            let tree = Files::new(vec![("dlc_emu.ini", ini.into_bytes())]);
+            package(Box::new(tree), id).map(|(_, _, k)| k.map(|k| k.0))
+        };
+        let key = "00112233445566778899aabbccddeeff";
+        assert_eq!(pkg(key).unwrap().as_deref(), Some(key));
+        assert!(pkg("nothex").is_err());
+    }
+
+    #[test]
+    fn key_fallback_order() {
+        let id = |l: &str| format!("EP0000-CUSA00000_00-{l}");
+        let [k1, k2, k3, k4] = ["11", "22", "33", "44"].map(|b| b.repeat(16));
+        let ini = format!(
+            "[PSAC]\ncontent_id={}\nentitlement_key={k1}\n\
+             [PSAC]\ncontent_id={}\nmount_point=/app0/b\n\
+             [PSAC]\ncontent_id={}\n\
+             [PSAC]\ncontent_id={}\nmount_point=/app0/d\n",
+            id("AAAAAAAAAAAAAAAA"),
+            id("BBBBBBBBBBBBBBBB"),
+            id("CCCCCCCCCCCCCCCC"),
+            id("DDDDDDDDDDDDDDDD")
+        );
+        let txt = format!(
+            "AAAAAAAAAAAAAAAA {k4}\nBBBBBBBBBBBBBBBB {k4}\nCCCCCCCCCCCCCCCC {k3}\nDDDDDDDDDDDDDDDD nothex\n"
+        );
+        let game = || {
+            Files::new(vec![
+                ("dlc_emu.ini", ini.clone().into_bytes()),
+                ("entitlements.txt", txt.clone().into_bytes()),
+                ("b/data.bin", vec![1]),
+                ("b/entitlement_key.dat", k2.clone().into_bytes()),
+                ("d/data.bin", vec![1]),
+            ])
+        };
+        let key = |l: &str| package(Box::new(game()), &id(l)).map(|(_, _, k)| k);
+        let (a, b, c, d) = (
+            "AAAAAAAAAAAAAAAA",
+            "BBBBBBBBBBBBBBBB",
+            "CCCCCCCCCCCCCCCC",
+            "DDDDDDDDDDDDDDDD",
+        );
+        assert_eq!(key(a).unwrap(), Some((k1, "dlc_emu.ini".into())));
+        assert_eq!(
+            key(b).unwrap(),
+            Some((k2.clone(), "b/entitlement_key.dat".into()))
+        );
+        assert_eq!(key(c).unwrap(), Some((k3, "entitlements.txt".into())));
+        // The matching line is bad: the DLC fails, naming the file.
+        let e = key(d).err().unwrap().to_string();
+        assert!(e.contains("entitlements.txt"), "{e}");
+    }
+
     /// A `param.sfo` with these UTF-8 entries.
     fn sfo(entries: &[(&str, &str)]) -> Vec<u8> {
         let mut keys = Vec::new();
@@ -900,13 +989,13 @@ mod tests {
             ]
         );
         // Data: the mount folder's files, its own param.json kept.
-        let (mut tree, _) = package(game(), "UP1001-PPSA01494_00-BOUNTYPACK000000").unwrap();
+        let (mut tree, _, _) = package(game(), "UP1001-PPSA01494_00-BOUNTYPACK000000").unwrap();
         let paths: Vec<_> = tree.files().iter().map(|f| f.path.clone()).collect();
         assert_eq!(paths, ["sce_sys/param.json", "data.bin"]);
         assert_eq!(tree.read("data.bin").unwrap(), vec![7; 9]);
         assert_eq!(tree.read("sce_sys/param.json").unwrap(), own);
         // A licence: one generated param.json naming the entry.
-        let (mut tree, _) = package(game(), "UP1001-PPSA01494_00-DELUXE0000000000").unwrap();
+        let (mut tree, _, _) = package(game(), "UP1001-PPSA01494_00-DELUXE0000000000").unwrap();
         assert_eq!(tree.files().len(), 1);
         let param = crate::preflight::parse_param(&tree.read("sce_sys/param.json").unwrap());
         assert_eq!(

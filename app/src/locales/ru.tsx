@@ -4,8 +4,8 @@
 import { dotted, num, plural } from "../i18n";
 import type { Messages } from "./en";
 
-/** A flat image holds the game's files as they are: about as large as the game. */
-const FLAT = "Равен размеру игры";
+const PKGS = (n: number) => `${num(n)} ${plural(n, { one: "пакет", few: "пакета", many: "пакетов", other: "пакета" })}`;
+
 const FILES = { one: "файл", few: "файла", many: "файлов", other: "файла" };
 const CHECKS = { one: "проверка", few: "проверки", many: "проверок", other: "проверки" };
 
@@ -20,7 +20,6 @@ const ru: Messages = {
     connect: "Связь",
     disconnected: "Не подключено",
     connected: (n: number) => plural(n, { one: `${num(n)} устройство`, few: `${num(n)} устройства`, many: `${num(n)} устройств`, other: `${num(n)} устройства` }),
-    about: "О программе",
     offline: "Нет связи, повтор…",
     stop: "Остановить",
     stillRunning: (n) =>
@@ -68,7 +67,6 @@ const ru: Messages = {
           : "."
         : `; ${emulators.length === 1 ? "эмулятор" : "эмуляторы"} (${emulators.join(", ")})${other ? " и другие homebrew-библиотеки" : ""} ${emulators.length === 1 && !other ? "остаётся" : "остаются"}.`),
     cantRemove: (why) => `Убрать бэкпорт нельзя: ${why}`,
-    compare: "Сравнить форматы",
     build: "Собрать",
     likelyFail: (fmt) => (
       <>
@@ -85,39 +83,6 @@ const ru: Messages = {
   },
   // Formats.tsx
   formats: {
-    rating: { good: "Хорошо", ok: "Компромисс", bad: "Недостаток" },
-    columns: ["Скорость на консоли", "Размер на диске"],
-    rows: {
-      pkg: {
-        tagline: "Лучший, если позволяет прошивка",
-        cells: ["Нативная, полная скорость", "На 30–60% меньше, зависит от игры"],
-      },
-      zstd: { tagline: "Через ampr-emu-ng", cells: ["Загрузка быстрее", "До половины размера игры"] },
-      lz4: {
-        tagline: "Через ampr-emu-ng",
-        cells: ["Загрузка на 30–40% быстрее, по данным авторов", "Около половины размера игры, по данным авторов"],
-      },
-      ffpkg: { tagline: "Рекомендуется для ShadowMountPlus", cells: ["Полная скорость образа", FLAT] },
-      exfat: { tagline: "Совместимость", cells: ["Полная скорость образа", FLAT] },
-      ffpfs: { tagline: "PFS без сжатия", cells: ["Полная скорость образа", FLAT] },
-      ffpfsc: {
-        tagline: "Самый компактный",
-        cells: ["150–250 МБ/с, возможны подтормаживания", "Зависит от уровня сжатия, обычно на 30–60% меньше"],
-      },
-      folder: { tagline: "Обычные файлы игры", cells: ["Полная скорость накопителя", FLAT] },
-    },
-    compare: "Сравнение форматов",
-    compareLabel: "Сравнение форматов",
-    format: "Формат",
-    credits: "Благодарности",
-    upstream: (app: string) =>
-      `Данные авторов: то, что сообщают авторы ampr_emu и Lazy_AMPR, ${app} их не измерял; результат зависит от игры.`,
-    bundled: "ampr_emu от drakmor (GPL-3.0), форк которой — ampr-emu-ng. Forge её больше не включает: ampr_emu игры заменяется на ampr-emu-ng, если в настройках не выбрано её сохранить. Исходный код:",
-    lazy: "Стратегия упаковки основана на Lazy_AMPR от Nazky:",
-    ng: "Пакеты ZSTD и LZ4 работают на ampr-emu-ng (GPL-3.0-or-later) — единственной встроенной среде выполнения AMPR, включённой без изменений. Исходный код:",
-    logo: "Автор логотипа — Xxcco:",
-    unrar:
-      "Архивы .rar читаются встроенной библиотекой UnRAR Александра Рошала (только извлечение, по лицензии UnRAR).",
     language: "Язык",
     system: "Как в системе",
     notifications: "Уведомлять о завершении задачи",
@@ -380,6 +345,7 @@ const ru: Messages = {
     failed: "Ошибка",
     cancelling: "Отмена…",
     queued: "В очереди",
+    held: "Приостановлено",
     dismiss: "Скрыть",
     retry: "Повторить",
     retrying: "Запуск",
@@ -417,23 +383,16 @@ const ru: Messages = {
   // Storage text shared by Files.tsx, Packages.tsx, Edit.tsx and common.tsx (FreeSpace)
   library: {
     cantDelete: "Не удаётся удалить:",
-    deleted: (path) => `Удалено: ${path}`,
     storageTip: "Свободное место во внутренней памяти консоли (/data)",
     free: (free, total) => (
       <>
         Свободно <b>{free}</b> из {total}
       </>
     ),
-    cards: "Карточки",
-    list: "Список",
-    remove: (n) => `Удалить ${n}`,
     deleting: (n) => `${n} удаляется`,
-    showAs: "Вид",
   },
-  // Storage.tsx, Files.tsx: the Storage tab (File explorer | Package installer)
+  // Storage.tsx, Files.tsx: the Storage tab (File explorer)
   storage: {
-    views: "Режим просмотра",
-    files: "Проводник",
     title: "Проводник",
     roots: "Диски",
     location: "Расположение",
@@ -633,6 +592,7 @@ const ru: Messages = {
     size: "Размер",
     files: (n) => `${num(n)} ${plural(n, { one: "файл", few: "файла", many: "файлов", other: "файла" })}`,
     contentId: "ID контента",
+    entitlementKey: "Ключ права доступа",
     noAmpr: "eboot.bin не импортирует libSceAmpr",
     traceRuntime: "Старая среда для трейсинга LZ4",
     noRuntime: "Нет среды выполнения",
@@ -957,22 +917,12 @@ const ru: Messages = {
     helpInstallTitle: "Установка Dump Forge на PS5 в один клик",
     helpInstallText: "Используйте карточку установки Dump Forge, чтобы отправить пейлоад на консоль. Она скачает с GitHub ту же версию (или последнюю) и запустит её.",
   },
-  // Packages.tsx (Storage's Package installer), InstallDialog.tsx, Files.tsx and Connect.tsx's Install pkg
+  // Install.tsx, InstallDialog.tsx, Files.tsx and Connect.tsx's Install pkg
   install: {
-    view: "Установка пакетов",
-    packages: "Пакеты",
-    refresh: "Обновить",
-    scanning: "Поиск пакетов",
-    none: "На этой консоли пакеты не найдены.",
-    noneHint: "Скопируйте файл .pkg в хранилище консоли или на USB-накопитель и нажмите «Обновить».",
-    truncated: "Список может быть неполным",
-    limits: "Поиск остановился на одном из своих пределов: некоторых пакетов может не быть в списке.",
-    cantScan: "Не удаётся выполнить поиск:",
     cantInstall: "Не удаётся установить:",
     content: { game: "Игра", patch: "Патч", additional_content: "Дополнительный контент", unknown: "Неизвестно" },
     install: "Установить",
     installName: (name) => `Установить ${name}`,
-    started: (name: string) => `Устанавливается ${name}. Задача показана в разделе «Очередь».`,
     tag: "Установка",
     title: "Установить этот пакет?",
     titleOn: (device) => `Установить этот пакет на ${device}?`,
@@ -988,7 +938,27 @@ const ru: Messages = {
     installPkg: "Установить pkg",
     installPkgOn: (device) => `Установить пакет на ${device}`,
     pickTitle: "Выберите пакет для установки",
-    sent: (device: string) => `${device} устанавливает пакет. Задача показана в разделе «Очередь».`,
+    // Install.tsx
+    showList: (n: number) => `Показать ${PKGS(n)}`,
+    titleMany: (n: number, device?: string) =>
+      device ? `Установить ${PKGS(n)} на ${device}?` : `Установить ${PKGS(n)}?`,
+    total: "Общий размер",
+    screen: "Установка",
+    add: "Добавить пакеты",
+    clear: "Очистить",
+    queued: "Пакеты для установки",
+    emptyTitle: "Нет пакетов в списке",
+    emptyHint: "Нажмите «Установить» у пакета в «Хранилище» или «Передаче» либо добавьте пакеты здесь.",
+    remove: (name: string) => `Убрать ${name} из списка`,
+    installN: (n: number) => `Установить ${PKGS(n)}`,
+    installOn: "Установить на",
+    noPs5: "Нет сопряжённой PS5 в сети. Откройте «Подключение», чтобы сопрячь или разбудить консоль.",
+    openConnect: "Открыть «Подключение»",
+    needPackages: "Сначала добавьте пакет.",
+    offline: (device: string) => `${device} не в сети. Разбудите её или выберите другую PS5.`,
+    startedMany: (n: number, device?: string) =>
+      device ? `${device} устанавливает ${PKGS(n)}. Задачи показаны в разделе «Очередь».` : `Устанавливается ${PKGS(n)}. Задачи показаны в разделе «Очередь».`,
+    failedSome: (n: number) => `Не удалось запустить ${PKGS(n)}:`,
   },
   // Build's and Edit's Restore metadata online switch (build/options.tsx, Edit.tsx)
   metadata: {
@@ -1312,6 +1282,7 @@ const ru: Messages = {
     settings: "Настройки",
     queue: "Очередь",
     transfer: "Передача",
+    install: "Установить",
     collapse: "Свернуть меню",
     expand: "Развернуть меню",
   },
@@ -1330,6 +1301,9 @@ const ru: Messages = {
     retryFailed: (n: number): string => (n > 0 ? `Повторить неудачные (${num(n)})` : "Повторить неудачные"),
     retrying: (i: number, n: number) => `Повтор ${num(i)} из ${num(n)}`,
     clearFinished: "Убрать завершённые",
+    hold: "Приостановить очередь",
+    start: "Запустить очередь",
+    heldNote: "Очередь приостановлена: новые задания ждут, пока вы её не запустите.",
     filters: { all: "Все", running: "Выполняются", failed: "С ошибкой", done: "Готовые" },
     filterLabel: "Показать",
     noneShown: "Нет задач под этот фильтр.",

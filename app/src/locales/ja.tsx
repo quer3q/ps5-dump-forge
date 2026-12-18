@@ -5,8 +5,8 @@
 import { dotted, num } from "../i18n";
 import type { Messages } from "./en";
 
-/** A flat image holds the game's files as they are: about as large as the game. */
-const FLAT = "ゲームと同じサイズ";
+const PKGS = (n: number) => `${num(n)} 個のパッケージ`;
+
 
 const ja: Messages = {
   // App.tsx
@@ -19,7 +19,6 @@ const ja: Messages = {
     connect: "接続",
     disconnected: "未接続",
     connected: (n: number) => `${num(n)} 台`,
-    about: "情報",
     offline: "オフライン、再試行中…",
     stop: "停止",
     stillRunning: (n) => (n === 1 ? "ジョブが実行中です" : `ジョブが ${num(n)} 件実行中です`),
@@ -73,7 +72,6 @@ const ja: Messages = {
           ? `fakelib/ からバックポートライブラリ ${num(libs)} 個を除外します。エミュレーター（${emulators.join("、")}）とその他の homebrew ライブラリは残ります。`
           : `fakelib/ からバックポートライブラリ ${num(libs)} 個を除外します。エミュレーター（${emulators.join("、")}）は残ります。`,
     cantRemove: (why) => `バックポートを除外できません：${why}`,
-    compare: "形式を比較",
     build: "ビルド",
     likelyFail: (fmt) => (
       <>
@@ -89,39 +87,6 @@ const ja: Messages = {
   },
   // Formats.tsx
   formats: {
-    rating: { good: "良い", ok: "一長一短", bad: "欠点" },
-    columns: ["本体での速度", "ディスク上のサイズ"],
-    rows: {
-      pkg: {
-        tagline: "ファームウェアが対応していれば最適",
-        cells: ["ネイティブ、フルスピード", "ゲームにより 30〜60% 小さい"],
-      },
-      zstd: { tagline: "ampr-emu-ng で動作", cells: ["読み込みが高速", "ゲームのサイズを最大で半分に"] },
-      lz4: {
-        tagline: "ampr-emu-ng で動作",
-        cells: ["読み込みが 30〜40% 速い（上流の数値）", "ゲームの約半分のサイズ（上流の数値）"],
-      },
-      ffpkg: { tagline: "ShadowMountPlus に推奨", cells: ["イメージとしてフルスピード", FLAT] },
-      exfat: { tagline: "互換性重視", cells: ["イメージとしてフルスピード", FLAT] },
-      ffpfs: { tagline: "非圧縮の PFS", cells: ["イメージとしてフルスピード", FLAT] },
-      ffpfsc: {
-        tagline: "最小",
-        cells: ["150〜250 MB/s、カクつくことあり", "圧縮レベルによる、通常 30〜60% 小さい"],
-      },
-      folder: { tagline: "通常のゲームファイル", cells: ["ドライブのフルスピード", FLAT] },
-    },
-    compare: "形式を比較",
-    compareLabel: "形式の比較",
-    format: "形式",
-    credits: "クレジット",
-    upstream: (app: string) =>
-      `上流の数値：ampr_emu と Lazy_AMPR の作者による報告値で、${app} が測定したものではありません。ゲームによって異なります。`,
-    bundled: "drakmor 氏の ampr_emu（GPL-3.0）。ampr-emu-ng はそのフォークです。Forge はもう同梱していません。「設定」で残すようにしない限り、ゲームの ampr_emu は ampr-emu-ng に置き換えられます。ソースコード：",
-    lazy: "パック戦略は Nazky 氏の Lazy_AMPR を基にしています：",
-    ng: "ZSTD と LZ4 のパックは ampr-emu-ng（GPL-3.0-or-later）で動作します。同梱する唯一の AMPR ランタイムで、無改変です。ソースコード：",
-    logo: "ロゴは Xxcco 氏の作品です：",
-    unrar:
-      ".rar アーカイブは同梱の UnRAR ライブラリ（Alexander Roshal 作）で読み込みます（展開のみ、UnRAR ライセンスに基づく）。",
     language: "言語",
     system: "システム",
     notifications: "ジョブの完了時に通知する",
@@ -341,6 +306,7 @@ const ja: Messages = {
     failed: "失敗",
     cancelling: "キャンセル中…",
     queued: "待機中",
+    held: "保留中",
     dismiss: "閉じる",
     retry: "再試行",
     retrying: "開始しています",
@@ -377,23 +343,16 @@ const ja: Messages = {
   // Storage text shared by Files.tsx, Packages.tsx, Edit.tsx and common.tsx (FreeSpace)
   library: {
     cantDelete: "削除できません：",
-    deleted: (path) => `${path} を削除しました`,
     storageTip: "本体の内蔵ストレージ（/data）の空き容量",
     free: (free, total) => (
       <>
         空き <b>{free}</b> / {total}
       </>
     ),
-    cards: "カード表示",
-    list: "リスト表示",
-    remove: (n) => `${n} を削除`,
     deleting: (n) => `${n} を削除しています`,
-    showAs: "表示形式",
   },
-  // Storage.tsx, Files.tsx: the Storage tab (File explorer | Package installer)
+  // Storage.tsx, Files.tsx: the Storage tab (File explorer)
   storage: {
-    views: "ストレージの表示",
-    files: "ファイルエクスプローラー",
     title: "ファイルエクスプローラー",
     roots: "ドライブ",
     location: "場所",
@@ -580,6 +539,7 @@ const ja: Messages = {
     size: "サイズ",
     files: (n) => `${num(n)} 個のファイル`,
     contentId: "コンテンツ ID",
+    entitlementKey: "エンタイトルメントキー",
     noAmpr: "eboot.bin は libSceAmpr をインポートしていません",
     traceRuntime: "旧 LZ4 トレース用ランタイム",
     noRuntime: "ランタイムなし",
@@ -904,22 +864,12 @@ const ja: Messages = {
     helpInstallTitle: "ワンクリックで PS5 に Dump Forge をインストール",
     helpInstallText: "Dump Forge のインストールカードからペイロードを本体に送ります。GitHub から対応するバージョン (または最新版) をダウンロードして起動します。",
   },
-  // Packages.tsx (Storage's Package installer), InstallDialog.tsx, Files.tsx and Connect.tsx's Install pkg
+  // Install.tsx, InstallDialog.tsx, Files.tsx and Connect.tsx's Install pkg
   install: {
-    view: "パッケージインストーラー",
-    packages: "パッケージ",
-    refresh: "更新",
-    scanning: "パッケージを探しています",
-    none: "この本体にパッケージが見つかりません。",
-    noneHint: "本体のストレージか USB ドライブに .pkg ファイルをコピーしてから、「更新」を押してください。",
-    truncated: "一覧が不完全な可能性があります",
-    limits: "検索が上限のいずれかに達して止まりました。一部のパッケージが表示されていない可能性があります。",
-    cantScan: "検索できません：",
     cantInstall: "インストールできません：",
     content: { game: "ゲーム", patch: "パッチ", additional_content: "追加コンテンツ", unknown: "不明" },
     install: "インストール",
     installName: (name) => `${name} をインストール`,
-    started: (name: string) => `${name} をインストールしています。ジョブは「キュー」に表示されます。`,
     tag: "インストール",
     title: "このパッケージをインストールしますか？",
     titleOn: (device) => `このパッケージを ${device} にインストールしますか？`,
@@ -935,7 +885,27 @@ const ja: Messages = {
     installPkg: "pkg をインストール",
     installPkgOn: (device) => `${device} にパッケージをインストール`,
     pickTitle: "インストールするパッケージを選択",
-    sent: (device: string) => `${device} がパッケージをインストールしています。ジョブは「キュー」に表示されます。`,
+    // Install.tsx
+    showList: (n: number) => `${PKGS(n)}を表示`,
+    titleMany: (n: number, device?: string) =>
+      device ? `${PKGS(n)}を ${device} にインストールしますか？` : `${PKGS(n)}をインストールしますか？`,
+    total: "合計サイズ",
+    screen: "インストール",
+    add: "パッケージを追加",
+    clear: "クリア",
+    queued: "インストールするパッケージ",
+    emptyTitle: "キューにパッケージがありません",
+    emptyHint: "「ストレージ」または「転送」でパッケージの「インストール」を押すか、ここでパッケージを追加してください。",
+    remove: (name: string) => `${name} をリストから削除`,
+    installN: (n: number) => `${PKGS(n)}をインストール`,
+    installOn: "インストール先",
+    noPs5: "オンラインのペアリング済み PS5 がありません。「接続」を開いてペアリングまたは起動してください。",
+    openConnect: "「接続」を開く",
+    needPackages: "先にパッケージを追加してください。",
+    offline: (device: string) => `${device} はオフラインです。起動するか、別の PS5 を選んでください。`,
+    startedMany: (n: number, device?: string) =>
+      device ? `${device} が ${PKGS(n)}をインストールしています。ジョブは「キュー」に表示されます。` : `${PKGS(n)}をインストールしています。ジョブは「キュー」に表示されます。`,
+    failedSome: (n: number) => `${PKGS(n)}を開始できませんでした：`,
   },
   // Build's and Edit's Restore metadata online switch (build/options.tsx, Edit.tsx)
   metadata: {
@@ -1252,6 +1222,7 @@ const ja: Messages = {
     settings: "設定",
     queue: "キュー",
     transfer: "転送",
+    install: "インストール",
     collapse: "メニューを折りたたむ",
     expand: "メニューを展開",
   },
@@ -1270,6 +1241,9 @@ const ja: Messages = {
     retryFailed: (n: number): string => (n > 0 ? `失敗したジョブを再試行（${num(n)}）` : "失敗したジョブを再試行"),
     retrying: (i: number, n: number) => `再試行中：${num(n)} 件中 ${num(i)} 件目`,
     clearFinished: "終了したジョブを消去",
+    hold: "キューを保留",
+    start: "キューを開始",
+    heldNote: "キューは保留中です。新しいジョブは、キューを開始するまで待機します。",
     filters: { all: "すべて", running: "実行中", failed: "失敗", done: "完了" },
     filterLabel: "表示",
     noneShown: "このフィルターに一致するジョブはありません。",

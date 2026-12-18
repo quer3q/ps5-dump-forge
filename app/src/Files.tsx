@@ -21,7 +21,7 @@ import {
 } from "./common";
 import { confirmDelete, type DeletedFile } from "./delete";
 import { DeviceTabs, tabPanelProps, type DeviceTab } from "./DeviceTabs";
-import { installHere } from "./InstallDialog";
+import { queueInstall } from "./installQueue";
 import type { Action } from "./jobs";
 import { readable } from "./peers";
 import { confirmReplace } from "./replace";
@@ -92,7 +92,6 @@ export function Files(props: {
   onEdit: HandOff;
   onConvert: HandOff;
   dispatch: (a: Action) => void;
-  switcher?: ReactNode;
   onConnect?: () => void;
 }) {
   const t = useMessages().storage;
@@ -199,7 +198,6 @@ export function Files(props: {
             hidden={id !== shown}
             panel={tabPanelProps(FILES_TABS, id)}
             device={d ?? undefined}
-            switcher={id === shown ? props.switcher : undefined}
           />
         );
       })}
@@ -215,7 +213,6 @@ function Explorer(props: {
   onEdit: HandOff;
   onConvert: HandOff;
   dispatch: (a: Action) => void;
-  switcher?: ReactNode;
   /** None: the PS5's own roots. */
   device?: FilesDevice;
 }) {
@@ -447,20 +444,6 @@ function Explorer(props: {
     const i = shown.findIndex((x) => x.path === e.path);
     return (shown[i + 1] ?? shown[i - 1])?.path ?? "";
   };
-  // A `.pkg` row's Install (the PS5): nothing here changes, so the folder isn't listed again.
-  const install = async (e: DirEntry) => {
-    if (acting.current) return;
-    acting.current = true;
-    setActError(null);
-    setNotice(null);
-    try {
-      if (await installHere({ path: e.path, size: e.size }, props.dispatch)) setNotice(inst.started(e.name));
-    } catch (err) {
-      setActError({ lead: inst.cantInstall, text: errorText(err) });
-    } finally {
-      acting.current = false;
-    }
-  };
   const remove = (e: DirEntry) =>
     act(
       t.cantDelete,
@@ -669,7 +652,6 @@ function Explorer(props: {
     <section className="card dev-window explorer files storage-card" {...props.panel} hidden={props.hidden} ref={card}>
       {rowDrag.ghost}
       <div className="storage-head">
-        {props.switcher}
         <div className="storage-actions">
           <FreeSpace storage={storage} />
           <button type="button" className="small" onClick={refresh} aria-disabled={refreshing || undefined} aria-busy={refreshing || undefined}>
@@ -790,7 +772,7 @@ function Explorer(props: {
                   const mine = i === atState ? 0 : -1;
                   const changeable = !roots && !e.link && !e.mounted;
                   const source = !roots && !e.link && (e.dir || sourceKind(e.name) !== null);
-                  const pkg = platform === "ps5" && !roots && !e.link && !e.dir && extOf(e.name) === "pkg";
+                  const pkg = (platform === "ps5" || !!device?.ps5) && !roots && !e.link && !e.dir && extOf(e.name) === "pkg";
                   const editing = renaming === e.path;
                   // The row being changed keeps focus on its button (aria-disabled); the others' lock.
                   const acted = busy?.path === e.path;
@@ -878,7 +860,7 @@ function Explorer(props: {
                           />
                         )}
                         {pkg && !editing && (
-                          <button type="button" className="small icon-only xbtn" tabIndex={mine} disabled={locked || acted} aria-label={inst.installName(e.name)} title={inst.installName(e.name)} onClick={() => void install(e)}>
+                          <button type="button" className="small icon-only xbtn" tabIndex={mine} disabled={locked || acted} aria-label={inst.installName(e.name)} title={inst.installName(e.name)} onClick={() => queueInstall([{ path: e.path, size: e.size }], device?.ps5)}>
                             <Icon name="package" />
                           </button>
                         )}

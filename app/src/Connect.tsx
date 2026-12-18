@@ -3,12 +3,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-import { api, connect, errorText, pick, prettyBytes, serverAddress, web, type ConnectDevice, type ConnectState, type NasDevice, type PairOutgoing, type PairRequest } from "./api";
+import { api, connect, errorText, pick, pickFiles, prettyBytes, serverAddress, web, type ConnectDevice, type ConnectState, type NasDevice, type PairOutgoing, type PairRequest } from "./api";
 import { AddressQr, basename, CardHead, ChooseMenu, Dots, Head, Modal, openOverlay, ViewSwitch } from "./common";
 import { openConnectHelp } from "./ConnectHelp";
 import { getLang, msg, num, useMessages } from "./i18n";
 import { Icon } from "./icons";
-import { confirmInstall } from "./InstallDialog";
+import { queueInstall } from "./installQueue";
 import { NAS_PORT, readable, type NasProtocol } from "./peers";
 import { nasRoot } from "./Picker";
 import { ps5Release } from "./update";
@@ -270,23 +270,10 @@ export function Connect(props: { onTransfer: (root?: string) => void }) {
   };
   const send = (root: string) => props.onTransfer(root);
   const inst = useMessages().install;
-  const [installed, setInstalled] = useState<{ ok: string } | { err: string } | null>(null);
-  const installing = useRef(false);
+  // The packages picked here join the Install screen's queue for this PS5.
   const installOn = async (d: ConnectDevice) => {
-    if (installing.current) return;
-    installing.current = true;
-    try {
-      const path = await pick({ directory: false, title: inst.pickTitle, extensions: ["pkg"] });
-      if (!path || !(await confirmInstall({ path, device: d.name }))) return;
-      setInstalled(null);
-      await connect.install(d.key_id, path);
-      setInstalled({ ok: inst.sent(d.name) });
-      void refreshConnect();
-    } catch (e) {
-      setInstalled({ err: connectError(e) });
-    } finally {
-      installing.current = false;
-    }
+    const paths = await pickFiles({ directory: false, title: inst.pickTitle, extensions: ["pkg"] }).catch(() => null);
+    if (paths?.length) queueInstall(paths.map((path) => ({ path })), d.key_id);
   };
   const rows: ReactNode[] = [];
   for (const on of [true, false]) {
@@ -401,13 +388,6 @@ export function Connect(props: { onTransfer: (root?: string) => void }) {
                 <span className="muted connect-online">{t.onlineOf(online, total)}</span>
               </div>
               <ul className="dev-list">{rows}</ul>
-              {installed && "err" in installed && <ErrorLine lead={inst.cantInstall} text={installed.err} />}
-              {installed && "ok" in installed && (
-                <p className="note-line muted" role="status">
-                  <Icon name="info" />
-                  <span>{installed.ok}</span>
-                </p>
-              )}
             </>
           ) : !shown ? (
             !error && <Loading />

@@ -14,6 +14,7 @@ import {
   getStatus,
   listen,
   selfUpdate,
+  setHeldSink,
   serverAddress,
   serverDebug,
   serverNotifications,
@@ -23,6 +24,9 @@ import {
   upload,
   watchStatus,
 } from "./http-client";
+import { getQueueHeld, setQueueHeld } from "./queueHeld";
+
+setHeldSink(setQueueHeld);
 import { setServerSeparator } from "./paths";
 import { picker, type SavedDevices } from "./Picker";
 import type { SpeedTest } from "./api";
@@ -118,12 +122,13 @@ export const transport: Transport = {
   },
   onDrop,
   stage: upload,
+  queueHold: (held) => call<boolean>("queue_hold", { held }),
+  queueHeld: () => Promise.resolve(getQueueHeld()),
   forgetJobs: (ids) => call<null>("forget_jobs", { ids }).then(() => undefined, () => undefined),
   discardStaged: (source) => call<null>("edit_discard", { source }).then(() => undefined),
   connect: connectCall,
   connectUpload,
   connectDownloadUrl,
-  packageScan: () => call("package_scan", {}),
   connectInstall: (keyId, path) => connectCall<{ job: number }>("install", { key_id: keyId, path }).then((r) => r.job),
   connectSpeedTest: (keyId, run) => connectCall<SpeedTest>("speed_test", { key_id: keyId, run }),
   connectSpeedTestCancel: (keyId, run) =>

@@ -5,12 +5,13 @@
 import { dotted, num, plural } from "../i18n";
 import type { Messages } from "./en";
 
+const INST_PKGS = (n: number) =>
+  plural(n, { zero: `${num(n)} حزمة`, one: "حزمة واحدة", two: "حزمتان", few: `${num(n)} حزم`, many: `${num(n)} حزمة`, other: `${num(n)} حزمة` });
+
 /** A runtime value (path, file or folder name, URL, backend text) isolated left-to-right (LRI…PDI)
  * from the Arabic around it: a path stays in its order even when a folder name is Arabic. */
 const iso = (v: string) => `\u2066${v}\u2069`;
 
-/** A flat image holds the game's files as they are: about as large as the game. */
-const FLAT = "مساوٍ لحجم اللعبة";
 
 /** A noun's forms after a count: one and two stand alone (ملف واحد, ملفان), 3–10 take the
  * plural, 11–99 the singular accusative, 100 and up the singular. */
@@ -65,7 +66,6 @@ const ar: Messages = {
     connect: "الاتصال",
     disconnected: "غير متصل",
     connected: (n: number) => count(n, DEVICES),
-    about: "حول",
     offline: "غير متصل، جارٍ إعادة المحاولة…",
     stop: "إيقاف",
     stillRunning: (n) =>
@@ -124,7 +124,6 @@ const ar: Messages = {
           : "."
         : `؛ وتبقى المحاكيات (${emulators.join("، ")})${other ? " ومكتبات homebrew الأخرى" : ""}.`),
     cantRemove: (why) => `تعذّرت إزالة الباكبورت: ${iso(why)}`,
-    compare: "مقارنة الصيغ",
     build: "بناء",
     likelyFail: (fmt) => (
       <>
@@ -140,42 +139,6 @@ const ar: Messages = {
   },
   // Formats.tsx
   formats: {
-    rating: { good: "جيد", ok: "حل وسط", bad: "عيب" },
-    columns: ["السرعة على PS5", "الحجم على القرص"],
-    rows: {
-      pkg: {
-        tagline: "الأفضل، إن سمح البرنامج الثابت",
-        cells: ["أصلية، بالسرعة الكاملة", "أصغر بنسبة 30–60%، حسب اللعبة"],
-      },
-      zstd: { tagline: "مع ampr-emu-ng", cells: ["تحميل أسرع", "حتى نصف حجم اللعبة"] },
-      lz4: {
-        tagline: "مع ampr-emu-ng",
-        cells: [
-          "تحميل أسرع بنسبة 30–40%، حسب أرقام المطوّرين الأصليين",
-          "نحو نصف حجم اللعبة، حسب أرقام المطوّرين الأصليين",
-        ],
-      },
-      ffpkg: { tagline: "مستحسن لـ ShadowMountPlus", cells: ["السرعة الكاملة للصورة", FLAT] },
-      exfat: { tagline: "للتوافق", cells: ["السرعة الكاملة للصورة", FLAT] },
-      ffpfs: { tagline: "PFS غير مضغوط", cells: ["السرعة الكاملة للصورة", FLAT] },
-      ffpfsc: {
-        tagline: "الأصغر",
-        cells: ["150–250 ⁦MB/s⁩، وقد يحدث تقطّع", "حسب مستوى الضغط، عادةً أصغر بنسبة 30–60%"],
-      },
-      folder: { tagline: "ملفات اللعبة كما هي", cells: ["السرعة الكاملة لوحدة التخزين", FLAT] },
-    },
-    compare: "مقارنة الصيغ",
-    compareLabel: "مقارنة الصيغ",
-    format: "الصيغة",
-    credits: "شكر وتقدير",
-    upstream: (app: string) =>
-      `أرقام المطوّرين الأصليين: ما يذكره مؤلفو ampr_emu و Lazy_AMPR، ولم يقِسها ${app}؛ وهي تختلف من لعبة إلى أخرى.`,
-    bundled: "⁦ampr_emu⁩ من تطوير drakmor (⁦GPL-3.0⁩)، وقد تفرّع عنه ⁦ampr-emu-ng⁩. لم يعد Forge يضمّنه: بل يستبدل ⁦ampr_emu⁩ الخاص باللعبة بـ ⁦ampr-emu-ng⁩ ما لم تُبقِ عليه «الإعدادات». الشيفرة المصدرية:",
-    lazy: "تعتمد استراتيجية الحزم على Lazy_AMPR من تطوير Nazky:",
-    ng: "تعمل حزم ZSTD و LZ4 على ⁦ampr-emu-ng⁩ (⁦GPL-3.0-or-later⁩)، بيئة تشغيل AMPR الوحيدة المضمّنة، دون تعديل. المصدر:",
-    logo: "الشعار من تصميم Xxcco:",
-    unrar:
-      "تُقرأ أرشيفات ⁦.rar⁩ بمكتبة UnRAR المضمّنة من تطوير Alexander Roshal (للاستخراج فقط، بموجب ترخيص UnRAR).",
     language: "اللغة",
     system: "لغة النظام",
     notifications: "الإشعار عند اكتمال المهمة",
@@ -448,6 +411,7 @@ const ar: Messages = {
     failed: "فشلت",
     cancelling: "جارٍ الإلغاء…",
     queued: "في الانتظار",
+    held: "معلّقة",
     dismiss: "إخفاء",
     retry: "إعادة المحاولة",
     retrying: "جارٍ البدء",
@@ -493,23 +457,16 @@ const ar: Messages = {
   // Storage text shared by Files.tsx, Packages.tsx, Edit.tsx and common.tsx (FreeSpace)
   library: {
     cantDelete: "تعذّر الحذف:",
-    deleted: (path) => `تم حذف ${iso(path)}`,
     storageTip: "المساحة الحرة في التخزين الداخلي لجهاز PS5 (⁦/data⁩)",
     free: (free, total) => (
       <>
         متاح <b>{iso(free)}</b> من {iso(total)}
       </>
     ),
-    cards: "عرض البطاقات",
-    list: "عرض القائمة",
-    remove: (n) => `حذف ${iso(n)}`,
     deleting: (n) => `جارٍ حذف ${iso(n)}`,
-    showAs: "طريقة العرض",
   },
-  // Storage.tsx, Files.tsx: the Storage tab (File explorer | Package installer)
+  // Storage.tsx, Files.tsx: the Storage tab (File explorer)
   storage: {
-    views: "طريقة عرض التخزين",
-    files: "مستكشف الملفات",
     title: "مستكشف الملفات",
     roots: "محركات الأقراص",
     location: "الموقع",
@@ -713,6 +670,7 @@ const ar: Messages = {
     size: "الحجم",
     files: (n) => count(n, FILES),
     contentId: "معرّف المحتوى",
+    entitlementKey: "مفتاح الاستحقاق",
     noAmpr: "ملف ⁦eboot.bin⁩ لا يستورد libSceAmpr",
     traceRuntime: "بيئة تتبّع LZ4 القديمة",
     noRuntime: "لا توجد بيئة تشغيل",
@@ -1042,22 +1000,12 @@ const ar: Messages = {
     helpInstallTitle: "ثبّت Dump Forge على PS5 بنقرة واحدة",
     helpInstallText: "استخدم بطاقة تثبيت Dump Forge لإرسال الحمولة إلى الجهاز. يُنزّل الإصدار المطابق من GitHub (أو الأحدث) ويشغّله.",
   },
-  // Packages.tsx (Storage's Package installer), InstallDialog.tsx, Files.tsx and Connect.tsx's Install pkg
+  // Install.tsx, InstallDialog.tsx, Files.tsx and Connect.tsx's Install pkg
   install: {
-    view: "مثبّت الحزم",
-    packages: "حزم التثبيت",
-    refresh: "تحديث",
-    scanning: "جارٍ البحث عن الحزم",
-    none: "لم يُعثر على حزم على هذا الجهاز.",
-    noneHint: `انسخ ملف ${iso(".pkg")} إلى ذاكرة الجهاز أو إلى ذاكرة USB، ثم اضغط «تحديث».`,
-    truncated: "قد تكون القائمة غير مكتملة",
-    limits: "توقّف البحث عند أحد حدوده: قد تنقص بعض الحزم.",
-    cantScan: "تعذّر البحث:",
     cantInstall: "تعذّر التثبيت:",
     content: { game: "لعبة", patch: "تصحيح", additional_content: "محتوى إضافي", unknown: "غير معروف" },
     install: "تثبيت",
     installName: (name) => `تثبيت ${iso(name)}`,
-    started: (name: string) => `جارٍ تثبيت ${iso(name)}. تظهر المهمة في «قائمة الانتظار».`,
     tag: "تثبيت",
     title: "تثبيت هذه الحزمة؟",
     titleOn: (device) => `تثبيت هذه الحزمة على ${iso(device)}؟`,
@@ -1073,7 +1021,27 @@ const ar: Messages = {
     installPkg: "تثبيت pkg",
     installPkgOn: (device) => `تثبيت حزمة على ${iso(device)}`,
     pickTitle: "اختر حزمة لتثبيتها",
-    sent: (device: string) => `يثبّت ${iso(device)} الحزمة. تظهر المهمة في «قائمة الانتظار».`,
+    // Install.tsx
+    showList: (n: number) => `عرض ${INST_PKGS(n)}`,
+    titleMany: (n: number, device?: string) =>
+      device ? `تثبيت ${INST_PKGS(n)} على ${iso(device)}؟` : `تثبيت ${INST_PKGS(n)}؟`,
+    total: "الحجم الإجمالي",
+    screen: "التثبيت",
+    add: "إضافة حزم",
+    clear: "مسح",
+    queued: "الحزم المراد تثبيتها",
+    emptyTitle: "لا توجد حزم في القائمة",
+    emptyHint: "اضغط «تثبيت» على حزمة في «التخزين» أو «النقل»، أو أضف حزمًا هنا.",
+    remove: (name: string) => `إزالة ${iso(name)} من القائمة`,
+    installN: (n: number) => `تثبيت ${INST_PKGS(n)}`,
+    installOn: "التثبيت على",
+    noPs5: "لا يوجد PS5 مقترن متصل. افتح «الاتصال» للاقتران أو الإيقاظ.",
+    openConnect: "فتح «الاتصال»",
+    needPackages: "أضف حزمة أولًا.",
+    offline: (device: string) => `${device} غير متصل. أيقظه أو اختر جهاز PS5 آخر.`,
+    startedMany: (n: number, device?: string) =>
+      device ? `يثبّت ${iso(device)} ${INST_PKGS(n)}. تظهر المهام في «قائمة الانتظار».` : `جارٍ تثبيت ${INST_PKGS(n)}. تظهر المهام في «قائمة الانتظار».`,
+    failedSome: (n: number) => `لم تبدأ ${INST_PKGS(n)}:`,
   },
   // Build's and Edit's Restore metadata online switch (build/options.tsx, Edit.tsx)
   metadata: {
@@ -1390,6 +1358,7 @@ const ar: Messages = {
     settings: "الإعدادات",
     queue: "قائمة الانتظار",
     transfer: "النقل",
+    install: "تثبيت",
     collapse: "طيّ القائمة",
     expand: "توسيع القائمة",
   },
@@ -1408,6 +1377,9 @@ const ar: Messages = {
     retryFailed: (n: number): string => (n > 0 ? `إعادة محاولة الفاشلة (${num(n)})` : "إعادة محاولة الفاشلة"),
     retrying: (i: number, n: number) => `تجري إعادة المحاولة: ${num(i)} من ${num(n)}`,
     clearFinished: "مسح المنتهية",
+    hold: "تعليق الطابور",
+    start: "بدء الطابور",
+    heldNote: "الطابور معلّق: تنتظر المهام الجديدة حتى تبدأ الطابور.",
     filters: { all: "الكل", running: "قيد التشغيل", failed: "فشلت", done: "اكتملت" },
     filterLabel: "عرض",
     noneShown: "لا توجد مهام تطابق هذا المرشّح.",

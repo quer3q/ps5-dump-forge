@@ -632,6 +632,31 @@ pub fn peek(path: &Path, max_param: u64) -> Result<Peek> {
     })
 }
 
+/// The entitlement key of an additional-content PS5 package: `license.info` (0x0401, protected)
+/// carries it at 0x30 when its type (0x40, big-endian) is 33. `None` for anything else or on any
+/// read problem.
+pub fn entitlement_key(path: &Path) -> Option<[u8; 16]> {
+    let file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let mut pkg = Pkg::new(Box::new(file), len);
+    if lih::is_lih_at(&mut pkg).ok()? || is_ps4(&mut pkg).ok()? {
+        return None;
+    }
+    let cnt_offset = pfs::header(&mut pkg).ok()?.cnt_offset;
+    let cnt = pfs::container(&mut pkg, cnt_offset).ok()?;
+    let e = cnt
+        .entry(0x0401)
+        .filter(|e| (0x48..=0x10000).contains(&e.size))?;
+    let info = if e.flags1 & protected::FLAG == 0 {
+        let mut b = vec![0u8; e.size as usize];
+        pkg.read_at(e.at, &mut b).ok()?;
+        b
+    } else {
+        protected::plaintext(&mut pkg, &cnt, &e, DEFAULT_PASSCODE).ok()?
+    };
+    (info.get(0x40..0x48)? == 33u64.to_be_bytes()).then(|| info[0x30..0x40].try_into().unwrap())
+}
+
 /// The package starts with a PS4 package's magic.
 fn is_ps4(pkg: &mut Pkg) -> Result<bool> {
     let mut magic = [0u8; 4];

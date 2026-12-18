@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 const S = await import("../src/shoulders.ts");
 
 // ---- order: the rail's, wrapping at the ends ----
-const order = ["build", "queue", "transfer", "edit", "storage", "connect", "settings", "formats"];
+const order = ["build", "queue", "transfer", "workbench", "storage", "install", "connect", "settings"];
 // App.tsx steps TAB_ORDER and renders the rail's items; both must be this order.
 const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
 const tabOrder = app.match(/const TAB_ORDER[^=]*=\s*\[([^\]]*)\]/);
@@ -18,19 +18,19 @@ const items = rail.slice(rail.indexOf("items={["), rail.indexOf("]}"));
 assert.deepEqual([...items.matchAll(/\{ id: "(\w+)"/g)].map((m) => m[1]), order, "the rail's items");
 assert.equal(S.stepTab(order, "build", 1), "queue");
 assert.equal(S.stepTab(order, "queue", 1), "transfer");
-assert.equal(S.stepTab(order, "transfer", 1), "edit");
-assert.equal(S.stepTab(order, "edit", 1), "storage");
-assert.equal(S.stepTab(order, "storage", 1), "connect");
+assert.equal(S.stepTab(order, "transfer", 1), "workbench");
+assert.equal(S.stepTab(order, "workbench", 1), "storage");
+assert.equal(S.stepTab(order, "storage", 1), "install");
+assert.equal(S.stepTab(order, "install", 1), "connect");
 assert.equal(S.stepTab(order, "connect", 1), "settings");
-assert.equal(S.stepTab(order, "settings", 1), "formats");
-assert.equal(S.stepTab(order, "formats", 1), "build", "R2 on the last wraps to the first");
-assert.equal(S.stepTab(order, "build", -1), "formats", "L2 on the first wraps to the last");
+assert.equal(S.stepTab(order, "settings", 1), "build", "R2 on the last wraps to the first");
+assert.equal(S.stepTab(order, "build", -1), "settings", "L2 on the first wraps to the last");
 assert.equal(S.stepTab(order, "queue", -1), "build");
 let at = "build";
 for (let i = 0; i < order.length; i++) at = S.stepTab(order, at, 1);
 assert.equal(at, "build", "a full round comes back");
 assert.equal(S.stepTab(order, "nope", 1), "build", "unknown: the first");
-console.log("order: Build, Queue, Transfer, Edit, Storage, Connect, Settings, About (App.tsx's rail), wrapping both ways");
+console.log("order: Build, Queue, Transfer, Workbench, Storage, Install, Connect, Settings (App.tsx's rail), wrapping both ways");
 
 // ---- keys: the PS5 browser's L2 (F7) and R2 (F8), as the debug build's /probe saw them ----
 assert.equal(S.keyStep({ key: "F7" }), -1, "L2");

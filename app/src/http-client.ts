@@ -11,6 +11,7 @@ export interface Status {
 export interface JobsSnapshot {
   instance: string;
   jobs: SnapshotJob[];
+  held?: boolean;
 }
 
 const FAST_MS = 1000; // while a job is unfinished
@@ -126,7 +127,7 @@ export async function call<T>(cmd: string, args?: Record<string, unknown>): Prom
   }
   setOffline(false);
   if (res.status !== 200) throw errorOf(res.data, res.status);
-  if (cmd === "start_job" || cmd === "cancel_job") kick();
+  if (cmd === "start_job" || cmd === "cancel_job" || cmd === "queue_hold") kick();
   return res.data as T;
 }
 
@@ -472,10 +473,18 @@ function diff(snap: JobsSnapshot): void {
 
 let instance: string | null = null;
 
+/** Where each snapshot's `held` goes (the page's store; plain node has none). */
+let onHeld: (held: boolean) => void = () => {};
+
+export function setHeldSink(f: (held: boolean) => void): void {
+  onHeld = f;
+}
+
 /** One `GET /api/jobs` reply. A new `instance` (the payload restarted) rebuilds the list. */
 export function applySnapshot(snap: JobsSnapshot): void {
   if (snap.instance !== instance) seen = null;
   instance = snap.instance;
+  onHeld(snap.held === true);
   diff(snap);
 }
 

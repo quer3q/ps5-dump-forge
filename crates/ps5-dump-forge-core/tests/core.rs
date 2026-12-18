@@ -79,6 +79,7 @@ fn request(source: &Path, format: Format, output: &Path) -> ConvertRequest {
         patch_base: None,
         patch_rebuild: false,
         strip_dlc_emu: false,
+        entitlement_key: None,
     }
 }
 
@@ -350,6 +351,29 @@ fn stages(events: &[Event]) -> Vec<&str> {
         }
     }
     out
+}
+
+#[test]
+fn an_additional_content_pkg_shows_its_entitlement_key() {
+    let root = dir("ac_key");
+    let src = root.join("src");
+    write(
+        &src,
+        "sce_sys/param.json",
+        br#"{"titleId":"PPSA01234","contentId":"UP0000-PPSA01234_00-AAAAAAAAAAAAAAAA"}"#,
+    );
+    write(&src, "data/a.bin", b"dlc");
+    let keyed = root.join("keyed.pkg");
+    let mut req = request(&src, Format::Pkg, &keyed);
+    req.entitlement_key = Some("000102030405060708090a0b0c0d0e0f".into());
+    run(req).1.unwrap();
+    assert_eq!(
+        inspect(&keyed).unwrap().entitlement_key.as_deref(),
+        Some("000102030405060708090a0b0c0d0e0f")
+    );
+    let plain = root.join("plain.pkg");
+    run(request(&src, Format::Pkg, &plain)).1.unwrap();
+    assert_eq!(inspect(&plain).unwrap().entitlement_key, None);
 }
 
 #[test]

@@ -23,6 +23,8 @@ export interface FilesDevice {
   fixedRoot: boolean;
   /** A NAS: Move to's picker offers NAS devices, not only peers. */
   nas: boolean;
+  /** The key id when this peer is a PS5: a computer installs packages on it. */
+  ps5?: string;
 }
 
 /** A device's tab icon by platform. ponytail: no console or computer icon yet. */
@@ -37,7 +39,7 @@ export function useFilesDevices(): { devices: FilesDevice[]; loaded: boolean } {
   const devices: FilesDevice[] = [
     ...(state?.devices ?? []).map((d) => {
       const root = `flink://${d.key_id}`;
-      return { id: root, name: d.name, root, icon: platformIcon(d.platform), online: d.online, fixedRoot: false, nas: false };
+      return { id: root, name: d.name, root, icon: platformIcon(d.platform), online: d.online, fixedRoot: false, nas: false, ps5: d.platform === "ps5" ? d.key_id : undefined };
     }),
     ...(state?.nas ?? []).map((n) => {
       const root = nasRoot(n.host, n.port, n.protocol);

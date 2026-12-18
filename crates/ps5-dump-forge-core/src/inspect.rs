@@ -296,6 +296,10 @@ pub(crate) fn inspect(path: &Path, password: Option<&str>) -> anyhow::Result<Ins
         (None, _) if net => crate::net::seen(path).ok().map(|s| s.0),
         (None, _) => std::fs::metadata(path).ok().map(|m| m.len()),
     };
+    let entitlement_key = (kind == Kind::Pkg && !net && ps4.is_none() && !patch)
+        .then(|| ps5_dump_forge_fpkg::entitlement_key(path))
+        .flatten()
+        .map(|k| k.iter().map(|b| format!("{b:02x}")).collect::<String>());
     Ok(Inspection {
         kind: kind.name().to_string(),
         describe: tree.describe(),
@@ -331,6 +335,7 @@ pub(crate) fn inspect(path: &Path, password: Option<&str>) -> anyhow::Result<Ins
                 .is_ok(),
         patch,
         ps4_kind: ps4,
+        entitlement_key,
         unsigned,
     })
 }

@@ -261,12 +261,6 @@ html[data-theme="light"] .dot[data-scheme="mono"] { --accent: #1d1d20; }
   --orange-tint: rgba(255, 122, 47, 0.16);
   --violet-ink: #c9b1ff;
   --violet-tint: rgba(160, 110, 255, 0.17);
-  --rate-good-ink: #86e8b0;
-  --rate-good-tint: rgba(47, 210, 122, 0.12);
-  --rate-ok-ink: #ffd28f;
-  --rate-ok-tint: rgba(255, 181, 71, 0.12);
-  --rate-bad-ink: #ffaaaa;
-  --rate-bad-tint: rgba(255, 93, 93, 0.13);
   --bar-track: var(--line);
   --bar-lo: var(--accent-soft);
   --bar-hi: var(--focus);
@@ -308,12 +302,6 @@ html[data-theme="light"] {
   --orange-tint: rgba(255, 122, 47, 0.16);
   --violet-ink: #5b34b0;
   --violet-tint: rgba(140, 90, 240, 0.14);
-  --rate-good-ink: #1e6b3a;
-  --rate-good-tint: rgba(47, 210, 122, 0.14);
-  --rate-ok-ink: #7a4c00;
-  --rate-ok-tint: rgba(255, 181, 71, 0.2);
-  --rate-bad-ink: #a12b2c;
-  --rate-bad-tint: rgba(255, 93, 93, 0.14);
   --pk-green: rgba(40, 190, 110, 0.14);
   --pk-cyan: rgba(30, 180, 160, 0.12);
   --pk-glow: rgba(40, 190, 110, 0.2);
@@ -1108,40 +1096,7 @@ button.naming-chip .icon { width: 14px; height: 14px; }
 .naming-count { font-variant-numeric: tabular-nums; }
 .naming-why { display: block; margin-top: 2px; color: var(--muted); }
 .naming-example dd.over, .naming-example dd.over .naming-why { color: var(--warn-ink); }
-.fmt-table { position: relative; display: flex; flex-direction: column; gap: 8px; }
-.fmt-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px 16px; }
-.fmt-row:not(.fmt-head) {
-  align-items: start; padding: 12px 14px; border-radius: 12px; background: var(--inset);
-}
-.fmt-head {
-  position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden;
-  clip: rect(0 0 0 0); white-space: nowrap;
-}
-.fmt-what { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
-.fmt-what .tagline { font-size: 12.5px; color: var(--fg-2); }
-.fmt-rate { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; font-size: 12.5px; }
-.fmt-q { font-size: 11.5px; color: var(--muted); }
-@media (min-width: 760px) {
-  .fmt-row { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr); }
-  .fmt-head {
-    position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: normal;
-    padding: 0 14px; font-size: 12.5px; color: var(--muted);
-  }
-  .fmt-q { display: none; }
-}
-/* A rated cell: tint + icon (✓ good, – trade-off, ✕ drawback) + text; every text >= 8.9:1 on the inset. */
-.chip {
-  display: inline-flex; align-items: flex-start; gap: 6px; padding: 4px 8px; border-radius: 8px;
-  line-height: 1.35;
-}
-.chip .icon { width: 13px; height: 13px; margin-top: 2px; }
-.chip.good { background: var(--rate-good-tint); color: var(--rate-good-ink); }
-.chip.ok { background: var(--rate-ok-tint); color: var(--rate-ok-ink); }
-.chip.bad { background: var(--rate-bad-tint); color: var(--rate-bad-ink); }
 
-.credit-list { margin: 0; padding-inline-start: 18px; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
-.credit-list li + li { margin-top: 6px; }
-.credit-list .path { color: var(--fg-2); user-select: text; }
 
 /* ---------- http build (PS5 web UI) ---------- */
 .gh-link {
@@ -1192,7 +1147,7 @@ button.pick-row > .muted { font-size: 12px; font-variant-numeric: tabular-nums; 
 .library { min-width: 0; }
 .library-empty { margin: 8px 0; }
 /* Core's messages and deleted paths: a long path has no space to break at. */
-.library-msg, .library-empty p, .library-busy span:not(.spinner) { overflow-wrap: break-word; overflow-wrap: anywhere; min-width: 0; }
+.library-empty p, .library-busy span:not(.spinner) { overflow-wrap: break-word; overflow-wrap: anywhere; min-width: 0; }
 .kind-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 button.kind-chip {
   height: 32px; padding: 0 14px; gap: 6px; border-radius: 999px; font-size: 13px; color: var(--fg-2);
@@ -1203,31 +1158,10 @@ button.kind-chip:not([aria-pressed="true"]):hover:not(:disabled, [aria-disabled=
 button.kind-chip[aria-pressed="true"] { font-weight: 600; background: var(--h-bg, var(--accent-soft)); color: var(--h, var(--fg)); }
 button.kind-chip[aria-pressed="true"] .n { color: inherit; }
 button.kind-chip.lz4 { --h: var(--lz4-ink); --h-bg: var(--lz4-tint); --h-line: var(--lz4-line); }
-.library-views { display: inline-flex; gap: 4px; }
-.storage-actions .library-views { padding-inline-start: 6px; border-inline-start: 1px solid var(--line); }
-.library-views button[aria-pressed="true"] { background: var(--accent-soft); color: var(--fg); font-weight: 600; }
-.library-well {
-  margin-top: 0; padding: 14px; border-radius: 12px; background: var(--inset);
-  max-height: calc(100 * var(--vh) - var(--top) - 250px); min-height: max(160px, calc(var(--fit, 0px) + 28px)); overflow: auto;
-}
-@media (max-width: 899px) { .library-well { max-height: none; overflow: visible; } }
-.library-well:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .library-busy { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 48px 0; }
-.library-msg { margin: 0 0 10px; font-size: 12.5px; }
-.library-msg .tag { white-space: normal; height: auto; min-height: 22px; padding: 2px 9px; }
-.library-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
-.library-card { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px; background: var(--card); min-width: 0; }
-/* Square without aspect-ratio (Safari 14, older PS5 WebKit): a padding-top box holds the cover. */
-.library-cover-box { position: relative; width: 100%; padding-top: 100%; }
-.library-card .library-cover { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border-radius: 10px; }
-.library-card .library-cover.none .icon { width: 40px; height: 40px; }
 .library-name { font-weight: 600; line-height: 1.3; overflow-wrap: break-word; overflow-wrap: anywhere; }
-.library-card .pathline { margin: 4px 0 0; }
 .head-actions > .danger.icon-only { margin-inline-start: 8px; }
 .library-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12.5px; }
-.library-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; margin-top: auto; }
-.library-foot .library-actions { margin-inline-start: auto; }
-.library-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .library-actions { display: inline-flex; gap: 6px; }
 .library-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .library-row {
@@ -1288,18 +1222,9 @@ html[data-theme="light"] .card.hero.lit::before { opacity: 0.7; }
 /* ---------- Storage ---------- */
 .storage-card { display: flex; flex-direction: column; gap: 12px; }
 .storage-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; min-height: 30px; }
-.storage-head .seg.view-switch { flex: none; }
-@media (max-width: 399px) {
-  .storage-head .view-switch .seg-opt { position: relative; }
-  .storage-head .view-label {
-    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
-    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
-  }
-}
 .storage-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-inline-start: auto; }
 .view-switch .seg-opt .icon { width: 15px; height: 15px; }
 .view-switch .seg-opt:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-@media (max-width: 599px) { .library-well { padding: 8px; } }
 @media (min-width: 880px) {
   .storage .explorer { position: static; height: calc(100 * var(--vh) - var(--top) - 96px); }
   .storage .explorer.bare { height: auto; min-height: 0; }
@@ -1573,3 +1498,8 @@ button.choice.chip[aria-pressed="true"] { font-weight: 600; }
   content: ""; position: absolute; inset-inline: 12px; bottom: 0; height: 1px; background: var(--line); pointer-events: none;
 }
 .xrow:last-child::after, ul.rows > li:last-child::after { display: none; }
+.install-list { list-style: none; margin: 0; padding: 0; max-height: 40vh; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.install-list li { display: flex; justify-content: space-between; gap: 12px; min-width: 0; }
+.install-list li > span { overflow-wrap: anywhere; min-width: 0; }
+.install-go { display: flex; flex-direction: column; gap: 10px; }
+.install-target { display: flex; align-items: center; gap: 10px; }

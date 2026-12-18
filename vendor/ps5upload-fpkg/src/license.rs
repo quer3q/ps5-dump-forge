@@ -18,6 +18,7 @@ pub const LICENSE_INFO_LEN: usize = 512;
 
 /// The license content type of an application (game or app).
 const APPLICATION: u16 = 32;
+const ADDITIONAL_CONTENT: u16 = 33;
 
 /// SHA-256 DigestInfo prefix for a PKCS#1 v1.5 signature.
 const SHA256_DIGEST_INFO: [u8; 19] = [
@@ -41,6 +42,20 @@ pub fn license_dat_for(
     drm_type: u16,
     content_type: u16,
 ) -> [u8; LICENSE_DAT_LEN] {
+    dat(content_id, drm_type, content_type, None)
+}
+
+/// The additional-content licence LibProsperoPkg writes: type 33, `d[86..88]` 0, `key` in the secret.
+pub fn license_dat_ac(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_DAT_LEN] {
+    dat(content_id, PS5_DRM, ADDITIONAL_CONTENT, Some(key))
+}
+
+fn dat(
+    content_id: &str,
+    drm_type: u16,
+    content_type: u16,
+    key: Option<[u8; 16]>,
+) -> [u8; LICENSE_DAT_LEN] {
     let cid = content_id.as_bytes();
     let mut d = [0u8; LICENSE_DAT_LEN];
     d[0..4].copy_from_slice(b"RIF\0");
@@ -52,7 +67,7 @@ pub fn license_dat_for(
     d[80..82].copy_from_slice(&512u16.to_be_bytes());
     d[82..84].copy_from_slice(&drm_type.to_be_bytes());
     d[84..86].copy_from_slice(&content_type.to_be_bytes());
-    d[86..88].copy_from_slice(&3u16.to_be_bytes());
+    d[86..88].copy_from_slice(&(if key.is_some() { 0u16 } else { 3 }).to_be_bytes());
     d[103] = 1;
 
     // The key block: the second half of SHA-256(content id padded to 48), encrypted under the
@@ -62,6 +77,9 @@ pub fn license_dat_for(
     let h = Sha256::digest(padded);
     let mut block = [0u8; 144];
     block[..16].copy_from_slice(&h[16..32]);
+    if let Some(k) = key {
+        block[112..128].copy_from_slice(&k);
+    }
     crate::crypto::aes128_cbc_encrypt(
         &keys::RIF_DEBUG_KEY,
         h[..16].try_into().unwrap(),
@@ -87,6 +105,13 @@ pub fn license_info_for(content_id: &str, content_type: u16) -> [u8; LICENSE_INF
     d[..cid.len()].copy_from_slice(cid);
     d[68..72].copy_from_slice(&u32::from(content_type).to_be_bytes());
     d[76..80].copy_from_slice(&1u32.to_be_bytes());
+    d
+}
+
+/// The `license.info` of an additional-content package: `key` at 0x30, type 33.
+pub fn license_info_ac(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_INFO_LEN] {
+    let mut d = license_info_for(content_id, ADDITIONAL_CONTENT);
+    d[48..64].copy_from_slice(&key);
     d
 }
 
@@ -144,5 +169,27 @@ mod tests {
         assert_eq!(&info[..36], CID.as_bytes());
         assert_eq!(&info[68..72], &[0, 0, 0, 32]);
         assert_eq!(&info[76..80], &[0, 0, 0, 1]);
+    }
+
+    #[test]
+    fn additional_content_licence_carries_the_key() {
+        let key = [0x0b; 16];
+        let lic = license_dat_ac(CID, key);
+        assert_eq!(&lic[84..88], &[0, 33, 0, 0]);
+        let mut block: [u8; 144] = lic[624..768].try_into().unwrap();
+        crate::crypto::aes128_cbc_decrypt(
+            &keys::RIF_DEBUG_KEY,
+            lic[608..624].try_into().unwrap(),
+            &mut block,
+        );
+        assert_eq!(&block[112..128], &key);
+        let info = license_info_ac(CID, key);
+        assert_eq!(&info[48..64], &key);
+        assert_eq!(&info[64..72], &[0, 0, 0, 0, 0, 0, 0, 33]);
+        // Keyless output is unchanged.
+        let old = license_dat(CID);
+        assert_eq!(&old[84..88], &[0, 32, 0, 3]);
+        assert_eq!(old, license_dat_for(CID, PS5_DRM, APPLICATION));
+        assert_eq!(license_info(CID)[48..64], [0; 16]);
     }
 }

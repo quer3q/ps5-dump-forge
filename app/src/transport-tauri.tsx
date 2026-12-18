@@ -76,11 +76,12 @@ export const transport: Transport = {
   // A drop here is a host path: an `add` takes it as it is.
   stage: () => Promise.reject("Uploads are for the web page only."),
   forgetJobs: () => Promise.resolve(),
+  queueHold: (held) => invoke("queue_hold", { held }),
+  queueHeld: () => invoke("queue_held"),
   discardStaged: () => Promise.resolve(),
   connect: (cmd, args) => invoke(`connect_${cmd}`, args),
   connectUpload: () => Promise.reject("uploads come from the http build only"),
   connectDownloadUrl: () => null,
-  packageScan: () => Promise.reject("packages install only on a PS5"),
   connectInstall: (keyId, path) => invoke("connect_install", { keyId, path }),
   connectSpeedTest: (keyId, run) => invoke("connect_speed_test", { keyId, run }),
   connectSpeedTestCancel: (keyId, run) => invoke("connect_speed_test_cancel", { keyId, run }),

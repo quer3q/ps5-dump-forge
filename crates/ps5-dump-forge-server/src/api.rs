@@ -370,6 +370,11 @@ struct VersionArg {
 }
 
 #[derive(Deserialize)]
+struct HeldArg {
+    held: bool,
+}
+
+#[derive(Deserialize)]
 struct IdsArg {
     ids: Vec<JobId>,
 }
@@ -549,6 +554,11 @@ impl Server {
                 lock(&self.table).forget(&parse::<IdsArg>(body)?.ids);
                 Ok(Response::json(&()))
             }
+            (true, "queue_hold") => {
+                let held = parse::<HeldArg>(body)?.held;
+                self.jobs.set_held(held);
+                Ok(Response::json(&held))
+            }
             (true, "stale_parts") => self.stale_parts(body),
             (true, "list_dir") => self.list_dir(body),
             (true, "delete_path") => self.delete_path(body),
@@ -582,6 +592,7 @@ impl Server {
             (false, "jobs") => Ok(Response::json(&json!({
                 "instance": self.instance,
                 "jobs": lock(&self.table).snapshot(),
+                "held": self.jobs.held(),
             }))),
             (true, "quit") => match parse::<serde_json::Value>(body)?["if_idle"] == true {
                 true => self.quit_if_idle(),
@@ -863,7 +874,11 @@ impl Server {
         if self.running.load(Ordering::SeqCst) >= MAX_JOBS {
             return Err(Response::error(
                 429,
-                "8 jobs are already queued or running; wait for one to finish",
+                if self.jobs.held() {
+                    "8 jobs are already waiting; start the queue or cancel one"
+                } else {
+                    "8 jobs are already queued or running; wait for one to finish"
+                },
             ));
         }
         self.running.fetch_add(1, Ordering::SeqCst);
@@ -1210,7 +1225,11 @@ impl Server {
             if self.running.load(Ordering::SeqCst) > 0 {
                 return Err(Response::error(
                     409,
-                    "Dump Forge is busy: a conversion is queued or running",
+                    if self.jobs.held() {
+                        "Dump Forge is busy: jobs are waiting in the held queue; start or cancel them first"
+                    } else {
+                        "Dump Forge is busy: a conversion is queued or running"
+                    },
                 ));
             }
             if self.connect.as_ref().is_ok_and(|c| c.peers_active()) {
@@ -1266,7 +1285,11 @@ impl Server {
             if self.running.load(Ordering::SeqCst) > 0 {
                 return Err(Response::error(
                     409,
-                    "a conversion is queued or running; update once it has finished",
+                    if self.jobs.held() {
+                        "jobs are waiting in the held queue; start or cancel them first"
+                    } else {
+                        "a conversion is queued or running; update once it has finished"
+                    },
                 ));
             }
         }

@@ -20,14 +20,14 @@ import { DeviceTabs, tabPanelProps, type DeviceTab } from "./DeviceTabs";
 import { useRowDrag } from "./FilesTabs";
 import { useMessages } from "./i18n";
 import { Icon } from "./icons";
-import { confirmInstall, installRequest } from "./InstallDialog";
+import { queueInstall } from "./installQueue";
 import type { Action } from "./jobs";
 import { isLoopback } from "./launcher";
 import { readable } from "./peers";
 import { nasRoot } from "./Picker";
 import { askReplace, confirmReplace } from "./replace";
 import { dragPaths, TransferPane, transferDropTarget } from "./TransferPane";
-import { refreshConnect, useConnectState } from "./useConnectState";
+import { useConnectState } from "./useConnectState";
 import "./transfer.css";
 
 export function transferRequest(paths: string[], output: string): ConvertRequest {
@@ -86,27 +86,7 @@ function useActions(dispatch: (a: Action) => void) {
       return true;
     });
   };
-  /** Each package asked in turn (Cancel stops the rest), then installed by `peer` over FLINK, else here (the PS5). */
-  const install = (pkgs: DirEntry[], peer: { keyId: string; name: string } | null): Promise<boolean> =>
-    run(m.install.cantInstall, async () => {
-      let started = false;
-      for (const p of pkgs) {
-        if (!(await confirmInstall({ path: p.path, size: p.size, device: peer?.name }))) break;
-        if (peer) {
-          await connect.install(peer.keyId, p.path);
-          setLine({ ok: true, text: m.install.sent(peer.name) });
-          void refreshConnect();
-        } else {
-          const request = installRequest(p.path);
-          const id = await api.startJob(request);
-          dispatch({ type: "started", id, request });
-          setLine({ ok: true, text: m.install.started(p.name) });
-        }
-        started = true;
-      }
-      return started;
-    });
-  return { copy, install, line, setLine };
+  return { copy, line, setLine };
 }
 
 /** What started (with Open Queue) or why not. Always mounted: announced. */
@@ -222,7 +202,7 @@ export function Transfer(props: {
     if (snap.state && !up) setSel((s) => (s.there.length ? { ...s, there: [] } : s));
   }, [snap.state, up]);
 
-  const { copy, install, line } = useActions(props.dispatch);
+  const { copy, line } = useActions(props.dispatch);
   const other = (s: Side): Side => (s === "here" ? "there" : "here");
   const sideName = (s: Side) => (s === "here" ? m.connect.thisDevice : (device?.name ?? ""));
   const copySide = async (side: Side, paths: string[], dest: string | null) => {
@@ -239,8 +219,9 @@ export function Transfer(props: {
     const es = paths.map((p) => entries.current.get(p));
     return es.length > 0 && es.every((e) => !!e && !e.dir && /\.pkg$/i.test(e.name)) ? (es as DirEntry[]) : null;
   };
-  const installSide = async (side: Side, pkgs: DirEntry[]) => {
-    if (installer && (await install(pkgs, installer.peer))) setSel((s) => ({ ...s, [side]: [] }));
+  const installSide = (side: Side, pkgs: DirEntry[]) => {
+    queueInstall(pkgs.map((p) => ({ path: p.path, size: p.size })), installer?.peer?.keyId);
+    setSel((s) => ({ ...s, [side]: [] }));
   };
 
   const from = useRef<Side>("here");
