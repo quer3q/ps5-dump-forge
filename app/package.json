@@ -2,7 +2,7 @@
   "name": "forge-app",
   "private": true,
   "type": "module",
-  "version": "0.6.4",
+  "version": "0.7.0",
   "license": "GPL-3.0-or-later",
   "scripts": {
     "dev": "vite",
