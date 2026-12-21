@@ -998,7 +998,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `patch` (an update), `addon`; any other CATEGORY a game); else the PS5 paths run unchanged. `Inspection.ps4_kind`, `patch: true` for an
   update. A PS4 game has no `param.json` (or one holding only `gameIntent`): `generated` makes it from `param.sfo`
   (`ps4_param::param_json`, `contentVersion` from `APP_VER`) for the title id, names and image plans, and a folder/image target
-  gains it. Targets: a game (or a merged one) into folder, `.exfat`, `.ffpkg`, `.ffpfs`, `.ffpfsc`, or FPKG = a PS4 fake package
+  gains it. It names no content ID: `ps4::input` takes `CONTENT_ID` from `param.sfo` (Build offers FPKG only with one). Targets: a game (or a merged one) into folder, `.exfat`, `.ffpkg`, `.ffpfs`, `.ffpfsc`, or FPKG = a PS4 fake package
   (`ps4::package`: `ps4_pkg_write::write`, read back and compared, local output only, `.part` + no-replace publish); an add-on only
   into a folder. Skipped for PS4: zstd/LZ4 packs, backport, the AMPR runtime and index, fself signing, module-case fixes,
   Sony metadata, DLC packages and strip (`OPTIONS`: given any of those it is a finding; the UI hides them). Refusals: an update

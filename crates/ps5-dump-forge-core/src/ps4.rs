@@ -202,16 +202,24 @@ pub(crate) fn input(
         };
         return (info, Vec::new());
     }
-    let Some((path, json)) = generated(tree) else {
-        return preflight::input(tree);
+    let (mut info, findings) = match generated(tree) {
+        Some((path, json)) => {
+            let files = listing(tree, &path, json.len());
+            preflight::input(&mut WithJson {
+                inner: tree,
+                files,
+                path,
+                json,
+            })
+        }
+        None => preflight::input(tree),
     };
-    let files = listing(tree, &path, json.len());
-    preflight::input(&mut WithJson {
-        inner: tree,
-        files,
-        path,
-        json,
-    })
+    // The generated `param.json` has none; the package writer takes it from `param.sfo` too (#122).
+    if info.content_id.is_none() {
+        info.content_id =
+            sfo_of(tree).and_then(|(_, params, _)| ps4_pkg::sfo_text(&params, "CONTENT_ID"));
+    }
+    (info, findings)
 }
 
 /// `tree` with the `sce_sys/param.json` a PS4 game lacks.
@@ -520,6 +528,10 @@ mod tests {
         let dir = crate::test_dir("ps4-round");
         let src = dir.join("src");
         game(&src, "01.00", "gd", &files_v1());
+
+        // Build offers FPKG only for a game with a content ID (#122).
+        let found = crate::inspect_with(&src, None).unwrap();
+        assert_eq!(found.content_id.as_deref(), Some(CONTENT_ID));
 
         // Folder -> folder: only the generated param.json is new.
         let copy = dir.join("copy");
