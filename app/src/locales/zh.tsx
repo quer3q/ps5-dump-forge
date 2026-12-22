@@ -638,6 +638,12 @@ const zh: Messages = {
   },
   // target.tsx
   target: {
+    ps4Kraken: {
+      fast: { label: "快速", note: { text: "zlib 级别 1：最快的构建。PS5 上的默认选项。" } },
+      balanced: { label: "均衡", note: { text: "zlib 级别 6。" } },
+      smallest: { label: "最小", note: { text: "zlib 级别 9：最小的软件包。电脑上的默认选项。" } },
+      stored: { label: "仅存储", note: { text: "不压缩，与 LibOrbisPkg 写法一致。适用于能安装却无法启动的软件包。" } },
+    },
     kraken: {
       fast: { label: "快速", note: { text: "最快的构建。PS5 上的默认选项。" } },
       balanced: { label: "均衡", note: { text: "约小 2.6%，约慢 6×。" } },

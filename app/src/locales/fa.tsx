@@ -711,6 +711,12 @@ const fa: Messages = {
   },
   // target.tsx
   target: {
+    ps4Kraken: {
+      fast: { label: "سریع", note: { text: `سطح ${num(1)} ${iso("zlib")}: سریع‌ترین ساخت. پیش‌فرض روی ${iso("PS5")}.` } },
+      balanced: { label: "متعادل", note: { text: `سطح ${num(6)} ${iso("zlib")}.` } },
+      smallest: { label: "کوچک‌ترین", note: { text: `سطح ${num(9)} ${iso("zlib")}: کوچک‌ترین بسته. پیش‌فرض روی رایانه.` } },
+      stored: { label: "بدون فشرده‌سازی", note: { text: `بدون فشرده‌سازی، همان‌طور که ${iso("LibOrbisPkg")} می‌نویسد. برای بسته‌ای که نصب می‌شود اما راه‌اندازی نمی‌شود.` } },
+    },
     kraken: {
       fast: { label: "سریع", note: { text: `سریع‌ترین ساخت. پیش‌فرض روی ${iso("PS5")}.` } },
       balanced: { label: "متعادل", note: { text: "حدود 2.6% کوچک‌تر، حدود 6 برابر کندتر." } },

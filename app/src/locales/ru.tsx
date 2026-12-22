@@ -712,6 +712,12 @@ const ru: Messages = {
   },
   // target.tsx
   target: {
+    ps4Kraken: {
+      fast: { label: "Быстро", note: { text: "zlib, уровень 1: самая быстрая сборка. По умолчанию на PS5." } },
+      balanced: { label: "Баланс", note: { text: "zlib, уровень 6." } },
+      smallest: { label: "Минимум", note: { text: "zlib, уровень 9: самый маленький пакет. По умолчанию на компьютере." } },
+      stored: { label: "Без сжатия", note: { text: "Без сжатия, как пишет LibOrbisPkg. Для пакета, который устанавливается, но не запускается." } },
+    },
     kraken: {
       fast: { label: "Быстро", note: { text: "Самая быстрая сборка. По умолчанию на PS5." } },
       balanced: { label: "Баланс", note: { text: "Примерно на 2,6% меньше, примерно в 6× медленнее." } },

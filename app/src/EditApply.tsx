@@ -165,6 +165,10 @@ export function ApplyCard(props: {
   size?: number;
   /** Why nothing can be applied now (a job running, a re-read, no game): said beside Apply, in place of the mode. */
   wait?: string | null;
+  /** Why Apply is off while the mode stays shown (a kept output named as the source). */
+  why?: string | null;
+  /** A PS4 game: the level hints say zlib. */
+  ps4?: boolean;
   /** Apply can't go (`off`), or is going (`busy`: it keeps focus). */
   off: boolean;
   busy: boolean;
@@ -274,7 +278,7 @@ export function ApplyCard(props: {
           <>
             {rebuilding && kind === "pkg" && props.onLevel && (
               <div className="edit-apply-detail b-scope">
-                <KrakenLevelField value={level} onChange={props.onLevel} />
+                <KrakenLevelField value={level} onChange={props.onLevel} ps4={props.ps4} />
               </div>
             )}
             {rebuilding && kind !== "folder" && props.keep && (
@@ -334,7 +338,7 @@ export function ApplyCard(props: {
           </button>
         </>
       }
-      reason={props.wait ?? (n === 0 ? t.noChanges : props.failing > 0 ? t.willNotApply(props.failing) : undefined)}
+      reason={props.wait ?? props.why ?? (n === 0 ? t.noChanges : props.failing > 0 ? t.willNotApply(props.failing) : undefined)}
     />
   );
 }

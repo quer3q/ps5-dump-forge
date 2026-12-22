@@ -457,7 +457,7 @@ export function Build(props: {
       setQueued(waits);
       // Started: the page empties for the next game.
       if (seq === sourceSeq.current) clear(source, true);
-      else out.next(update ?? source, request.output, choice);
+      else out.next(nameSource!, request.output, choice);
     } catch (e) {
       if (seq === sourceSeq.current) setError(errorText(e));
     } finally {

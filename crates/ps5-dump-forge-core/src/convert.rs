@@ -1163,7 +1163,14 @@ pub(crate) fn build(
     }
     // The PS4 game gets the param.json it lacks, so the title id, the names and the image plans work as for a PS5 game.
     if ps4.is_some() {
-        source = crate::ps4::with_param_json(source)?;
+        let blanked;
+        (source, blanked) = crate::ps4::with_param_json(source)?;
+        if !blanked.is_empty() {
+            ctx.log(format!(
+                "PS4: blanked malformed {} in param.sfo",
+                blanked.join(", ")
+            ));
+        }
     }
     let (info, mut findings) = match ps4 {
         Some(k) => crate::ps4::input(k, &req.source, source.as_mut()),

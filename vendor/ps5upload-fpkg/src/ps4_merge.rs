@@ -90,14 +90,45 @@ fn params_of(tree: &mut dyn SourceTree, what: &str) -> Result<(String, Vec<u8>, 
     Ok((path, bytes, params))
 }
 
+/// One param.sfo index row: its offset, key bytes (None if out of range), format, slot size and slot start.
+struct Row {
+    row: usize,
+    key: Option<Vec<u8>>,
+    fmt: u16,
+    max: usize,
+    start: usize,
+}
+
+/// The rows of `sfo`'s index (at most 4096), up to the first one cut off; None if the header is.
+fn rows(sfo: &[u8]) -> Option<Vec<Row>> {
+    let le = |at: usize, n: usize| {
+        sfo.get(at..at + n)
+            .map(|b| b.iter().rev().fold(0usize, |a, x| a << 8 | *x as usize))
+    };
+    let (keys, data, count) = (le(8, 4)?, le(12, 4)?, le(16, 4)?);
+    Some(
+        (0..count.min(4096))
+            .map_while(|i| {
+                let row = 0x14 + i * 16;
+                Some(Row {
+                    row,
+                    key: sfo
+                        .get(keys + le(row, 2)?..)
+                        .and_then(|k| k.split(|b| *b == 0).next())
+                        .map(<[u8]>::to_vec),
+                    fmt: le(row + 2, 2)? as u16,
+                    max: le(row + 8, 4)?,
+                    start: data + le(row + 12, 4)?,
+                })
+            })
+            .collect(),
+    )
+}
+
 /// Blanks each `SERVICE_ID_ADDCONT_ADD_n` that is neither empty nor `AA9999-AAAA99999_00` (a
 /// console that installed an update with junk there shut down and damaged its storage, issue
 /// #124), in place: same slot, zero-filled, used length 1 as an empty string is. Returns the keys.
 pub fn blank_addcont(sfo: &mut [u8]) -> Vec<String> {
-    let le = |s: &[u8], at: usize, n: usize| {
-        s.get(at..at + n)
-            .map(|b| b.iter().rev().fold(0usize, |a, x| a << 8 | *x as usize))
-    };
     let shaped = |v: &[u8]| {
         v.len() == 19
             && v.iter().enumerate().all(|(i, c)| match i {
@@ -108,31 +139,20 @@ pub fn blank_addcont(sfo: &mut [u8]) -> Vec<String> {
                 _ => *c == b'0',
             })
     };
-    let (Some(keys), Some(data), Some(count)) = (le(sfo, 8, 4), le(sfo, 12, 4), le(sfo, 16, 4))
-    else {
-        return Vec::new();
-    };
     let mut blanked = Vec::new();
-    for i in 0..count.min(4096) {
-        let row = 0x14 + i * 16;
-        let (Some(key_at), Some(max), Some(at)) =
-            (le(sfo, row, 2), le(sfo, row + 8, 4), le(sfo, row + 12, 4))
-        else {
-            break;
-        };
-        let Some(key) = sfo
-            .get(keys + key_at..)
-            .and_then(|k| k.split(|b| *b == 0).next())
+    for r in rows(sfo).unwrap_or_default() {
+        let Some(key) = r
+            .key
             .filter(|k| k.starts_with(b"SERVICE_ID_ADDCONT_ADD_"))
-            .map(|k| String::from_utf8_lossy(k).into_owned())
+            .map(|k| String::from_utf8_lossy(&k).into_owned())
         else {
             continue;
         };
         // Only a utf8 row (0x0204) holds a service id.
-        if sfo.get(row + 2..row + 4) != Some(&[0x04, 0x02][..]) {
+        if r.fmt != 0x0204 {
             continue;
         }
-        let Some(slot) = sfo.get_mut(data + at..data + at + max) else {
+        let Some(slot) = sfo.get_mut(r.start..r.start + r.max) else {
             continue;
         };
         let text = slot.split(|b| *b == 0).next().unwrap_or_default();
@@ -140,7 +160,7 @@ pub fn blank_addcont(sfo: &mut [u8]) -> Vec<String> {
             continue;
         }
         slot.fill(0);
-        sfo[row + 4..row + 8].copy_from_slice(&1u32.to_le_bytes());
+        sfo[r.row + 4..r.row + 8].copy_from_slice(&1u32.to_le_bytes());
         blanked.push(key);
     }
     blanked
@@ -150,45 +170,20 @@ pub fn blank_addcont(sfo: &mut [u8]) -> Vec<String> {
 /// its malformed `SERVICE_ID_ADDCONT_ADD_n` blanked (their keys returned).
 pub fn with_category(sfo: &[u8], category: &str) -> Result<(Vec<u8>, Vec<String>)> {
     let bad = || crate::Error::Format("param.sfo has no CATEGORY that can be rewritten".into());
-    let le16 = |at: usize| {
-        sfo.get(at..at + 2)
-            .map(|b| u16::from_le_bytes([b[0], b[1]]))
-    };
-    let le32 = |at: usize| {
-        sfo.get(at..at + 4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
-    };
     if sfo.get(..4) != Some(b"\0PSF".as_slice()) {
         return Err(bad());
     }
-    let (keys, data, count) = (
-        le32(8).ok_or_else(bad)?,
-        le32(12).ok_or_else(bad)?,
-        le32(16),
-    );
-    for i in 0..count.ok_or_else(bad)?.min(256) {
-        let row = 0x14 + i * 16;
-        let (Some(key_at), Some(fmt), Some(max), Some(at)) =
-            (le16(row), le16(row + 2), le32(row + 8), le32(row + 12))
-        else {
-            return Err(bad());
-        };
-        let key_start = keys + key_at as usize;
-        let key = sfo
-            .get(key_start..)
-            .and_then(|k| k.split(|b| *b == 0).next())
-            .ok_or_else(bad)?;
-        if key != b"CATEGORY" {
+    for r in rows(sfo).ok_or_else(bad)? {
+        if r.key.ok_or_else(bad)? != b"CATEGORY" {
             continue;
         }
-        let start = data + at;
-        if fmt != 0x0204 || category.len() + 1 > max || start + max > sfo.len() {
+        if r.fmt != 0x0204 || category.len() + 1 > r.max || r.start + r.max > sfo.len() {
             return Err(bad());
         }
         let mut out = sfo.to_vec();
-        out[row + 4..row + 8].copy_from_slice(&(category.len() as u32 + 1).to_le_bytes());
-        out[start..start + max].fill(0);
-        out[start..start + category.len()].copy_from_slice(category.as_bytes());
+        out[r.row + 4..r.row + 8].copy_from_slice(&(category.len() as u32 + 1).to_le_bytes());
+        out[r.start..r.start + r.max].fill(0);
+        out[r.start..r.start + category.len()].copy_from_slice(category.as_bytes());
         let blanked = blank_addcont(&mut out);
         return Ok((out, blanked));
     }

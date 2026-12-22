@@ -98,8 +98,7 @@ impl Table {
                     let outs = ps5_dump_forge_core::dlc_outputs(r);
                     return outs.into_iter().map(|o| (id, o)).collect::<Vec<_>>();
                 }
-                let kept =
-                    r.edit_rebuild && !r.output.as_os_str().is_empty() && r.output != r.source;
+                let kept = ps5_dump_forge_core::elsewhere(r);
                 let in_place = (!r.edits.is_empty() || r.recover_metadata.is_some()) && !kept;
                 vec![(id, if in_place { &r.source } else { &r.output }.clone())]
             })

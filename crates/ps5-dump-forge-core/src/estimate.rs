@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::convert::{Kind, refuse_interrupted_edit};
 use crate::jobs::Ctx;
-use crate::{ArchivePassword, ConvertRequest, Lz4Mode};
+use crate::{ArchivePassword, ConvertRequest, KrakenLevel, Lz4Mode};
 
 /// zstd or LZ4 packs (the packed set), or a whole tree: Kraken (fpkg) or zlib (ffpfsc).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,9 +62,7 @@ pub fn pack_estimate(
     let mut tree = open(source, kind, password, unpack, &ctx)?;
     // A PS4 game's package is zlib, at the level its Kraken chip maps to.
     let enc = match enc {
-        Encoder::Kraken(_) if crate::ps4::kind(source, tree.as_mut()).is_some() => {
-            use crate::KrakenLevel::*;
-            let chip = [Stored, Fast, Balanced, Smallest][usize::from(level)];
+        Encoder::Kraken(chip) if crate::ps4::kind(source, tree.as_mut()).is_some() => {
             Encoder::Zlib(crate::ps4::zlib_level(chip))
         }
         enc => enc,
@@ -122,7 +120,7 @@ fn open(
 enum Encoder {
     Zstd(u8),
     Lz4(u8),
-    Kraken(kraken::Level),
+    Kraken(KrakenLevel),
     Zlib(u32),
 }
 
@@ -136,10 +134,10 @@ impl Encoder {
                 Self::Lz4(level)
             }
             EstimateKind::Kraken => Self::Kraken(match level {
-                0 => kraken::Level::Stored,
-                1 => kraken::Level::Fast,
-                2 => kraken::Level::Balanced,
-                3 => kraken::Level::Smallest,
+                0 => KrakenLevel::Stored,
+                1 => KrakenLevel::Fast,
+                2 => KrakenLevel::Balanced,
+                3 => KrakenLevel::Smallest,
                 _ => bail!("Kraken level {level} is not 0..=3"),
             }),
             EstimateKind::Zlib if level <= 9 => Self::Zlib(level.into()),
@@ -170,10 +168,17 @@ impl Encoder {
         let n = match self {
             Self::Zstd(level) => ps5_dump_forge_zstd::writer::stored_len(raw, level)?,
             Self::Lz4(level) => ps5_dump_forge_lz4::writer::stored_len(raw, level),
-            Self::Kraken(kraken::Level::Stored) => raw.len(),
-            Self::Kraken(level) => (kraken::encode_block_at(&raw, level).iter())
-                .map(|h| h.bytes().len())
-                .sum(),
+            Self::Kraken(KrakenLevel::Stored) => raw.len(),
+            Self::Kraken(level) => {
+                let level = match level {
+                    KrakenLevel::Fast => kraken::Level::Fast,
+                    KrakenLevel::Balanced => kraken::Level::Balanced,
+                    _ => kraken::Level::Smallest,
+                };
+                (kraken::encode_block_at(&raw, level).iter())
+                    .map(|h| h.bytes().len())
+                    .sum()
+            }
             Self::Zlib(level) => ps5_dump_forge_pfs::block_stored_len(&raw, level)?,
         };
         Ok(n as u64)

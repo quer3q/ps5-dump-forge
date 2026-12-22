@@ -129,8 +129,9 @@ export function PackLevelField(props: { engine: Engine; value: PackLevel; onChan
 }
 
 /** fpkg: Fast / Balanced / Smallest / Stored. */
-export function KrakenLevelField(props: { value: KrakenLevel; onChange: (l: KrakenLevel) => void }) {
+export function KrakenLevelField(props: { value: KrakenLevel; onChange: (l: KrakenLevel) => void; ps4?: boolean }) {
   const t = useMessages().target;
+  const notes = props.ps4 ? t.ps4Kraken : t.kraken;
   return (
     <LevelRow
       label={t.compression}
@@ -140,7 +141,7 @@ export function KrakenLevelField(props: { value: KrakenLevel; onChange: (l: Krak
       onChange={(l) => (setPrefs({ krakenLevel: l }), props.onChange(l))}
       icon={(l) => KRAKEN_ICON[l]}
       text={(l) => t.kraken[l].label}
-      hint={(l) => t.kraken[l].note.text}
+      hint={(l) => notes[l].note.text}
     />
   );
 }

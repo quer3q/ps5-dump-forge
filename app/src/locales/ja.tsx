@@ -657,6 +657,12 @@ const ja: Messages = {
   },
   // target.tsx
   target: {
+    ps4Kraken: {
+      fast: { label: "高速", note: { text: "zlib レベル 1: 最速のビルド。PS5 では既定。" } },
+      balanced: { label: "バランス", note: { text: "zlib レベル 6。" } },
+      smallest: { label: "最小", note: { text: "zlib レベル 9: 最小のパッケージ。コンピューターでは既定。" } },
+      stored: { label: "無圧縮", note: { text: "圧縮なし。LibOrbisPkg の書き方と同じ。インストールできても起動しないパッケージ向け。" } },
+    },
     kraken: {
       fast: { label: "高速", note: { text: "最速のビルド。PS5 では既定。" } },
       balanced: { label: "バランス", note: { text: "約 2.6% 小さく、約 6× 遅い。" } },

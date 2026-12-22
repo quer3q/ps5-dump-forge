@@ -650,6 +650,12 @@ const ko: Messages = {
   },
   // target.tsx
   target: {
+    ps4Kraken: {
+      fast: { label: "빠름", note: { text: "zlib 레벨 1: 가장 빠른 빌드. PS5에서는 기본값." } },
+      balanced: { label: "균형", note: { text: "zlib 레벨 6." } },
+      smallest: { label: "최소 크기", note: { text: "zlib 레벨 9: 가장 작은 패키지. 컴퓨터에서는 기본값." } },
+      stored: { label: "압축 안 함", note: { text: "압축 없음. LibOrbisPkg가 쓰는 방식 그대로. 설치는 되지만 실행되지 않는 패키지용." } },
+    },
     kraken: {
       fast: { label: "빠름", note: { text: "가장 빠른 빌드. PS5에서는 기본값." } },
       balanced: { label: "균형", note: { text: "약 2.6% 작고, 약 6× 느립니다." } },

@@ -444,7 +444,7 @@ function outputType(r: ConvertRequest | undefined, output: string): string {
   if (r.edits?.length) {
     const k = kindOfPath(output);
     const what = R.kinds[k] ?? k;
-    return r.edit_rebuild && k !== "folder" ? (r.output !== r.source ? R.rebuiltNew(what) : R.rebuilt(what)) : R.edited(what);
+    return r.edit_rebuild && k !== "folder" ? (r.output !== "" && r.output !== r.source ? R.rebuiltNew(what) : R.rebuilt(what)) : R.edited(what);
   }
   const p = packJob(r);
   const kind = targetKind(r);

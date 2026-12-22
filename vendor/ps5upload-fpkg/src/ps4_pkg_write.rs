@@ -2842,6 +2842,10 @@ fn compress(
         let packed: Vec<std::sync::Mutex<Option<Vec<u8>>>> =
             (0..count).map(|_| Default::default()).collect();
         each_block(span, &|k, block| {
+            // The `.ffpfsc` precheck: a block it rules out is stored, as zlib would not save 5%.
+            if crate::ffpfsc_block::incompressible(block, limit) {
+                return;
+            }
             let mut e =
                 flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(level));
             let z = e.write_all(block).ok().and_then(|()| e.finish().ok());

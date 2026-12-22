@@ -276,7 +276,7 @@ export const packsStep = defineStep<PacksState>({
     const engine: Engine | null = packing(mode) ? mode : null;
     const fmt = ctx.format;
     const ffpfsc = !engine && fmt === "ffpfsc";
-    const kraken = !engine && fmt === "pkg" && !ctx.ins?.ps4_kind;
+    const kraken = !engine && fmt === "pkg";
     const krakenLevel = useKrakenLevel(state.krakenLevel);
     const fold = ffpfsc || !!engine;
     const changed = (ffpfsc && state.inner !== "exfat") || (!!engine && state.rules !== null);
@@ -321,7 +321,7 @@ export const packsStep = defineStep<PacksState>({
               <PackLevelField engine={engine} value={state.levels[engine]} onChange={(l) => set({ levels: { ...state.levels, [engine]: l } })} />
             )}
             {ffpfsc && <ZlibLevelField value={state.ffpfscLevel} onChange={(n) => set({ ffpfscLevel: n })} />}
-            {kraken && <KrakenLevelField value={krakenLevel} onChange={(l) => set({ krakenLevel: l })} />}
+            {kraken && <KrakenLevelField value={krakenLevel} onChange={(l) => set({ krakenLevel: l })} ps4={!!ctx.ins?.ps4_kind} />}
           </div>
           {result}
         </div>
@@ -349,7 +349,7 @@ export const packsStep = defineStep<PacksState>({
             ...r,
             format,
             inner: format === "ffpfsc" ? s.inner : null,
-            ...(!c.ins?.ps4_kind && { kraken_level: s.krakenLevel ?? getPrefs().krakenLevel }),
+            kraken_level: s.krakenLevel ?? getPrefs().krakenLevel,
             ffpfsc_level: s.ffpfscLevel,
           };
     const choice = c.packs;

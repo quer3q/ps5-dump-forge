@@ -69,14 +69,48 @@ pub(crate) fn open_pkg(path: &Path) -> anyhow::Result<Ps4Package> {
 fn sfo_of(tree: &mut dyn SourceTree) -> Option<(String, Params, String)> {
     let path = find(tree, "sce_sys/param.sfo")?;
     let bytes = source::read_small(tree, &path, source::MAX_PARAM_BYTES).ok()?;
-    let params = ps5upload_pkg::sfo_params(&bytes).ok()?;
+    let (params, title_id) = parse_sfo(&bytes)?;
+    Some((path, params, title_id))
+}
+
+fn parse_sfo(bytes: &[u8]) -> Option<(Params, String)> {
+    let params = ps5upload_pkg::sfo_params(bytes).ok()?;
     let title_id = ps4_pkg::sfo_text(&params, "TITLE_ID")
         .or_else(|| {
             ps4_pkg::sfo_text(&params, "CONTENT_ID")
                 .map(|c| ps5upload_pkg::kind::title_id_of_content_id(&c))
         })
         .filter(|id| !id.is_empty() && !id.starts_with("PPSA"))?;
-    Some((path, params, title_id))
+    Some((params, title_id))
+}
+
+/// The `param.json` bytes a PS4 game's `param.sfo` bytes make; `None`: not a PS4 game's.
+pub(crate) fn json_of_sfo(sfo: &[u8]) -> Option<Vec<u8>> {
+    let (params, title_id) = parse_sfo(sfo)?;
+    made_json(&params, &title_id, Default::default())
+}
+
+fn made_json(
+    params: &Params,
+    title_id: &str,
+    mut json: serde_json::Map<String, serde_json::Value>,
+) -> Option<Vec<u8>> {
+    use serde_json::Value;
+    let made = ps5upload_fpkg::ps4_param::param_json(params, title_id);
+    if let Ok(Value::Object(made)) = serde_json::from_str(&made) {
+        for (k, v) in made {
+            json.entry(k).or_insert(v);
+        }
+    }
+    let version = ["APP_VER", "VERSION"]
+        .iter()
+        .find_map(|k| ps4_pkg::sfo_text(params, k));
+    if let Some(v) = version {
+        json.entry("contentVersion").or_insert(Value::String(v));
+    }
+    let mut bytes = serde_json::to_vec_pretty(&Value::Object(json)).ok()?;
+    bytes.push(b'\n');
+    Some(bytes)
 }
 
 fn find(tree: &dyn SourceTree, name: &str) -> Option<String> {
@@ -123,22 +157,9 @@ fn generated(tree: &mut dyn SourceTree) -> Option<(String, Vec<u8>)> {
             json = own;
         }
     }
-    let made = ps5upload_fpkg::ps4_param::param_json(&params, &title_id);
-    if let Ok(Value::Object(made)) = serde_json::from_str(&made) {
-        for (k, v) in made {
-            json.entry(k).or_insert(v);
-        }
-    }
-    let version = ["APP_VER", "VERSION"]
-        .iter()
-        .find_map(|k| ps4_pkg::sfo_text(&params, k));
-    if let Some(v) = version {
-        json.entry("contentVersion").or_insert(Value::String(v));
-    }
+    let bytes = made_json(&params, &title_id, json)?;
     let path =
         existing.unwrap_or_else(|| format!("{}param.json", &sfo[..sfo.len() - "param.sfo".len()]));
-    let mut bytes = serde_json::to_vec_pretty(&Value::Object(json)).ok()?;
-    bytes.push(b'\n');
     Some((path, bytes))
 }
 
@@ -222,19 +243,32 @@ pub(crate) fn input(
     (info, findings)
 }
 
-/// `tree` with the `sce_sys/param.json` a PS4 game lacks.
+/// `tree` with the `sce_sys/param.json` a PS4 game lacks and its `param.sfo` without a malformed
+/// `SERVICE_ID_ADDCONT_ADD_n` (#124; the package writer blanks it too), and the keys blanked.
 pub(crate) fn with_param_json(
     mut tree: Box<dyn SourceTree>,
-) -> anyhow::Result<Box<dyn SourceTree>> {
-    let Some((path, json)) = generated(tree.as_mut()) else {
-        return Ok(tree);
-    };
-    let files = listing(tree.as_ref(), &path, json.len());
-    Ok(crate::lz4::overlay_without(
-        tree,
-        files,
-        [(path, json.into())].into(),
-        |_| false,
+) -> anyhow::Result<(Box<dyn SourceTree>, Vec<String>)> {
+    let mut over = std::collections::HashMap::new();
+    let mut blanked = Vec::new();
+    if let Some(path) = find(tree.as_ref(), "sce_sys/param.sfo")
+        && let Ok(mut sfo) = source::read_small(tree.as_mut(), &path, source::MAX_PARAM_BYTES)
+    {
+        blanked = ps5upload_fpkg::ps4_merge::blank_addcont(&mut sfo);
+        if !blanked.is_empty() {
+            over.insert(path, sfo.into());
+        }
+    }
+    let mut files = tree.files().to_vec();
+    if let Some((path, json)) = generated(tree.as_mut()) {
+        files = listing(tree.as_ref(), &path, json.len());
+        over.insert(path, json.into());
+    }
+    if over.is_empty() {
+        return Ok((tree, blanked));
+    }
+    Ok((
+        crate::lz4::overlay_without(tree, files, over, |_| false),
+        blanked,
     ))
 }
 
@@ -678,6 +712,26 @@ mod tests {
         let t = |k| ps4_pkg::sfo_text(&p, k).unwrap_or_default();
         assert_eq!(t("SERVICE_ID_ADDCONT_ADD_1"), "");
         assert_eq!(t("SERVICE_ID_ADDCONT_ADD_2"), "EP0001-CUSA12345_00");
+    }
+
+    #[test]
+    fn with_param_json_serves_a_blanked_sfo_of_the_same_size() {
+        let dir = crate::test_dir("ps4-addcont");
+        let sfo = param_sfo(&[
+            ("CATEGORY", SfoField::Text("gd", 4)),
+            ("SERVICE_ID_ADDCONT_ADD_1", SfoField::Text("\n\n\n", 20)),
+            ("TITLE_ID", SfoField::Text("CUSA01234", 12)),
+        ])
+        .unwrap();
+        put(&dir, "sce_sys/param.sfo", &sfo);
+        let tree = open_source(&dir, Kind::Folder, &AtomicBool::new(false)).unwrap();
+        let (mut tree, blanked) = with_param_json(tree).unwrap();
+        assert_eq!(blanked, ["SERVICE_ID_ADDCONT_ADD_1"]);
+        let got = source::read_small(tree.as_mut(), "sce_sys/param.sfo", 1 << 20).unwrap();
+        assert_eq!(got.len(), sfo.len());
+        let p = ps5upload_pkg::sfo_params(&got).unwrap();
+        let t = ps4_pkg::sfo_text(&p, "SERVICE_ID_ADDCONT_ADD_1");
+        assert_eq!(t.unwrap_or_default(), "");
     }
 
     #[test]

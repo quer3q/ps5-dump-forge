@@ -1297,25 +1297,45 @@ fn game_info(source: &Path, password: Option<&str>) -> anyhow::Result<GameInfo> 
     let info = match kind {
         Kind::Archive(_) => archive_info(source, password)?,
         Kind::Folder if crate::net::is_network(source) => {
-            match crate::net::read_small(source, "sce_sys/param.json", preflight::MAX_PARAM_JSON)? {
+            let json =
+                crate::net::read_small(source, "sce_sys/param.json", preflight::MAX_PARAM_JSON);
+            let mut info = match json? {
                 Some(bytes) => preflight::parse_param(&bytes),
                 None => GameInfo::default(),
+            };
+            if info.title_id.is_none()
+                && let Some(sfo) = crate::net::read_small(
+                    source,
+                    "sce_sys/param.sfo",
+                    ps5upload_fpkg::source::MAX_PARAM_BYTES,
+                )
+                .ok()
+                .flatten()
+                && let Some(json) = crate::ps4::json_of_sfo(&sfo)
+            {
+                info = preflight::parse_param(&json);
             }
+            info
         }
         // Straight from disk: naming an output needs no full scan of the folder.
         Kind::Folder => {
-            let param = source.join("sce_sys").join("param.json");
-            let file = crate::scan::open_nofollow(&param)?;
-            if !file.metadata()?.is_file() {
-                return Ok(GameInfo::default());
+            let sys = source.join("sce_sys");
+            let mut info = match folder_small(&sys.join("param.json"), preflight::MAX_PARAM_JSON)? {
+                Some(bytes) => preflight::parse_param(&bytes),
+                None => GameInfo::default(),
+            };
+            if info.title_id.is_none()
+                && let Some(sfo) = folder_small(
+                    &sys.join("param.sfo"),
+                    ps5upload_fpkg::source::MAX_PARAM_BYTES,
+                )
+                .ok()
+                .flatten()
+                && let Some(json) = crate::ps4::json_of_sfo(&sfo)
+            {
+                info = preflight::parse_param(&json);
             }
-            let mut bytes = Vec::new();
-            file.take(preflight::MAX_PARAM_JSON + 1)
-                .read_to_end(&mut bytes)?;
-            if bytes.len() as u64 > preflight::MAX_PARAM_JSON {
-                return Ok(GameInfo::default());
-            }
-            preflight::parse_param(&bytes)
+            info
         }
         Kind::Pkg if crate::ps4::is_ps4_pkg(source) => {
             // peek makes the PS4 package's param.json from its param.sfo: the title, not just the id.
@@ -1346,6 +1366,20 @@ fn game_info(source: &Path, password: Option<&str>) -> anyhow::Result<GameInfo> 
         }
     };
     Ok(info)
+}
+
+/// A file of a local folder, at most `max` bytes, read without following links; `None`: absent, not a file or larger.
+fn folder_small(path: &Path, max: u64) -> anyhow::Result<Option<Vec<u8>>> {
+    let file = match crate::scan::open_nofollow(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        r => r?,
+    };
+    if !file.metadata()?.is_file() {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    file.take(max + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= max).then_some(bytes))
 }
 
 /// The game's facts from its tree; a PS4 one has no `param.json` of its own.
@@ -1400,6 +1434,24 @@ mod tests {
         ]);
         assert_eq!(keep.get("eboot.bin"), Some(&0x40), "{keep:?}");
         assert!(!keep.contains_key("data/level.bin"), "{keep:?}");
+    }
+
+    #[test]
+    fn ps4_folder_output_name_has_title_and_id_from_param_sfo() {
+        use ps5upload_fpkg::ps4_pkg_write::{SfoField, param_sfo};
+        let root = crate::test_dir("generated-ps4-folder");
+        let game = root.join("game");
+        std::fs::create_dir_all(game.join("sce_sys")).unwrap();
+        std::fs::write(game.join("eboot.bin"), b"x").unwrap();
+        let sfo = param_sfo(&[
+            ("CATEGORY", SfoField::Text("gd", 4)),
+            ("TITLE", SfoField::Text("Probe Game", 128)),
+            ("TITLE_ID", SfoField::Text("CUSA01234", 12)),
+        ])
+        .unwrap();
+        std::fs::write(game.join("sce_sys/param.sfo"), sfo).unwrap();
+        let out = generated_output(&game, Format::Pkg, &root, &[], None, None, None).unwrap();
+        assert_eq!(out.file_name().unwrap(), "[Probe Game]-[CUSA01234].pkg");
     }
 
     #[test]

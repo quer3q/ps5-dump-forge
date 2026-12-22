@@ -683,6 +683,12 @@ const it: Messages = {
   },
   // target.tsx
   target: {
+    ps4Kraken: {
+      fast: { label: "Veloce", note: { text: "zlib livello 1: la build più veloce. Predefinito su PS5." } },
+      balanced: { label: "Bilanciato", note: { text: "zlib livello 6." } },
+      smallest: { label: "Minimo", note: { text: "zlib livello 9: il pacchetto più piccolo. Predefinito su un computer." } },
+      stored: { label: "Senza compressione", note: { text: "Nessuna compressione, come la scrive LibOrbisPkg. Per un pacchetto che si installa ma non si avvia." } },
+    },
     kraken: {
       fast: { label: "Veloce", note: { text: "La build più veloce. Predefinito su PS5." } },
       balanced: { label: "Bilanciato", note: { text: "Circa il 2,6% più piccolo, circa 6× più lento." } },

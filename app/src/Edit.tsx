@@ -300,6 +300,7 @@ export function Edit(props: {
   }, [keeping, source, kind]);
   // Never the source itself: core would replace it.
   const keepOut = keeping && out.target && !out.named.error && out.target !== source ? out.target : null;
+  const blocked = keeping && keepOut === null;
   const check = useEditCheck(source, ins, changes, nonce, !locked, keepOut);
   // Keeping the original never falls back to an in-place edit.
   const chosen = chosenMode(check.state, check.current, kind, keeping ? "rebuild" : want);
@@ -352,7 +353,7 @@ export function Edit(props: {
 
   // Apply: ask, upload (web page), check again, start the job; a failure before the job keeps the changes.
   const apply = async () => {
-    if (!source || !ins || mode === null || locked || applyingRef.current || (mode === "rebuild" && keeping && keepOut === null)) return;
+    if (!source || !ins || mode === null || locked || applyingRef.current || blocked) return;
     const path = source;
     const base = ins;
     const gen = live.current.gen;
@@ -366,7 +367,7 @@ export function Edit(props: {
     try {
       const n = list.length;
       const restores = !!base.interrupted_edit;
-      if (!(await confirmApply({ n, mode, folder, name: path, restores, keep: mode === "rebuild" ? keepOut : null })) || gen !== live.current.gen) return;
+      if (!(await confirmApply({ n, mode, folder, name: path, restores, keep: keepOut })) || gen !== live.current.gen) return;
       const ctl = new AbortController();
       abort.current = ctl;
       const ups = uploadsOf(list);
@@ -398,7 +399,7 @@ export function Edit(props: {
         setApplyError({ lead: t.nothingToChange });
         return;
       }
-      const request = editRequest(path, base.kind, edits, mode === "rebuild", level, mode === "rebuild" && keepOut ? keepOut : path);
+      const request = editRequest(path, base.kind, edits, mode === "rebuild", level, keepOut ?? path);
       if (staged) {
         setFullCheck(true);
         const full = await api.editCheck(request);
@@ -478,13 +479,15 @@ export function Edit(props: {
         if (m === "in_place") setKeep(false); // the switch hides with Rebuild: the job must match the card
       }}
       level={level}
-      onLevel={ins?.ps4_kind ? undefined : setLevel}
+      onLevel={setLevel}
+      ps4={!!ins?.ps4_kind}
       keep={{ on: keep, onChange: setKeep, out, source }}
       onRetry={() => setNonce((n) => n + 1)}
       disabled={locked}
       size={ins?.total_bytes}
       wait={source === null ? t.pickFirst : running ? t.applyRunning : refreshing ? messages.common.reading : null}
-      off={refreshing || mode === null || (mode === "rebuild" && keeping && keepOut === null)}
+      why={keeping && !out.named.error && out.target === source ? t.nameTaken(out.target) : null}
+      off={refreshing || mode === null || blocked}
       busy={applying || running}
       onUndo={() => {
         dispatch({ type: "undo" });

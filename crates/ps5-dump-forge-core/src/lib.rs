@@ -67,6 +67,11 @@ pub fn dlc_outputs(req: &ConvertRequest) -> Vec<PathBuf> {
     dlc::outputs(req).into_iter().map(|(_, p)| p).collect()
 }
 pub use extract::extraction_findings;
+
+/// Whether a rebuild names an output other than its source (a rebuild into a new file, the source kept).
+pub fn elsewhere(req: &ConvertRequest) -> bool {
+    edit_job::elsewhere(req)
+}
 pub use finalize::rename_no_replace;
 pub use host_tree::{HostFile, HostKind, HostTree, host_tree};
 pub use library::{PackageContent, PackageEntry, PackagePlatform, PackageScan};
