@@ -10,8 +10,8 @@ ENV PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk LLVM_CONFIG=/usr/bin/llvm-config-19
 ENV PATH=/usr/lib/llvm-19/bin:$PATH
 # The image's own toolchain, the one rust-toolchain.toml pins: build-std needs its patched rust-src.
 ENV RUSTUP_TOOLCHAIN=1.100.0 RUSTUP_AUTO_INSTALL=0
-ARG SDK_URL=https://github.com/ps5-payload-dev/sdk/releases/download/v0.43/ps5-payload-sdk.zip
-ARG SDK_SHA256=a9cc9929f21b2b2c5d5b309f3bab4997067c45281c0622cf4838b1aecba66fcb
+ARG SDK_URL=https://github.com/ps5-payload-dev/sdk/releases/download/v0.50/ps5-payload-sdk.zip
+ARG SDK_SHA256=2993a69e52fea04a32bf1753318fc60b3f918ab635bdf946870e7d1849557bb2
 RUN curl -fsSL --proto =https --retry 3 "$SDK_URL" -o /tmp/sdk.zip \
     && echo "$SDK_SHA256  /tmp/sdk.zip" | sha256sum -c - \
     && unzip -q /tmp/sdk.zip -d /opt && rm /tmp/sdk.zip \
