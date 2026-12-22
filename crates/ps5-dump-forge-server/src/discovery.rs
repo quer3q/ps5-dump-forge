@@ -461,7 +461,11 @@ fn run(
     }
     Ok(())
 }
-fn broadcast_targets() -> io::Result<Vec<SocketAddrV4>> {
+/// Address and netmask of each IPv4 interface that is up: the point-to-point ones (VPN `tunnels`) or the
+/// broadcast ones, never loopback; empty off unix.
+#[cfg_attr(not(unix), allow(unused_variables))]
+pub(crate) fn interfaces(tunnels: bool) -> io::Result<Vec<(Ipv4Addr, u32)>> {
+    #[allow(unused_mut)]
     let mut addresses = Vec::new();
     #[cfg(unix)]
     {
@@ -484,8 +488,9 @@ fn broadcast_targets() -> io::Result<Vec<SocketAddrV4>> {
                 current = interface.ifa_next;
                 let flags = interface.ifa_flags as libc::c_int;
                 if flags & libc::IFF_UP == 0
-                    || flags & libc::IFF_BROADCAST == 0
-                    || flags & (libc::IFF_LOOPBACK | libc::IFF_POINTOPOINT) != 0
+                    || flags & libc::IFF_LOOPBACK != 0
+                    || (flags & libc::IFF_POINTOPOINT != 0) != tunnels
+                    || (!tunnels && flags & libc::IFF_BROADCAST == 0)
                     || interface.ifa_addr.is_null()
                     || interface.ifa_netmask.is_null()
                     || (*interface.ifa_addr).sa_family as libc::c_int != libc::AF_INET
@@ -499,15 +504,23 @@ fn broadcast_targets() -> io::Result<Vec<SocketAddrV4>> {
                 let mask = u32::from_be(mask.sin_addr.s_addr);
                 if Ipv4Addr::from(ip).is_loopback()
                     || ip == 0
-                    || mask.count_ones() > 30
+                    || (!tunnels && mask.count_ones() > 30)
                     || mask == 0
                 {
                     continue;
                 }
-                addresses.push(SocketAddrV4::new(Ipv4Addr::from(ip | !mask), PORT));
+                addresses.push((Ipv4Addr::from(ip), mask));
             }
         }
     }
+    Ok(addresses)
+}
+
+fn broadcast_targets() -> io::Result<Vec<SocketAddrV4>> {
+    let mut addresses: Vec<_> = interfaces(false)?
+        .into_iter()
+        .map(|(ip, mask)| SocketAddrV4::new(Ipv4Addr::from(u32::from(ip) | !mask), PORT))
+        .collect();
     // ponytail: Windows uses limited broadcast on the OS-selected interface only.
     addresses.push(SocketAddrV4::new(Ipv4Addr::BROADCAST, PORT));
     addresses.sort_unstable();

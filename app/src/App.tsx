@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import { api, APP_NAME, debugBuild, errorText, events, prettyDuration, runtimePlatform, useOffline, web, type DoneEvent, type RuntimePlatform } from "./api";
+import { api, APP_NAME, debugBuild, errorText, events, prettyDuration, runtimePlatform, useOffline, web, type ConvertRequest, type DoneEvent, type RuntimePlatform } from "./api";
 import logo from "./assets/logo.png";
 import { closeOverlays, dirname, isNetwork, Modal, notifyDeleted, panelId, tabId, usePeerPath, type SourceSelection } from "./common";
 import { Connect, PairPrompt } from "./Connect";
@@ -25,7 +25,7 @@ import { Transfer } from "./Transfer";
 import { stepTab, watchShoulders, type Step } from "./shoulders";
 import { UpdateToast } from "./UpdateToast";
 import { jobName, sourceLine } from "./JobList";
-import { jobsReducer, remoteJobs, timeLeft, type Job } from "./jobs";
+import { isCancelled, jobsReducer, remoteJobs, timeLeft, type Job } from "./jobs";
 import { useOnlineCount, useRemoteJobs } from "./useConnectState";
 
 type Tab = "build" | "workbench" | "queue" | "storage" | "transfer" | "connect" | "settings" | "install";
@@ -75,8 +75,11 @@ export function App() {
   const remoteList = useRemoteJobs();
   const remoteRef = useRef<Job[]>([]);
   const remote = useMemo(() => (remoteRef.current = remoteJobs(remoteList, remoteRef.current, Date.now())), [remoteList]);
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
   const [closing, setClosing] = useState<"ask" | "stopping" | "stopped" | "failed" | null>(null);
   const [peerBusy, setPeerBusy] = useState(false);
+  const [toast, setToast] = useState(false);
   // Storage handoffs: a new id per action, so the same path is read again.
   const [convertSel, setConvertSel] = useState<SourceSelection | null>(null);
   const selId = useRef(0);
@@ -110,6 +113,15 @@ export function App() {
     return () => setInstallOpener(null);
   }, [goTo]);
   const openQueue = useCallback(() => goTo("queue"), [goTo]);
+  // Edit and retry: a new key opens the same request again.
+  const [reopen, setReopen] = useState<{ key: number; request: ConvertRequest } | null>(null);
+  const editJob = useCallback(
+    (request: ConvertRequest) => {
+      setReopen({ key: ++selId.current, request });
+      goTo("build");
+    },
+    [goTo],
+  );
   const openConnect = useCallback(() => goTo("connect"), [goTo]);
   // A new id each time, so the same root is chosen again.
   const [transferStart, setTransferStart] = useState<{ id: number; root: string } | null>(null);
@@ -167,6 +179,37 @@ export function App() {
   const unfinished = jobs.filter((j) => !j.result);
   const active = unfinished.length;
   const pending = active + remote.filter((j) => !j.result).length;
+  const shown = usePeerPath();
+  // Results not seen on Queue yet. A job counts only if this page saw it unfinished or started it,
+  // so ones a reload restores never do.
+  const watched = useRef(new Map<number, "open" | "skipped" | "closed">());
+  const [unseen, setUnseen] = useState<ReadonlyMap<number, boolean>>(new Map());
+  const [said, setSaid] = useState({ n: 0, text: "" });
+  useEffect(() => {
+    const ended: Job[] = [];
+    for (const j of jobs) {
+      if (!j.request) continue; // its end came before its start's reply
+      const was = watched.current.get(j.id);
+      if (!j.result) watched.current.set(j.id, "open");
+      else if (was !== "closed") {
+        // Skipped: ended before this page knew it as its own; its start's reply may still come.
+        const own = was === "open" || !!j.fresh;
+        watched.current.set(j.id, own ? "closed" : "skipped");
+        if (own && !isCancelled(j)) ended.push(j);
+      }
+    }
+    if (!ended.length) return;
+    const text = ended.map((j) => (j.result && "Ok" in j.result ? t.jobDone : t.jobFailed)(jobName(j, shown, jt.job))).join(". ");
+    setSaid((s) => ({ n: s.n + 1, text }));
+    if (tabRef.current !== "queue")
+      setUnseen((u) => new Map([...u, ...ended.map((j) => [j.id, "Err" in j.result!] as const)]));
+  }, [jobs]);
+  useEffect(() => {
+    if (tab === "queue") setUnseen((u) => (u.size ? new Map() : u));
+  }, [tab]);
+  const marked = jobs.filter((j) => j.result && unseen.has(j.id));
+  const unseenFailed = marked.filter((j) => unseen.get(j.id)).length;
+  const unseenDone = marked.length - unseenFailed;
   const queueLabel = (
     <>
       {rail.queue}
@@ -176,6 +219,15 @@ export function App() {
             {pending}
           </span>
           <span className="visually-hidden">{t.active(pending)}</span>
+        </>
+      )}
+      {marked.length > 0 && (
+        <>
+          <span className={`count unseen ${unseenFailed ? "failed" : "done"}`} aria-hidden="true" />
+          <span className="visually-hidden">
+            {unseenFailed > 0 && t.failedUnseen(unseenFailed)}
+            {unseenDone > 0 && t.doneUnseen(unseenDone)}
+          </span>
         </>
       )}
     </>
@@ -213,12 +265,9 @@ export function App() {
   }, [closing]);
   // Once Stop is confirmed the dialog takes no keys: the browser keeps its own.
   const dismiss = () => setClosing(null);
-  const shown = usePeerPath();
   const dismissable = closing === "ask" || closing === "failed";
 
   // Not while a dialog (the quit prompt included) is up.
-  const tabRef = useRef(tab);
-  tabRef.current = tab;
   const step = (s: Step) => {
     if (document.querySelector('[aria-modal="true"]')) return;
     const next = stepTab(TAB_ORDER, tabRef.current, s);
@@ -247,7 +296,11 @@ export function App() {
   return (
     <div className="app">
       {/* inert: no clicks or keys reach the screens while the quit prompt is up. */}
-      <div className="shell" inert={closing !== null}>
+      <div className={toast ? "shell has-toast" : "shell"} inert={closing !== null}>
+        {/* Always mounted, so each result is announced; the key re-reads a repeated text. */}
+        <span className="visually-hidden" role="status">
+          <span key={said.n}>{said.text}</span>
+        </span>
         <nav className="rail" aria-label={APP_NAME}>
           <div className="rail-head">
             {/* The window title already names the app; the icon stands for it here. */}
@@ -342,6 +395,7 @@ export function App() {
               active={tab === "build"}
               onQueue={openQueue}
               openWorkbench={openWorkbench}
+              reopen={reopen}
             />
           </div>
           <div
@@ -350,7 +404,7 @@ export function App() {
             aria-labelledby={tabId("screen", "queue")}
             hidden={tab !== "queue"}
           >
-            <Queue jobs={allJobs} dispatch={dispatch} />
+            <Queue jobs={allJobs} dispatch={dispatch} onEdit={editJob} />
           </div>
           <div
             id={panelId("screen", "storage")}
@@ -422,7 +476,7 @@ export function App() {
         </main>
         </div>
         {/* A newer release (checked once per start); inert with the screens under the quit prompt. */}
-        <UpdateToast />
+        <UpdateToast onShow={setToast} />
       </div>
       {/* Another device asks to pair: Allow or Deny, over whatever screen or dialog is open (a
           portal outside the root `openOverlay` makes inert); not under the quit prompt. */}

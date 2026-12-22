@@ -28,7 +28,7 @@ function newer(): Promise<string | null> {
 
 type State = { step: "offer" | "updating" | "opened" } | { step: "failed"; reason: string };
 
-export function UpdateToast() {
+export function UpdateToast(props: { onShow: (shown: boolean) => void }) {
   const t = useMessages().update;
   const [version, setVersion] = useState<string | null>(null);
   const [state, setState] = useState<State>({ step: "offer" });
@@ -51,6 +51,8 @@ export function UpdateToast() {
       void sub.then((unlisten) => unlisten());
     };
   }, [version]);
+  const { onShow } = props;
+  useEffect(() => onShow(version !== null), [version, onShow]);
   // An always-mounted status region holds the title, so screen readers announce the offer and
   // each change of it (a region that mounts already filled is often not read).
   const announce = (text: string) => (

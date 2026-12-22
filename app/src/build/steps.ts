@@ -63,6 +63,8 @@ export interface BuildStep<S> {
   context?(ctx: DeriveCtx, state: S): Partial<DeriveCtx>;
   /** A new source, or the page emptied after a start (sticky choices kept). */
   onSource?(ctx: DeriveCtx, state: S): S;
+  /** A reopened request's choices, applied once its source is read. */
+  fromRequest?(req: ConvertRequest, state: S, ctx: DeriveCtx): S;
   Body: ComponentType<StepProps<S>>;
   request(ctx: BuildCtx, state: S, req: ConvertRequest): ConvertRequest;
   summary(ctx: BuildCtx, state: S): SummaryLine[];

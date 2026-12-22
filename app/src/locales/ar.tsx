@@ -60,6 +60,10 @@ const ar: Messages = {
   app: {
     screens: "الأقسام",
     active: (n) => `، النشطة: ${num(n)}`,
+    failedUnseen: (n) => `، الفاشلة: ${num(n)}`,
+    doneUnseen: (n) => `، المكتملة: ${num(n)}`,
+    jobDone: (name) => `اكتملت مهمة ${iso(name)}`,
+    jobFailed: (name) => `فشلت مهمة ${iso(name)}`,
     edit: "تحرير",
     workbench: "منضدة العمل",
     storage: "التخزين",
@@ -419,6 +423,11 @@ const ar: Messages = {
     held: "معلّقة",
     dismiss: "إخفاء",
     retry: "إعادة المحاولة",
+    editRetry: "تعديل وإعادة المحاولة",
+    checkedOk: (files) => `فُحص: ${files}، لا مشكلات`,
+    checkedProblems: (files, n) =>
+      `فُحص: ${files}، ${plural(n, { zero: "لا مشكلات", one: "مشكلة واحدة", two: "مشكلتان", few: `${num(n)} مشكلات`, many: `${num(n)} مشكلة`, other: `${num(n)} مشكلة` })}`,
+    readOnly: (files) => `قُرئ: ${files}، لم يُكتب شيء`,
     retrying: "جارٍ البدء",
     stopJob: "إيقاف المهمة؟",
     cancel: "إلغاء",
@@ -517,7 +526,6 @@ const ar: Messages = {
     thisDevice: "هذا الجهاز",
     otherDevice: "النقل إلى مجلد آخر يبقى على جهاز واحد: للنسخ بين الأجهزة استخدم شاشة «النقل».",
     loadingDevices: "جارٍ تحميل الأجهزة",
-    noDevice: "لا يوجد جهاز متصل",
     noDeviceHint: "اقرن جهاز PS5 أو كمبيوتر، أو أضف NAS، لإدارة ملفاته هنا.",
     openConnect: "فتح «الاتصال»",
     dropMove: (folder) => `أفلِت للنقل إلى ${iso(folder)}`,
@@ -642,7 +650,6 @@ const ar: Messages = {
     pickButton: "اختيار",
     pickAny: "مجلد اللعبة أو صورتها أو أرشيفها",
     source: "المصدر",
-    emptyTitle: "اختر مجلد لعبة أو صورة أو أرشيفًا",
     accepted: "المصادر المقبولة",
     unknownTitle: "عنوان غير معروف",
     unsigned: (n: number) =>
@@ -1041,7 +1048,6 @@ const ar: Messages = {
     add: "إضافة حزم",
     clear: "مسح",
     queued: "الحزم المراد تثبيتها",
-    emptyTitle: "لا توجد حزم في القائمة",
     emptyHint: "اضغط «تثبيت» على حزمة في «التخزين» أو «النقل»، أو أضف حزمًا هنا.",
     remove: (name: string) => `إزالة ${iso(name)} من القائمة`,
     installN: (n: number) => `تثبيت ${INST_PKGS(n)}`,
@@ -1065,7 +1071,6 @@ const ar: Messages = {
   // workbench/: the hub, the tools' header, empty and closing cards
   workbench: {
     title: "منضدة العمل",
-    pickTitle: "اختر لعبة",
     pickText: "مجلد لعبة أو صورة. كل أداة هنا تُفتح عليها.",
     pickGame: "اختيار لعبة",
     pickFirst: "اختر لعبة أولًا. تُفتح هذه الأدوات عليها.",
@@ -1075,6 +1080,7 @@ const ar: Messages = {
     open: "فتح",
     more: "أدوات أخرى",
     isNew: "جديد",
+    needsPkg: `يتطلب ${iso(".pkg")}`,
     summary: "الملخّص",
     groups: { check: "الفحص", change: "التعديل", package: "الحزم" },
     tools: {
@@ -1489,6 +1495,16 @@ const ar: Messages = {
     addToQueue: "إضافة إلى قائمة الانتظار",
     queued: "أُضيف إلى قائمة الانتظار",
     openQueue: "فتح قائمة الانتظار",
+    started: (name) => `جارٍ بناء ${iso(name)}`,
+    dlcLeftOut: (n) =>
+      plural(n, {
+        zero: `لا يوجد DLC خارج هذه الحزمة.`,
+        one: `عنصر DLC واحد ليس في هذه الحزمة. ابنِه على حدة.`,
+        two: `عنصرا DLC ليسا في هذه الحزمة. ابنِهما على حدة.`,
+        few: `${num(n)} عناصر DLC ليست في هذه الحزمة. ابنِها على حدة.`,
+        many: `${num(n)} عنصر DLC ليست في هذه الحزمة. ابنِها على حدة.`,
+        other: `${num(n)} عنصر DLC ليست في هذه الحزمة. ابنِها على حدة.`,
+      }),
     space: (free: string, dir: string, needed: string) => (
       <>
         المساحة الحرة في <span className="path">{iso(dir)}</span>: {free}، والمطلوب نحو {needed}
@@ -1588,7 +1604,6 @@ const ar: Messages = {
     recommended: "موصى به",
     stripDlcEmu: "استبعاد مُحاكي DLC",
     stripDlcEmuHint: `يستبعد ${iso("dlc_emu.ini")} ووحدات مُحاكي DLC في ${iso("fakelib")} ومجلدات DLC. ابنِ حزم DLC من «حزم DLC» في ${iso("Workbench")}.`,
-    stripDlcEmuSummary: "يُستبعد مُحاكي DLC ومجلدات DLC.",
     resultTitle: "تقريبًا، بعد البناء",
     resultNow: "اللعبة الآن",
     resultCustomRules: "قواعد مخصصة: بلا تقدير",
@@ -1631,7 +1646,6 @@ const ar: Messages = {
     mountedTip: `مُركَّب بواسطة ${iso("ShadowMount+")}: أوقف اللعبة وأوقف تشغيل ${iso("ShadowMount+")} لتحديده`,
     withTitle: "النقل مع",
     loadingDevices: "جارٍ تحميل الأجهزة",
-    noneTitle: "لا يوجد جهاز للنقل معه",
     noneHint: "أقرِن Dump Forge آخر أو أضف NAS من «الاتصال»، أو شغّل جهازًا محفوظًا.",
     openConnect: "فتح «الاتصال»",
     deviceOffline: (device) => `${iso(device)} غير متصل. ستظهر ملفاته مجددًا عند عودته.`,

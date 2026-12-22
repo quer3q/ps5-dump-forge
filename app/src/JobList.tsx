@@ -22,12 +22,20 @@ import { LEVEL_OF, type PackLevel } from "./build/formats";
 import { readable } from "./peers";
 import { isHeldJob, useQueueHeld } from "./queueHeld";
 import { askReplace } from "./replace";
+import { queueInstall } from "./installQueue";
 import { refreshConnect, useSavedNames } from "./useConnectState";
 
 type T = Messages["jobs"];
 
 /** `id` names its heading. */
-export function JobsCard(props: { jobs: Job[]; dispatch: (a: Action) => void; id: string }) {
+export function JobsCard(props: {
+  jobs: Job[];
+  dispatch: (a: Action) => void;
+  id: string;
+  /** The Install screen can take a package now. */
+  installs: boolean;
+  onEdit: (request: ConvertRequest) => void;
+}) {
   const t = useMessages().jobs;
   const pending = props.jobs.filter((j) => j.request && !j.result).length;
   return (
@@ -45,6 +53,9 @@ export function JobsCard(props: { jobs: Job[]; dispatch: (a: Action) => void; id
             job={j}
             fresh={!!j.fresh}
             dispatch={props.dispatch}
+            retried={retriedJobs.has(j)}
+            installs={props.installs}
+            onEdit={props.onEdit}
           />
         ))}
       </div>
@@ -121,10 +132,18 @@ export function jobName(job: Job, shown: (path: string) => string, fallback: (id
 }
 
 /** Memoized: a progress event re-renders only its own row (`jobsReducer` keeps the others' objects). */
-const JobCard = memo(function JobCard(props: { job: Job; fresh: boolean; dispatch: (a: Action) => void }) {
+const JobCard = memo(function JobCard(props: {
+  job: Job;
+  fresh: boolean;
+  dispatch: (a: Action) => void;
+  /** Started again already. */
+  retried: boolean;
+  installs: boolean;
+  onEdit: (request: ConvertRequest) => void;
+}) {
   const { job, fresh, dispatch } = props;
   const t = useMessages().jobs;
-  const installTag = useMessages().install.tag;
+  const { tag: installTag, install: installLabel } = useMessages().install;
   const held = useQueueHeld();
   const [cancelling, setCancelling] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -240,6 +259,12 @@ const JobCard = memo(function JobCard(props: { job: Job; fresh: boolean; dispatc
   const failedHere = !!result && "Err" in result && !cancelled;
   const crumbs = job.stages?.length && (running || failedHere) ? <Crumbs job={job} /> : null;
   const report = result && "Ok" in result ? result.Ok : null;
+  const type = jobType(job.request);
+  const reads = READS.includes(type);
+  // Build's own jobs. Not a `patch_base` one: Workbench's patch tools send it too, and Build would drop the patch.
+  const fromBuild = !!job.request && (type === "convert" || type === "pack") && !job.request.dlc?.length && !job.request.patch_base;
+  const installable =
+    props.installs && !remote && !!report && (type === "convert" || type === "pack") && !isNetwork(report.output) && /\.pkg$/i.test(report.output);
   if (running && job.stage === "write" && pack?.kind === "lz4" && pack.id === "pack" && targetKind(job.request!) !== "lz4")
     status = t.packingWriting;
 
@@ -284,7 +309,13 @@ const JobCard = memo(function JobCard(props: { job: Job; fresh: boolean; dispatc
         </div>
         {/* An output on a peer (`flink://`) or a NAS has no local folder for the file manager to show. */}
         {report && <CopyDetails job={job} report={report} />}
-        {!remote && result && "Ok" in result && (web || !isNetwork(job.request?.output)) && (
+        {installable && (
+          <button className="small" onClick={() => queueInstall([{ path: report.output, size: report.bytes }])}>
+            <Icon name="package" />
+            {installLabel}
+          </button>
+        )}
+        {!reads && !remote && result && "Ok" in result && (web || !isNetwork(job.request?.output)) && (
           <button className="small" onClick={reveal}>
             <Icon name={REVEAL_ICON} />
             {revealLabel(t)}
@@ -300,6 +331,12 @@ const JobCard = memo(function JobCard(props: { job: Job; fresh: boolean; dispatc
           >
             <Icon name="refresh" />
             {retrying ? t.retrying : t.retry}
+          </button>
+        )}
+        {canRetry && fromBuild && !props.retried && (
+          <button className="small" onClick={() => props.onEdit(job.request!)}>
+            <Icon name="convert" />
+            {t.editRetry}
           </button>
         )}
         {result ? (
@@ -355,7 +392,8 @@ const JobCard = memo(function JobCard(props: { job: Job; fresh: boolean; dispatc
           {actionError}
         </p>
       )}
-      {result && "Ok" in result && (
+      {/* A read's result line says it all; "verification passed" would claim an output. */}
+      {!reads && result && "Ok" in result && (
         <details className="fold verified">
           <summary>
             <Icon name="checkCircle" />
@@ -461,6 +499,11 @@ const makesPatch = (r: ConvertRequest) => !!r.patch_base && !/\.pkg$/i.test(r.so
 
 function resultFacts(job: Job, report: JobReport, shown: (p: string) => string): [Fact, string][] {
   const R = msg().result;
+  // A check, compare or preview wrote nothing: no output, type or size.
+  if (READS.includes(jobType(job.request))) {
+    const took = tookMs(job, report);
+    return took > 0 ? [["time", prettyDuration(took)]] : [];
+  }
   const facts: [Fact, string][] = [
     ["file", shown(report.output)],
     ["type", job.request && makesPatch(job.request) ? msg().workbench.makePatchType : outputType(job.request, report.output)],
@@ -473,15 +516,30 @@ function resultFacts(job: Job, report: JobReport, shown: (p: string) => string):
     facts.push(["size", `${prettyBytes(before)} -> ${prettyBytes(after)} (${R.ofSource((100 * after) / before)})`]);
   else facts.push(["size", prettyBytes(after)]);
   if (report.files > 0) facts.push(["files", num(report.files)]);
-  // Core's times (a reloaded page shows them too), else this page's for an older server.
-  const took =
-    report.started_at_ms && report.ended_at_ms
-      ? report.ended_at_ms - report.started_at_ms
-      : job.startedAt !== undefined && job.endedAt !== undefined
-        ? job.endedAt - job.startedAt
-        : 0;
+  const took = tookMs(job, report);
   if (took > 0) facts.push(["time", prettyDuration(took)]);
   return facts;
+}
+
+/** Core's times (a reloaded page shows them too), else this page's for an older server. */
+function tookMs(job: Job, report: JobReport): number {
+  if (report.started_at_ms && report.ended_at_ms) return report.ended_at_ms - report.started_at_ms;
+  return job.startedAt !== undefined && job.endedAt !== undefined ? job.endedAt - job.startedAt : 0;
+}
+
+/** What a check, compare or preview did; null for a job that wrote. */
+function readText(job: Job, report: JobReport): string | null {
+  const type = jobType(job.request);
+  if (!READS.includes(type)) return null;
+  const t = msg().jobs;
+  if (report.compare) {
+    const c = msg().wbCompare;
+    return `${c.added}: ${num(report.compare.added)} · ${c.removed}: ${num(report.compare.removed)} · ${c.changed}: ${num(report.compare.changed)}`;
+  }
+  const files = msg().result.filesN(report.dump_check?.files ?? report.metadata?.length ?? report.files);
+  if (type !== "check") return t.readOnly(files);
+  const problems = report.dump_check?.findings.filter((f) => f.level === "problem").length ?? 0;
+  return problems ? t.checkedProblems(files, problems) : t.checkedOk(files);
 }
 
 function verifiedWord(report: JobReport): string {
@@ -519,9 +577,11 @@ async function copyText(text: string): Promise<boolean> {
   return ok;
 }
 
-function ResultLine({ report }: { job: Job; report: JobReport }) {
+function ResultLine({ job, report }: { job: Job; report: JobReport }) {
   const R = useMessages().result;
   const shown = usePeerPath();
+  const read = readText(job, report);
+  if (read) return <span className="result-line">{read}</span>;
   const size = prettyBytes(report.bytes) + (report.files > 0 ? `, ${R.filesN(report.files)}` : "");
   return (
     <span className="result-line">
@@ -567,8 +627,10 @@ function CopyDetails({ job, report }: { job: Job; report: JobReport }) {
   }, [copied]);
   const copy = async () => {
     const verified = verifiedWord(report);
-    const lines = [jobName(job, shown, t.job), ...resultFacts(job, report, shown).map(([k, v]) => `${R[k]}: ${v}`)];
-    lines.push(report.verify?.mode === "fast" && report.verify.total_bytes > 0 ? `${verified}: ${coverage(t, report.verify)}` : verified);
+    const read = readText(job, report);
+    const lines = [jobName(job, shown, t.job), ...(read ? [read] : []), ...resultFacts(job, report, shown).map(([k, v]) => `${R[k]}: ${v}`)];
+    if (!read)
+      lines.push(report.verify?.mode === "fast" && report.verify.total_bytes > 0 ? `${verified}: ${coverage(t, report.verify)}` : verified);
     if (report.checks.length) lines.push(R.checks, ...report.checks.map((c) => `- ${readable(c)}`));
     setCopied((await copyText(lines.join("\n"))) ? "ok" : "fail");
   };

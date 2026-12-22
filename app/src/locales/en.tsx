@@ -16,6 +16,10 @@ const en = {
   app: {
     screens: "Screens",
     active: (n: number) => `, ${num(n)} active`,
+    failedUnseen: (n: number) => `, ${num(n)} failed`,
+    doneUnseen: (n: number) => `, ${num(n)} finished`,
+    jobDone: (name: string) => `${name} is done`,
+    jobFailed: (name: string) => `${name} failed`,
     edit: "Edit",
     workbench: "Workbench",
     storage: "Storage",
@@ -329,6 +333,10 @@ const en = {
     held: "Held",
     dismiss: "Dismiss",
     retry: "Retry",
+    editRetry: "Edit and retry",
+    checkedOk: (files: string) => `Checked ${files}, no problems`,
+    checkedProblems: (files: string, n: number) => `Checked ${files}, ${num(n)} ${plural(n, { one: "problem", other: "problems" })}`,
+    readOnly: (files: string) => `Read ${files}, nothing written`,
     retrying: "Starting",
     stopJob: "Stop job?",
     cancel: "Cancel",
@@ -420,7 +428,6 @@ const en = {
     thisDevice: "This device",
     otherDevice: "Move to stays on one device: the Transfer screen copies between devices.",
     loadingDevices: "Loading devices",
-    noDevice: "No device connected",
     noDeviceHint: "Pair a PS5 or a computer, or add a NAS, to manage its files here.",
     openConnect: "Open Connect",
     dropMove: (folder: string) => `Drop to move into ${folder}`,
@@ -541,7 +548,6 @@ const en = {
     pickButton: "Pick",
     pickAny: "Game folder, image or archive",
     source: "Source",
-    emptyTitle: "Choose a game folder, image or archive",
     accepted: "Accepted sources",
     unknownTitle: "Unknown title",
     unsigned: (n: number) =>
@@ -944,7 +950,6 @@ const en = {
     add: "Add packages",
     clear: "Clear",
     queued: "Packages to install",
-    emptyTitle: "No packages queued",
     emptyHint: "Press Install on a package in Storage or Transfer, or add packages here.",
     remove: (name: string) => `Remove ${name} from the list`,
     installN: (n: number) => `Install ${num(n)} ${plural(n, { one: "package", other: "packages" })}`,
@@ -970,7 +975,6 @@ const en = {
   // workbench/: the hub, the tools' header, empty and closing cards
   workbench: {
     title: "Workbench",
-    pickTitle: "Pick a game",
     pickText: "A game folder or an image. Every tool here opens on it.",
     pickGame: "Pick a game",
     pickFirst: "Pick a game first. These tools open on it.",
@@ -980,6 +984,7 @@ const en = {
     open: "Open",
     more: "More tools",
     isNew: "New",
+    needsPkg: "Needs a .pkg",
     summary: "Summary",
     groups: { check: "Check", change: "Change", package: "Package" },
     tools: {
@@ -1402,6 +1407,9 @@ const en = {
     addToQueue: "Add to queue",
     queued: "Added to the queue",
     openQueue: "Open Queue",
+    started: (name: string) => `Building ${name}`,
+    dlcLeftOut: (n: number) =>
+      plural(n, { one: `${num(n)} DLC is not in this package. Build it separately.`, other: `${num(n)} DLC are not in this package. Build them separately.` }),
     space: (free: string, dir: string, needed: string): ReactNode => (
       <>
         {free} free in <span className="path">{dir}</span>, about {needed} needed
@@ -1520,7 +1528,6 @@ const en = {
     recommended: "Recommended",
     stripDlcEmu: "Leave out the DLC emulator",
     stripDlcEmuHint: "Leaves out dlc_emu.ini, the DLC emulator modules in fakelib and the DLC folders. Build the DLC with Workbench's DLC packages.",
-    stripDlcEmuSummary: "The DLC emulator and the DLC folders are left out.",
     resultTitle: "About, after the build",
     resultNow: "Game now",
     resultCustomRules: "custom rules: no estimate",
@@ -1566,7 +1573,6 @@ const en = {
     // Transfer.tsx: the Transfer screen
     withTitle: "Transfer with",
     loadingDevices: "Loading devices",
-    noneTitle: "No device to transfer with",
     noneHint: "Pair another Dump Forge or add a NAS under Connect, or turn on a saved one.",
     openConnect: "Open Connect",
     deviceOffline: (device: string) => `${device} is offline. Its files show again once it is back.`,

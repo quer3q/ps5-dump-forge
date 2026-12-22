@@ -20,6 +20,7 @@ export const LZ4_PACK_FORMATS: Format[] = ["lz4", "exfat", "ffpkg", "ffpfs"];
 
 /** Decimal GB (one decimal under 10), MB under 1 GB. */
 export function size(bytes: number): string {
+  if (bytes <= 0) return `${num(0)} MB`;
   if (bytes < 1e9) return `${num(Math.max(1, Math.round(bytes / 1e6)))} MB`;
   const tenths = Math.round(bytes / 1e8) / 10;
   return `${tenths < 10 ? num(tenths, 1) : num(Math.round(bytes / 1e9))} GB`;

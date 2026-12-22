@@ -595,7 +595,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   package is built as it is (emulator, `dlc_emu.ini` and `addcontN` kept) unless `ConvertRequest.strip_dlc_emu` (CLI `--strip-dlc-emu`; FPKG of a game only, else a preflight finding; Build's **Leave out the DLC emulator**, shown with `dlc_emu.ini` DLC, on by default; `dlc::strip_emu`): `dlc_emu.ini`, root `fakelib/` and `fakelib2/` `libSceAppContent`, `libSceNpEntitlementAccess` and `libSceGameUpdate` (`.sprx`/`.prx`) and the data folders of the DLC `dlc::package` packages are left out, one log line lists them; refused with `delete_source` (the source holds the only copy of that DLC data; Build turns Delete the source off while it's on, `deleteSourceStrip`). Workbench's DLC packages tool (`workbench/Dlc.tsx`; it was Build's DLC step, `build/dlc.tsx`, gone): the picked game's buildable DLC
   (`Dlc.section`), each checked by default, an output folder (beside the game, or picked) with its free space, a closing card whose
   **Build N packages** starts this one job (FPKG; no password for a locked archive, its job fails saying so). Build keeps no DLC step:
-  an FPKG build of a game with DLC shows a note linking the tool (`bm.dlcMoved`); `BuildStep.extraJobs` stays in the contract, unused. Job rows: a violet **DLC · N** tag, named by the game (the PS5 toast too: `<game> DLC`). An existing
+  an FPKG build of a game with DLC links the tool: a warn Summary line while the DLC are left out (`bm.dlcLeftOut`), else a note (`bm.dlcMoved`); `BuildStep.extraJobs` stays in the contract, unused. Job rows: a violet **DLC · N** tag, named by the game (the PS5 toast too: `<game> DLC`). An existing
   `<content id>.pkg` is kept and logged, never replaced, so a Retry builds only the missing ones. The job reserves
   only its packages and their `.part`s (`dlc_outputs`, also the server's running parts), not the output folder.
   A UTF-8 BOM before the ini's first section is dropped; a `[PSAC]` folder's own `param.json` naming another
@@ -693,10 +693,10 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   that can't be read, or that reads as no game (no title, no title ID: `inspectSource` throws its findings), an
   error card with Pick; a packed game's `zstd`/`LZ4` tag after its kind pill on every game card), then the steps in `STEPS`
   (`Build.tsx`: `fromWorkbenchStep` (From Workbench, first, only with a hand-off), `ps4UpdateStep` (`ps4Update.tsx`, Apply update: only for a local PS4 game `.pkg`, an optional update `.pkg` merged through `patch_base`; while one is picked the generated name is made from the update (`BuildCtx.nameSource`: its version; folder and a typed name kept)), `packsStep` (Target), `backportStep` (Backport), `optionsStep` (Options); no DLC step (Workbench's); no step numbers), then
-  the summary, the space line and one button. `steps.ts` is the
+  the summary, the space line and one button, in a bar that sticks to the bottom with the output name (`.build-bar`). `steps.ts` is the
   contract (`BuildStep`, `defineStep`): `available`, `context` (facts for the later steps, `DeriveCtx`),
   `onSource` (a new source, or the page emptied after a start: choices that stick kept), `Body`, `request`,
-  `summary` (`SummaryLine`s, `warn` or `muted`) and `findings` (why Build can't start); a new feature is one step
+  `summary` (`SummaryLine`s, `warn` or `muted`), `findings` (why Build can't start) and `fromRequest` (a reopened request's choices, Edit and retry); a new feature is one step
   file plus one entry in `STEPS`. Target has the Packs and Format rows of
   36px chips (`button.b-chip`, the level chips' size): Packs **None** then **More** (opened: **zstd**, **LZ4** and a small How pack
   works; only None for a patch or additional content); a green dot marks None and FPKG as recommended. Backport
@@ -720,7 +720,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   only, sent as `pack_profile`), full verification; it is gone when nothing applies, and Settings' "Always show
   advanced options" (off by default) shows every pack and format chip (no More, no How pack works) and keeps
   every fold open. Delete the source is shown, not folded. No
-  description text (explanations in tooltips, the level hints excepted): blocking findings, the summary (what the job does to packs,
+  description text (explanations in tooltips; excepted, as phones and the PS5 have no hover: the level hints, the chosen format's line, why a switch is off): blocking findings, the summary (what the job does to packs,
   the runtime (an FPKG: left out), the index (not for an FPKG: it carries none), the unsigned executables,
   verification), the space line, the result panel, and one warning stays: Delete the source. The space line: the output folder's
   free space (`api.freeSpace`, 300 ms after it or a finished job last changed; `null` unknown) against about what
@@ -732,7 +732,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   into its own format shows its current size, no estimate; "custom rules: no estimate" with a profile): core's `pack_estimate` (`api.packEstimate`, 500 ms
   after the choice last changed, only the latest answer lands) for a pack (zstd, LZ4), an fpkg (Kraken) or an
   ffpfsc (zlib). The button reads Build, or **Add to queue** while another heavy job is unfinished. Once a job
-  starts the page empties for the next game (the steps' `onSource`) and the job shows in the Queue. The
+  starts the page empties for the next game (the steps' `onSource`), says what started with Open Queue (focused, until the next pick), and the job shows in the Queue. The
   request matches what Convert and Pack sent for the same choices, plus `replace_ampr_emu` from Settings.
   Routes: server `POST /api/free_space {path}` → bytes or `null` (confined on the PS5 as `list_dir`; FTP `null`),
   Tauri `free_space {path}`; server `POST /api/pack_estimate {source, kind, level, password?}` → `PackEstimate`
@@ -1509,7 +1509,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
 - Jobs in the UI (by user decision): one Queue screen (`Queue.tsx`, `JobsCard`, kept mounted) lists every job,
   this device's and the peers' mirrored ones (above, read only but Cancel), newest first; no other screen lists
   jobs, and only Queue's rail item counts the unfinished (queued + running) ones (`.count`, hidden from screen
-  readers, which read "N active"). Head: running, queued and failed counts; **Retry failed** (each failed row
+  readers, which read "N active"), then a dot for this device's results not seen yet (red once one failed, green else; each
+  announced, cleared when Queue opens, none after a reload; `App.tsx` `unseen`). Head: running, queued and failed counts; **Retry failed** (each failed row
   started again one after another, the old rows kept as the per-job Retry keeps its row, D4; a row it retried
   isn't retried twice); **Clear finished** (this device's only); it and a row's Dismiss also drop those
   finished jobs from the server's job table (`POST /api/forget_jobs {ids}` → `null`, `Table::forget`, unfinished ids
@@ -1528,13 +1529,13 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   Progress (after issue #70's mockup by contributor dark2y; credit them in the release notes, D5): a segmented
   bar (`SegmentBar`), one segment per `job.stages`, weighted (`STAGE_WEIGHT`: compress, write, install 4; measure,
   pack 3; verify 2; others 1), a breadcrumb of stage names (`Crumbs`: ticks for the done ones, the current one bold;
-  a failed job keeps it with the failed step crossed out) and a status line "<stage> 46% · compress 62.3 MiB/s
+  a failed job keeps it with the failed step crossed out) and a status line "<stage> 46% · compress 65.3 MB/s
   · 2 h 9 min left · 14:48 in this step" from core's `stage_done`/`stage_total`, `bytes_per_s` and
   `stage_started_ms` (`stageFraction`; an older server without them: guessed, byte stages by weight, others
   easing below 95%). The time left in a compress, measure or pack step is the step's own ("N left in this step",
   `timeLeft`, none once its bytes are done; the rail and title then show none), else the job's. An FPKG job counts
   each later pass at what it reads (the builder's in-place write and Fast verify from their own stage, core's verify
-  by its sample), not the source's size. Finished: "Done 58.1 MiB, 89 files → <output>" (`ResultLine`), one muted line with the type,
+  by its sample), not the source's size. Finished: "Done 60.9 MB, 89 files → <output>" (`ResultLine`), one muted line with the type,
   the size ratio (`JobReport.source_bytes`) and the time (`started_at_ms`/`ended_at_ms`) (`ResultMore`), then
   the Verified fold, the source-deleted line and the log fold; **Copy details** in the job's head
   (`CopyDetails`). The log panel (`Log`): line count (of the 500-line tail the page keeps), filter, auto-scroll,
@@ -1543,7 +1544,10 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `canRetry`): it starts the same request again as a new job; not for a cancelled one, a peer's mirrored job
   or an edit that adds a browser's uploads (their staging folder goes when the job ends; Edit resets once its job
   starts, so any other failed edit is retried here, preflight checking the changes again); an Extract or a transfer asks about names
-  already there again first (`askReplace`, Replace above), since a failed copy leaves files behind.
+  already there again first (`askReplace`, Replace above), since a failed copy leaves files behind. A failed convert or pack job also has
+  **Edit and retry**: Build opens on its source with its choices and output name, Delete the source always off (`Build`'s `reopen`, each step's `fromRequest`); not for a
+  DLC job or one with `patch_base` (Workbench's patch tools send it too, and Build would drop the patch). A finished local `.pkg` has
+  **Install** where the Install screen can take it (`queueInstall`). A check, compare or preview row says what it read, never an output.
   `App.tsx` renders the screens memoized (`BuildScreen`, `EditScreen`, `StorageScreen`, `ConnectScreen`) with
   stable handlers; Build and Edit get `useSettled(jobs)`, the list kept by identity until a job's id, request or
   result changes, so progress and log events re-render only the Queue (`JobCard` is `memo`).
@@ -1600,7 +1604,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
 - UI languages: English (the fallback), Russian, Simplified Chinese (`zh`), German, Spanish, French,
   Japanese, Brazilian Portuguese (`pt`), Italian, Korean, Arabic and Persian (`fa`, issue #118, contributed); UI text only (`app/src/i18n.ts`). Backend text
   (errors, findings, job logs, checks, `describe`), the CLI, `entry.c`'s notices, format ids, file names, product
-  names and IEC units stay English; code that matches backend English keeps doing so. Messages live in
+  names and units (decimal, `prettyBytes` and Build's coarser `size`) stay English; code that matches backend English keeps doing so. Messages live in
   `app/src/locales/<lang>.tsx`, one file per language, grouped by the file that shows them
   (`lz4`, `convert`, ...): `en.tsx` is the source and defines `Messages`, every other one is typed
   `Messages` (tsc fails on a missing key). A new language: copy `en.tsx`, translate, add one line to
@@ -1666,7 +1670,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   its release) and the release lists this build's exact asset (`ps5-dump-forge-<v>-<asset>`, `state`
   `uploaded`, `size` > 0). The toast shows only after a successful check that found an installable update; any
   failure (offline, DNS, HTTP, JSON, timeout) is silent: no toast, no error, no offline state. `UpdateToast.tsx`
-  (bottom-right, bottom-left in RTL, full width under 600px; a hidden always-mounted `role="status"` holds
+  (bottom-right, bottom-left in RTL, full width under 600px, above the build bar and the phone rail, the page's end padded by `.shell.has-toast`; a hidden always-mounted `role="status"` holds
   its title; once per start; Later / Update; a failed update says why with Close / Retry; the app's, once
   the browser opens the download, says so with Close). Transport `updateTarget()` (`{version, asset}`, null = no
   updates) and `startUpdate(v)`. Desktop: Tauri `update_target` (`asset` the full release file name by OS/arch, `{v}`

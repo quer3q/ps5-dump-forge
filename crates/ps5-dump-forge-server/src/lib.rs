@@ -322,14 +322,28 @@ impl Drop for Slot {
     }
 }
 
-/// The address the default route leaves from (a UDP `connect` sends no packet).
+/// The address other devices reach this one at: the default route's (a UDP `connect` sends no packet),
+/// unless that is a VPN's or link-local, then a private one of a LAN interface if there is any.
+// ponytail: the first such interface wins; Windows keeps the default route's.
 pub(crate) fn local_ip() -> Option<IpAddr> {
-    UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+    let route = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
         .and_then(|s| s.connect((Ipv4Addr::new(1, 1, 1, 1), 80)).map(|()| s))
         .and_then(|s| s.local_addr())
         .ok()
         .map(|a| a.ip())
-        .filter(|ip| !ip.is_unspecified())
+        .filter(|ip| !ip.is_unspecified());
+    let addresses = |tunnels| {
+        let found = discovery::interfaces(tunnels).unwrap_or_default();
+        found.into_iter().map(|(ip, _)| ip)
+    };
+    if let Some(IpAddr::V4(ip)) = route
+        && !ip.is_link_local()
+        && !addresses(true).any(|t| t == ip)
+    {
+        return route;
+    }
+    let lan = addresses(false).find(|ip| ip.is_private());
+    lan.map(IpAddr::V4).or(route)
 }
 
 /// A wildcard listener's address is the default route's.

@@ -181,7 +181,11 @@ function Picker({
   tabs: Tab[];
   done: (paths: string[] | null) => void;
 }) {
-  const t = useMessages().picker;
+  const messages = useMessages();
+  const t = messages.picker;
+  // The File explorer's texts.
+  const ts = messages.storage;
+  const [filter, setFilter] = useState("");
   const [tab, setTab] = useState(0);
   const tabAt = useRef(0);
   const dev = tabs[tab] ?? { label: "", root: null };
@@ -210,11 +214,13 @@ function Picker({
     setError(null);
     setPending(true);
     setChosen([]);
+    setFilter("");
     try {
       const l = at === null ? await roots(o, b, tabs.length > 0) : await b.list(at);
       if (mine !== seq.current) return;
       setPending(false);
       setListing(l);
+      setFilter(""); // typed while this folder was on its way
       if (l.path === null) setRoots(l.entries.map((e) => e.path));
       lastDir = l.path;
     } catch (e) {
@@ -267,7 +273,11 @@ function Picker({
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape") {
       e.preventDefault();
-      done(null);
+      if (filter) setFilter("");
+      else done(null);
+    } else if (e.key === "ArrowDown" && e.target instanceof HTMLInputElement) {
+      e.preventDefault();
+      list.current?.querySelector<HTMLElement>(".pick-row.entry")?.focus();
     } else if (e.key === "Tab" && box.current) {
       const all = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
       if (all.length === 0) return;
@@ -295,7 +305,9 @@ function Picker({
   const off = (e: Entry) => files !== o && !shows(files, e);
   // Greyed rows after the rest, so they never push a pickable one past MAX_ROWS.
   const listed = listing ? listing.entries.filter((e) => shows(o, e)) : [];
-  const entries = files === o ? listed : [...listed.filter((e) => !off(e)), ...listed.filter(off)];
+  const query = filter.trim().toLowerCase();
+  const named = query ? listed.filter((e) => (here === null ? e.path : e.name).toLowerCase().includes(query)) : listed;
+  const entries = files === o ? named : [...named.filter((e) => !off(e)), ...named.filter(off)];
   const atTop = here === null || here === dev.root;
   const rows = entries.slice(0, MAX_ROWS);
   const anyOff = rows.some(off);
@@ -396,6 +408,19 @@ function Picker({
               <span>{t.netOnlyHere}</span>
             </p>
           )}
+          {/* Not in an empty folder, where it would take the initial focus. */}
+          {listed.length > 0 && (
+            <input
+              type="search"
+              className="pick-filter"
+              placeholder={ts.filter}
+              aria-label={ts.filter}
+              dir="auto"
+              spellCheck={false}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+          )}
           <ul className="rows pick-list" ref={list} aria-label={here ?? top} aria-busy={pending}>
             {!atTop && (
               <li>
@@ -450,7 +475,7 @@ function Picker({
             )}
             {listing && entries.length === 0 && (
               <li className="muted">
-                {here === null ? t.noDrives : o.directory ? t.noFolders : noFiles(t, files)}
+                {listed.length > 0 ? ts.noMatch(filter.trim()) : here === null ? t.noDrives : o.directory ? t.noFolders : noFiles(t, files)}
               </li>
             )}
           </ul>

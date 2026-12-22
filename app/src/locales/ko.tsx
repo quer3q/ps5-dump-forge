@@ -13,6 +13,10 @@ const ko: Messages = {
   app: {
     screens: "화면",
     active: (n) => `, ${num(n)}개 진행 중`,
+    failedUnseen: (n) => `, ${num(n)}개 실패`,
+    doneUnseen: (n) => `, ${num(n)}개 완료`,
+    jobDone: (name) => `${name} 완료`,
+    jobFailed: (name) => `${name} 실패`,
     edit: "편집",
     workbench: "작업대",
     storage: "저장소",
@@ -308,6 +312,10 @@ const ko: Messages = {
     held: "보류됨",
     dismiss: "닫기",
     retry: "다시 시도",
+    editRetry: "수정 후 다시 시도",
+    checkedOk: (files) => `${files} 검사, 문제 없음`,
+    checkedProblems: (files, n) => `${files} 검사, 문제 ${num(n)}개`,
+    readOnly: (files) => `${files} 읽음, 기록한 것 없음`,
     retrying: "시작 중",
     stopJob: "중지할까요?",
     cancel: "취소",
@@ -397,7 +405,6 @@ const ko: Messages = {
     thisDevice: "이 기기",
     otherDevice: "‘이동’은 한 기기 안에서만 됩니다. 기기 사이의 복사는 ‘전송’ 화면에서 합니다.",
     loadingDevices: "기기 불러오는 중",
-    noDevice: "연결된 기기가 없습니다",
     noDeviceHint: "PS5나 컴퓨터를 페어링하거나 NAS를 추가하면 여기서 그 파일을 관리할 수 있습니다.",
     openConnect: "‘연결’ 열기",
     dropMove: (folder) => `놓으면 ${folder}(으)로 이동합니다`,
@@ -513,7 +520,6 @@ const ko: Messages = {
     pickButton: "선택",
     pickAny: "게임 폴더, 이미지 또는 압축 파일",
     source: "소스",
-    emptyTitle: "게임 폴더, 이미지 또는 압축 파일을 선택하세요",
     accepted: "지원하는 소스",
     unknownTitle: "알 수 없는 게임",
     unsigned: (n: number) => `실행 파일 ${num(n)}개가 서명되지 않아 게임이 시작되지 않습니다. 게임을 변환하면 서명됩니다.`,
@@ -899,7 +905,6 @@ const ko: Messages = {
     add: "패키지 추가",
     clear: "비우기",
     queued: "설치할 패키지",
-    emptyTitle: "목록에 패키지가 없습니다",
     emptyHint: "‘저장소’ 또는 ‘전송’에서 패키지의 설치를 누르거나 여기에서 패키지를 추가하세요.",
     remove: (name: string) => `목록에서 ${name} 제거`,
     installN: (n: number) => `${PKGS(n)} 설치`,
@@ -923,7 +928,6 @@ const ko: Messages = {
   // workbench/: the hub, the tools' header, empty and closing cards
   workbench: {
     title: "작업대",
-    pickTitle: "게임 선택",
     pickText: "게임 폴더 또는 이미지. 여기의 모든 도구는 그 게임에서 열립니다.",
     pickGame: "게임 선택",
     pickFirst: "먼저 게임을 선택하세요. 이 도구들은 그 게임에서 열립니다.",
@@ -933,6 +937,7 @@ const ko: Messages = {
     open: "열기",
     more: "다른 도구",
     isNew: "신규",
+    needsPkg: ".pkg 필요",
     summary: "요약",
     groups: { check: "확인", change: "변경", package: "패키지" },
     tools: {
@@ -1347,6 +1352,8 @@ const ko: Messages = {
     addToQueue: "대기열에 추가",
     queued: "대기열에 추가했습니다",
     openQueue: "대기열 열기",
+    started: (name) => `${name} 만드는 중`,
+    dlcLeftOut: (n) => `DLC ${num(n)}개는 이 패키지에 없습니다. 따로 만드세요.`,
     space: (free: string, dir: string, needed: string) => (
       <>
         <span className="path">{dir}</span>의 여유 공간 {free}, 약 {needed} 필요
@@ -1446,7 +1453,6 @@ const ko: Messages = {
     recommended: "권장",
     stripDlcEmu: "DLC 에뮬레이터 제외",
     stripDlcEmuHint: "dlc_emu.ini, fakelib의 DLC 에뮬레이터 모듈, DLC 폴더를 제외합니다. DLC는 Workbench의 DLC 패키지로 만드세요.",
-    stripDlcEmuSummary: "DLC 에뮬레이터와 DLC 폴더는 제외됩니다.",
     resultTitle: "빌드 후 예상",
     resultNow: "현재 게임",
     resultCustomRules: "사용자 규칙: 추정치 없음",
@@ -1489,7 +1495,6 @@ const ko: Messages = {
     mountedTip: "ShadowMount+가 마운트했습니다: 선택하려면 게임을 종료하고 ShadowMount+를 끄세요",
     withTitle: "전송할 기기",
     loadingDevices: "기기를 불러오는 중",
-    noneTitle: "전송할 기기가 없습니다",
     noneHint: "‘연결’에서 다른 Dump Forge를 페어링하거나 NAS를 추가하세요. 또는 저장된 기기를 켜세요.",
     openConnect: "‘연결’ 열기",
     deviceOffline: (device) => `${device}이(가) 오프라인입니다. 다시 연결되면 파일이 다시 표시됩니다.`,

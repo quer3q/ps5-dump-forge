@@ -14,6 +14,10 @@ const ru: Messages = {
   app: {
     screens: "Разделы",
     active: (n) => `, активных: ${num(n)}`,
+    failedUnseen: (n) => `, с ошибкой: ${num(n)}`,
+    doneUnseen: (n) => `, завершённых: ${num(n)}`,
+    jobDone: (name) => `${name}: готово`,
+    jobFailed: (name) => `${name}: ошибка`,
     edit: "Редактор",
     workbench: "Мастерская",
     storage: "Хранилище",
@@ -353,6 +357,10 @@ const ru: Messages = {
     held: "Приостановлено",
     dismiss: "Скрыть",
     retry: "Повторить",
+    editRetry: "Изменить и повторить",
+    checkedOk: (files) => `Проверено: ${files}, проблем нет`,
+    checkedProblems: (files, n) => `Проверено: ${files}, ${num(n)} ${plural(n, { one: "проблема", few: "проблемы", many: "проблем", other: "проблемы" })}`,
+    readOnly: (files) => `Прочитано: ${files}, ничего не записано`,
     retrying: "Запуск",
     stopJob: "Остановить?",
     cancel: "Отмена",
@@ -444,7 +452,6 @@ const ru: Messages = {
     thisDevice: "Это устройство",
     otherDevice: "«Переместить» работает в пределах одного устройства: между устройствами копирует экран «Передача».",
     loadingDevices: "Загрузка устройств",
-    noDevice: "Нет подключённых устройств",
     noDeviceHint: "Привяжите PS5 или компьютер либо добавьте NAS, чтобы управлять его файлами здесь.",
     openConnect: "Открыть «Связь»",
     dropMove: (folder) => `Отпустите, чтобы переместить в ${folder}`,
@@ -566,7 +573,6 @@ const ru: Messages = {
     pickButton: "Выбрать",
     pickAny: "Папка, образ или архив игры",
     source: "Источник",
-    emptyTitle: "Выберите папку, образ или архив игры",
     accepted: "Поддерживаемые источники",
     unknownTitle: "Неизвестная игра",
     unsigned: (n: number) =>
@@ -958,7 +964,6 @@ const ru: Messages = {
     add: "Добавить пакеты",
     clear: "Очистить",
     queued: "Пакеты для установки",
-    emptyTitle: "Нет пакетов в списке",
     emptyHint: "Нажмите «Установить» у пакета в «Хранилище» или «Передаче» либо добавьте пакеты здесь.",
     remove: (name: string) => `Убрать ${name} из списка`,
     installN: (n: number) => `Установить ${PKGS(n)}`,
@@ -982,7 +987,6 @@ const ru: Messages = {
   // workbench/: the hub, the tools' header, empty and closing cards
   workbench: {
     title: "Мастерская",
-    pickTitle: "Выберите игру",
     pickText: "Папка игры или образ. Все инструменты здесь открываются на ней.",
     pickGame: "Выбрать игру",
     pickFirst: "Сначала выберите игру. Инструменты открываются на ней.",
@@ -992,6 +996,7 @@ const ru: Messages = {
     open: "Открыть",
     more: "Другие инструменты",
     isNew: "Новое",
+    needsPkg: "Нужен .pkg",
     summary: "Итог",
     groups: { check: "Проверка", change: "Изменение", package: "Пакет" },
     tools: {
@@ -1415,6 +1420,14 @@ const ru: Messages = {
     addToQueue: "Добавить в очередь",
     queued: "Добавлено в очередь",
     openQueue: "Открыть очередь",
+    started: (name) => `Сборка: ${name}`,
+    dlcLeftOut: (n) =>
+      plural(n, {
+        one: `${num(n)} DLC не входит в этот пакет. Соберите его отдельно.`,
+        few: `${num(n)} DLC не входят в этот пакет. Соберите их отдельно.`,
+        many: `${num(n)} DLC не входят в этот пакет. Соберите их отдельно.`,
+        other: `${num(n)} DLC не входят в этот пакет. Соберите их отдельно.`,
+      }),
     space: (free: string, dir: string, needed: string) => (
       <>
         Свободно {free} в <span className="path">{dir}</span>, нужно около {needed}
@@ -1530,7 +1543,6 @@ const ru: Messages = {
     recommended: "Рекомендуется",
     stripDlcEmu: "Не включать эмулятор DLC",
     stripDlcEmuHint: "Не включает dlc_emu.ini, модули эмулятора DLC в fakelib и папки DLC. Соберите DLC через «Пакеты DLC» в Workbench.",
-    stripDlcEmuSummary: "Эмулятор DLC и папки DLC не включены.",
     resultTitle: "Примерно, после сборки",
     resultNow: "Игра сейчас",
     resultCustomRules: "свои правила: без оценки",
@@ -1580,7 +1592,6 @@ const ru: Messages = {
     mountedTip: "Смонтирован ShadowMount+: закройте игру и выключите ShadowMount+, чтобы его выбрать",
     withTitle: "Передача с устройством",
     loadingDevices: "Загрузка устройств",
-    noneTitle: "Нет устройства для передачи",
     noneHint: "Привяжите другой Dump Forge или добавьте NAS в разделе «Связь» либо включите сохранённое устройство.",
     openConnect: "Открыть «Связь»",
     deviceOffline: (device) => `${device} не в сети. Его файлы снова появятся, когда оно вернётся.`,

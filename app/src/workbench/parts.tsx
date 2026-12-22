@@ -163,7 +163,7 @@ export function ToolHeader(props: {
 }
 
 /** No game picked: a tool's card (`tool` gives the icon), or the hub's with its `note`. */
-export function ToolEmpty(props: { onPick: () => void; text: string; note?: string; tool?: ToolId }) {
+export function ToolEmpty(props: { onPick: () => void; text?: string; note?: string; tool?: ToolId }) {
   const t = useMessages().workbench;
   return (
     <section className="card" aria-label={t.noGamePicked}>
@@ -171,7 +171,7 @@ export function ToolEmpty(props: { onPick: () => void; text: string; note?: stri
         <span className="empty-icon">
           <Icon name={props.tool ? TOOL[props.tool].icon : "disc"} />
         </span>
-        <p className="empty-title">{props.text}</p>
+        {props.text && <p className="empty-title">{props.text}</p>}
         {props.note && <p className="muted">{props.note}</p>}
         <button type="button" className="primary" onClick={props.onPick}>
           <Icon name="folder" />

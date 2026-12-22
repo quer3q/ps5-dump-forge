@@ -207,6 +207,17 @@ export function useOutput(
       setFailed(false);
       if (fmt) void refresh(src, fmt);
     },
+    /** A reopened job's output, named as it was; used instead of `opened`. */
+    restore(saved: string, src: string, fmt: Format, pw: string | null, pk: PackKind | null) {
+      choiceSeq.current++;
+      outputSeq.current++;
+      password.current = pw;
+      packRef.current = pk;
+      lastNamed.current = { src, fmt };
+      outDir.current = dirname(saved);
+      setOutput(saved);
+      setFailed(false);
+    },
     /** The source opened with `pw` (an archive's password): a fresh name unless one was typed meanwhile. */
     opened(src: string, fmt: Format | null, pw: string | null, pk?: PackKind | null) {
       password.current = pw;

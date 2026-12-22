@@ -59,6 +59,12 @@ export function MakePatch(p: ToolProps) {
             <Icon name="alert" />
             <span>{refusal}</span>
           </p>
+          <div className="row end">
+            <button type="button" className="primary" onClick={p.pick}>
+              <Icon name="folder" />
+              {messages.workbench.pickGame}
+            </button>
+          </div>
         </section>
       </>
     );

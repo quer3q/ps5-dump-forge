@@ -15,6 +15,10 @@ const pt: Messages = {
   app: {
     screens: "Telas",
     active: (n) => `, ${num(n)} ${plural(n, { one: "ativa", many: "ativas", other: "ativas" })}`,
+    failedUnseen: (n) => `, ${num(n)} com falha`,
+    doneUnseen: (n) => `, ${num(n)} ${plural(n, { one: "concluída", many: "concluídas", other: "concluídas" })}`,
+    jobDone: (name) => `${name}: concluída`,
+    jobFailed: (name) => `${name}: falhou`,
     edit: "Editar",
     workbench: "Bancada",
     storage: "Armazenamento",
@@ -337,6 +341,10 @@ const pt: Messages = {
     held: "Retido",
     dismiss: "Ocultar",
     retry: "Tentar de novo",
+    editRetry: "Editar e tentar de novo",
+    checkedOk: (files) => `Verificado: ${files}, sem problemas`,
+    checkedProblems: (files, n) => `Verificado: ${files}, ${num(n)} ${plural(n, { one: "problema", many: "problemas", other: "problemas" })}`,
+    readOnly: (files) => `Lido: ${files}, nada foi gravado`,
     retrying: "Iniciando",
     stopJob: "Parar tarefa?",
     cancel: "Cancelar",
@@ -429,7 +437,6 @@ const pt: Messages = {
     thisDevice: "Este dispositivo",
     otherDevice: "“Mover” fica em um só dispositivo: a tela “Transferência” copia entre dispositivos.",
     loadingDevices: "Carregando dispositivos",
-    noDevice: "Nenhum dispositivo conectado",
     noDeviceHint: "Pareie um PS5 ou um computador, ou adicione um NAS, para gerenciar os arquivos dele aqui.",
     openConnect: "Abrir “Conectar”",
     dropMove: (folder) => `Solte para mover para ${folder}`,
@@ -550,7 +557,6 @@ const pt: Messages = {
     pickButton: "Escolher",
     pickAny: "Pasta, imagem ou arquivo compactado do jogo",
     source: "Origem",
-    emptyTitle: "Escolha uma pasta, imagem ou arquivo compactado de jogo",
     accepted: "Origens aceitas",
     unknownTitle: "Título desconhecido",
     unsigned: (n: number) =>
@@ -942,7 +948,6 @@ const pt: Messages = {
     add: "Adicionar pacotes",
     clear: "Limpar",
     queued: "Pacotes para instalar",
-    emptyTitle: "Nenhum pacote na lista",
     emptyHint: "Pressione Instalar em um pacote em Armazenamento ou Transferência, ou adicione pacotes aqui.",
     remove: (name: string) => `Remover ${name} da lista`,
     installN: (n: number) => `Instalar ${PKGS(n)}`,
@@ -966,7 +971,6 @@ const pt: Messages = {
   // workbench/: the hub, the tools' header, empty and closing cards
   workbench: {
     title: "Bancada",
-    pickTitle: "Escolha um jogo",
     pickText: "Uma pasta de jogo ou uma imagem. Toda ferramenta aqui abre nele.",
     pickGame: "Escolher um jogo",
     pickFirst: "Escolha primeiro um jogo. Estas ferramentas abrem nele.",
@@ -976,6 +980,7 @@ const pt: Messages = {
     open: "Abrir",
     more: "Mais ferramentas",
     isNew: "Novo",
+    needsPkg: "Precisa de um .pkg",
     summary: "Resumo",
     groups: { check: "Verificar", change: "Alterar", package: "Pacote" },
     tools: {
@@ -1397,6 +1402,13 @@ const pt: Messages = {
     addToQueue: "Adicionar à fila",
     queued: "Adicionado à fila",
     openQueue: "Abrir a fila",
+    started: (name) => `Criando ${name}`,
+    dlcLeftOut: (n) =>
+      plural(n, {
+        one: `${num(n)} DLC não está neste pacote. Crie-o separadamente.`,
+        many: `${num(n)} DLC não estão neste pacote. Crie-os separadamente.`,
+        other: `${num(n)} DLC não estão neste pacote. Crie-os separadamente.`,
+      }),
     space: (free: string, dir: string, needed: string) => (
       <>
         {free} livres em <span className="path">{dir}</span>, são necessários cerca de {needed}
@@ -1509,7 +1521,6 @@ const pt: Messages = {
     recommended: "Recomendado",
     stripDlcEmu: "Deixar de fora o emulador de DLC",
     stripDlcEmuHint: "Deixa de fora dlc_emu.ini, os módulos do emulador de DLC em fakelib e as pastas de DLC. Compile os DLCs com os pacotes DLC do Workbench.",
-    stripDlcEmuSummary: "O emulador de DLC e as pastas de DLC ficam de fora.",
     resultTitle: "Aproximadamente, após a criação",
     resultNow: "Jogo agora",
     resultCustomRules: "regras personalizadas: sem estimativa",
@@ -1554,7 +1565,6 @@ const pt: Messages = {
     mountedTip: "Montado pelo ShadowMount+: feche o jogo e desative o ShadowMount+ para selecioná-lo",
     withTitle: "Transferir com",
     loadingDevices: "Carregando dispositivos",
-    noneTitle: "Nenhum dispositivo para transferir",
     noneHint: "Pareie outro Dump Forge ou adicione um NAS em “Conectar”, ou ligue um dispositivo salvo.",
     openConnect: "Abrir “Conectar”",
     deviceOffline: (device) => `${device} está offline. Os arquivos dele voltam a aparecer quando ele voltar.`,

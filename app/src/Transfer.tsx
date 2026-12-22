@@ -306,12 +306,11 @@ export function Transfer(props: {
           <Dots />
         </p>
       ) : online.length === 0 || !device ? (
-        <section className="card">
+        <section className="card" aria-label={m.rail.transfer}>
           <div className="empty">
             <span className="empty-icon">
               <Icon name="drive" />
             </span>
-            <p className="empty-title">{t.noneTitle}</p>
             <p className="muted">{t.noneHint}</p>
             <div className="row center">
               <button type="button" className="primary" onClick={props.onConnect}>

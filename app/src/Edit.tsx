@@ -523,6 +523,35 @@ export function Edit(props: {
   return (
     <div className="screen">
       <div className="cols edit">
+        {/* A new source starts at its root with no filter (the key); a re-read keeps the folder. */}
+        {ins && folded ? (
+          <Explorer
+            key={source ?? ""}
+            ins={ins}
+            tree={folded.tree}
+            editable={!ins.archive && !ins.patch && !isNetwork(source) && !locked}
+            nas={isNas(source)}
+            peer={isPeer(source)}
+            visible={props.visible}
+            gen={pending.gen}
+            onChanges={onChanges}
+            onAdd={onAdd}
+            onExtract={locked ? undefined : extract}
+            extractNote={changes.length > 0}
+            pending={changes.length > 0 && <PendingBar changes={changes} findings={folded.findings} />}
+          />
+        ) : source !== null && busy ? (
+          <section className="card explorer" aria-labelledby="e-files">
+            <CardHead icon="folder" title={t.explorer} id="e-files" />
+            <div className="library-busy" role="status" aria-live="polite">
+              <span className="spinner" aria-hidden="true" />
+              <span>
+                {messages.common.reading}
+                <Dots />
+              </span>
+            </div>
+          </section>
+        ) : null}
         <div className="stack">
           <SourceCard
             path={source}
@@ -532,6 +561,7 @@ export function Edit(props: {
             error={error}
             ins={ins}
             stacked
+            noPick={!!props.pick}
             prefix="e"
             onUnlock={() => source && void pick(source)}
             actions={
@@ -583,38 +613,7 @@ export function Edit(props: {
           )}
           {notes}
         </div>
-
-        {/* A new source starts at its root with no filter (the key); a re-read keeps the folder. */}
-        {ins && folded ? (
-          <Explorer
-            key={source ?? ""}
-            ins={ins}
-            tree={folded.tree}
-            editable={!ins.archive && !ins.patch && !isNetwork(source) && !locked}
-            nas={isNas(source)}
-            peer={isPeer(source)}
-            visible={props.visible}
-            gen={pending.gen}
-            onChanges={onChanges}
-            onAdd={onAdd}
-            onExtract={locked ? undefined : extract}
-            extractNote={changes.length > 0}
-            pending={changes.length > 0 && <PendingBar changes={changes} findings={folded.findings} />}
-          />
-        ) : source !== null && busy ? (
-          <section className="card explorer" aria-labelledby="e-files">
-            <CardHead icon="folder" title={t.explorer} id="e-files" />
-            <div className="library-busy" role="status" aria-live="polite">
-              <span className="spinner" aria-hidden="true" />
-              <span>
-                {messages.common.reading}
-                <Dots />
-              </span>
-            </div>
-          </section>
-        ) : (
-          <HowItWorks />
-        )}
+        {!(ins && folded) && !(source !== null && busy) && <HowItWorks />}
       </div>
       {closing}
     </div>

@@ -748,12 +748,12 @@ export function errorText(e: unknown): string {
   return readable(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
 }
 
-// IEC units stay as they are in every language; only the decimal mark follows it.
+// Decimal units, the same in every language; only the decimal mark follows it.
 export function prettyBytes(n: number): string {
-  if (n >= 2 ** 40) return `${num(n / 2 ** 40, 2)} TiB`;
-  if (n >= 2 ** 30) return `${num(n / 2 ** 30, 2)} GiB`;
-  if (n >= 2 ** 20) return `${num(n / 2 ** 20, 1)} MiB`;
-  if (n >= 2 ** 10) return `${num(n / 2 ** 10)} KiB`;
+  if (n >= 1e12) return `${num(n / 1e12, 2)} TB`;
+  if (n >= 1e9) return `${num(n / 1e9, 2)} GB`;
+  if (n >= 1e6) return `${num(n / 1e6, 1)} MB`;
+  if (n >= 1e3) return `${num(n / 1e3)} kB`;
   return `${n} B`;
 }
 

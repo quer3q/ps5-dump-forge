@@ -58,6 +58,14 @@ export const optionsStep = defineStep<OptionsState>({
   initial: { fullVerify: false, deleteSource: false, restoreMetadata: false, stripDlcEmu: true },
   available: (c) => c.ins !== null,
   onSource: (_c, s) => ({ ...s, stripDlcEmu: true }),
+  fromRequest: (r, _s, c) => ({
+    fullVerify: r.full_verify,
+    // Never restored: it would stay on for the next game too.
+    deleteSource: false,
+    restoreMetadata: !!r.restore_metadata,
+    // Off only where the switch was there to be turned off.
+    stripDlcEmu: !!r.strip_dlc_emu || !strippable({ ...c, format: r.format }),
+  }),
   Body({ ctx, state, set }) {
     const t = useMessages().target;
     const bm = useMessages().build;
@@ -94,7 +102,21 @@ export const optionsStep = defineStep<OptionsState>({
   }),
   summary: (c, s) => [
     { text: s.fullVerify ? msg().build.fullVerify : msg().build.fastVerify, tone: "muted" as const },
-    ...(strips(c, s) ? [{ text: msg().build.stripDlcEmuSummary, tone: "muted" as const }] : []),
+    ...(strips(c, s)
+      ? [
+          {
+            text: (
+              <>
+                {msg().build.dlcLeftOut(c.ins!.dlcs.filter(buildable).length)}{" "}
+                <button type="button" className="link" onClick={() => c.openWorkbench("dlc", c.source!)}>
+                  {msg().build.dlcOpen}
+                </button>
+              </>
+            ),
+            tone: "warn" as const,
+          },
+        ]
+      : []),
     ...(restores(c, s) ? [{ text: msg().metadata.buildSummary, tone: "muted" as const }] : []),
     ...(deletes(c, s) ? [{ text: msg().build.deleted, tone: "warn" as const }] : []),
   ],

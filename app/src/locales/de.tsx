@@ -14,6 +14,10 @@ const de: Messages = {
   app: {
     screens: "Bereiche",
     active: (n) => `, ${num(n)} aktiv`,
+    failedUnseen: (n) => `, ${num(n)} fehlgeschlagen`,
+    doneUnseen: (n) => `, ${num(n)} fertig`,
+    jobDone: (name) => `${name} ist fertig`,
+    jobFailed: (name) => `${name} ist fehlgeschlagen`,
     edit: "Bearbeiten",
     workbench: "Werkbank",
     storage: "Speicher",
@@ -325,6 +329,10 @@ const de: Messages = {
     held: "Angehalten",
     dismiss: "Ausblenden",
     retry: "Erneut versuchen",
+    editRetry: "Ändern und erneut versuchen",
+    checkedOk: (files) => `Geprüft: ${files}, keine Probleme`,
+    checkedProblems: (files, n) => `Geprüft: ${files}, ${num(n)} ${plural(n, { one: "Problem", other: "Probleme" })}`,
+    readOnly: (files) => `Gelesen: ${files}, nichts geschrieben`,
     retrying: "Wird gestartet",
     stopJob: "Stoppen?",
     cancel: "Abbrechen",
@@ -416,7 +424,6 @@ const de: Messages = {
     thisDevice: "Dieses Gerät",
     otherDevice: "„Verschieben“ bleibt auf einem Gerät: Der Bildschirm „Übertragung“ kopiert zwischen Geräten.",
     loadingDevices: "Geräte werden geladen",
-    noDevice: "Kein Gerät verbunden",
     noDeviceHint: "Koppeln Sie eine PS5 oder einen Computer oder fügen Sie ein NAS hinzu, um seine Dateien hier zu verwalten.",
     openConnect: "„Verbinden“ öffnen",
     dropMove: (folder) => `Loslassen, um nach ${folder} zu verschieben`,
@@ -539,7 +546,6 @@ const de: Messages = {
     pickButton: "Auswählen",
     pickAny: "Spielordner, Image oder Archiv",
     source: "Quelle",
-    emptyTitle: "Wählen Sie einen Spielordner, ein Image oder ein Archiv",
     accepted: "Unterstützte Quellen",
     unknownTitle: "Unbekannter Titel",
     unsigned: (n: number) =>
@@ -931,7 +937,6 @@ const de: Messages = {
     add: "Pakete hinzufügen",
     clear: "Leeren",
     queued: "Zu installierende Pakete",
-    emptyTitle: "Keine Pakete in der Liste",
     emptyHint: "Drücken Sie bei einem Paket in „Speicher“ oder „Übertragung“ auf Installieren oder fügen Sie hier Pakete hinzu.",
     remove: (name: string) => `${name} aus der Liste entfernen`,
     installN: (n: number) => `${PKGS(n)} installieren`,
@@ -955,7 +960,6 @@ const de: Messages = {
   // workbench/: the hub, the tools' header, empty and closing cards
   workbench: {
     title: "Werkbank",
-    pickTitle: "Spiel wählen",
     pickText: "Ein Spielordner oder ein Image. Jedes Werkzeug hier öffnet sich darauf.",
     pickGame: "Spiel wählen",
     pickFirst: "Wählen Sie zuerst ein Spiel. Diese Werkzeuge öffnen sich darauf.",
@@ -965,6 +969,7 @@ const de: Messages = {
     open: "Öffnen",
     more: "Weitere Werkzeuge",
     isNew: "Neu",
+    needsPkg: "Braucht ein .pkg",
     summary: "Zusammenfassung",
     groups: { check: "Prüfen", change: "Ändern", package: "Paket" },
     tools: {
@@ -1386,6 +1391,9 @@ const de: Messages = {
     addToQueue: "Zur Warteschlange hinzufügen",
     queued: "Zur Warteschlange hinzugefügt",
     openQueue: "Warteschlange öffnen",
+    started: (name) => `${name} wird erstellt`,
+    dlcLeftOut: (n) =>
+      plural(n, { one: `${num(n)} DLC ist nicht in diesem Paket. Erstelle es separat.`, other: `${num(n)} DLC sind nicht in diesem Paket. Erstelle sie separat.` }),
     space: (free: string, dir: string, needed: string) => (
       <>
         {free} frei in <span className="path">{dir}</span>, etwa {needed} nötig
@@ -1497,7 +1505,6 @@ const de: Messages = {
     recommended: "Empfohlen",
     stripDlcEmu: "DLC-Emulator weglassen",
     stripDlcEmuHint: "Lässt dlc_emu.ini, die DLC-Emulator-Module in fakelib und die DLC-Ordner weg. Baue die DLC mit den DLC-Paketen von Workbench.",
-    stripDlcEmuSummary: "DLC-Emulator und DLC-Ordner werden weggelassen.",
     resultTitle: "Etwa, nach dem Erstellen",
     resultNow: "Spiel jetzt",
     resultCustomRules: "eigene Regeln: keine Schätzung",
@@ -1541,7 +1548,6 @@ const de: Messages = {
     mountedTip: "Von ShadowMount+ eingehängt: Beenden Sie das Spiel und schalten Sie ShadowMount+ aus, um es auszuwählen",
     withTitle: "Übertragen mit",
     loadingDevices: "Geräte werden geladen",
-    noneTitle: "Kein Gerät für eine Übertragung",
     noneHint: "Koppeln Sie unter „Verbinden“ ein weiteres Dump Forge oder fügen Sie ein NAS hinzu, oder schalten Sie ein gespeichertes ein.",
     openConnect: "„Verbinden“ öffnen",
     deviceOffline: (device) => `${device} ist offline. Seine Dateien erscheinen wieder, sobald es zurück ist.`,

@@ -456,9 +456,11 @@ export function isWithin(path: string, dir: string): boolean {
 }
 
 let sourcePicked = false;
+/** The picked path whose game card still waits for focus: the picker's opener may be gone by then. */
+let titleWanted: string | null = null;
 
-/** A file click picks an image or archive (`isImage`), "Choose this folder" the folder shown. */
-export async function pickSource(onPick: (path: string, isImage: boolean) => void): Promise<void> {
+/** A file click picks an image or archive (`isImage`), "Choose this folder" the folder shown; `focusCard`: its game card takes focus. */
+export async function pickSource(onPick: (path: string, isImage: boolean) => void, focusCard = true): Promise<void> {
   const t = msg().common;
   // The folder of the last game opened, for the first source pick since the page loaded; after
   // that the picker's own last folder.
@@ -479,6 +481,7 @@ export async function pickSource(onPick: (path: string, isImage: boolean) => voi
   // inspect then says what it is.
   if (p !== null) {
     setPrefs({ lastSourceDir: dirname(p) });
+    titleWanted = focusCard ? p : null;
     onPick(p, isImagePath(p));
   }
 }
@@ -522,6 +525,8 @@ export function SourceCard(props: {
   actions?: ReactNode;
   /** An archive left locked (Cancel): ask again. */
   onUnlock?: () => void;
+  /** No Pick in the head: Edit files', whose Workbench header has Change. */
+  noPick?: boolean;
   /** Edit, while changes are applied: the pick buttons are off. */
   locked?: boolean;
   /** false: no findings list (Build lists them in its Summary). */
@@ -537,15 +542,19 @@ export function SourceCard(props: {
   // Couldn't be read (not a password to ask for): an error state with Pick, as the empty one.
   const failed = !!path && !ins && !props.busy && !!props.error && !isPasswordRequired(props.error);
 
-  // The first pick unmounts the focused empty-state buttons: hand focus to the title.
-  const hadPath = useRef(path !== null);
+  // A pick can unmount the focused button: once loaded, hand focus to the title, unless the user moved on.
   useEffect(() => {
-    const a = document.activeElement;
-    if (path && !hadPath.current && (!a || a === document.body)) {
-      document.getElementById(headId)?.focus();
-    }
-    hadPath.current = path !== null;
-  }, [path, headId]);
+    if (path === null || titleWanted !== path || !(ins || failed)) return;
+    // After the picker's own timeout, which unmounts it and returns focus.
+    const timer = setTimeout(() => {
+      const title = document.getElementById(failed ? headId : `${headId}-title`);
+      if (!title?.offsetParent) return; // a hidden screen's card
+      titleWanted = null;
+      const a = document.activeElement;
+      if (!a || a === document.body) title.focus();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [path, ins, failed, headId]);
 
   return (
     <section
@@ -556,10 +565,10 @@ export function SourceCard(props: {
       tabIndex={-1}
     >
       {/* No title (the section is labelled): Pick, and Edit's Delete, at the head's end. */}
-      {path && !failed && (
+      {path && !failed && (!props.noPick || props.actions) && (
         <header className="card-head src-head">
           <div className="head-actions">
-            <PickButtons onPick={props.onPick} disabled={props.locked} />
+            {!props.noPick && <PickButtons onPick={props.onPick} disabled={props.locked} />}
             {/* Last, like the File explorer's: a destructive button away from the pickers. */}
             {props.actions}
           </div>
@@ -582,7 +591,6 @@ export function SourceCard(props: {
           <span className="empty-icon">
             <Icon name="disc" />
           </span>
-          <p className="empty-title">{t.emptyTitle}</p>
           <div className="kinds" role="group" aria-label={t.accepted}>
             {[...KINDS, ...ARCHIVE_KINDS].map((k) => (
               <FormatPill key={k} kind={k} />

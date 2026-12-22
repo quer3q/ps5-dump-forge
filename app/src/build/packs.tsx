@@ -14,6 +14,7 @@ import { DEFAULT_FFPFSC_LEVEL, GenerateSwitch, OutputField, type Output } from "
 import { InnerField, KrakenLevelField, PackLevelField, RulesPick, ZlibLevelField } from "./fields";
 import { defineStep, type BuildCtx, type DeriveCtx, type PackMode, type PacksChoice, type SummaryLine } from "./steps";
 
+const PACK_LEVELS: PackLevel[] = ["fast", "medium", "max"];
 const engineName = (e: Engine) => (e === "zstd" ? "ZSTD" : "LZ4");
 
 export interface PacksState {
@@ -204,6 +205,7 @@ function FormatRow(props: { ctx: DeriveCtx; value: Format; onChange: (f: Format)
   const all = props.all || ctx.packKind !== null;
   const basic = ctx.formats.filter((f) => BASIC.includes(f));
   const more = ctx.formats.filter((f) => !BASIC.includes(f));
+  const card = (f: Format) => (f === "folder" && ctx.packKind === "zstd" ? bm.zstdFolderCard : bm.cards[f]);
   const chip = (f: Format) => {
     const why = ctx.formatDisabled(f);
     return (
@@ -212,7 +214,7 @@ function FormatRow(props: { ctx: DeriveCtx; value: Format; onChange: (f: Format)
         pressed={value === f}
         disabled={why}
         best={f === "pkg"}
-        title={why ?? (f === "folder" && ctx.packKind === "zstd" ? bm.zstdFolderCard : bm.cards[f])}
+        title={why ?? card(f)}
         onClick={() => props.onChange(f)}
       >
         <Icon name={formatIcon(f)} />
@@ -222,11 +224,14 @@ function FormatRow(props: { ctx: DeriveCtx; value: Format; onChange: (f: Format)
     );
   };
   return (
-    <div className="b-chips" role="group" aria-labelledby="b-format-label">
-      {basic.map(chip)}
-      {more.length > 0 && !all && <MoreChip open={open} onClick={() => setOpen((o) => !o)} />}
-      {more.filter((f) => all || open || f === value).map(chip)}
-    </div>
+    <>
+      <div className="b-chips" role="group" aria-labelledby="b-format-label">
+        {basic.map(chip)}
+        {more.length > 0 && !all && <MoreChip open={open} onClick={() => setOpen((o) => !o)} />}
+        {more.filter((f) => all || open || f === value).map(chip)}
+      </div>
+      <p className="muted b-why">{card(value)}</p>
+    </>
   );
 }
 
@@ -245,6 +250,24 @@ export const packsStep = defineStep<PacksState>({
   available: (c) => c.ins !== null,
   // Every source starts at None + fpkg; levels, rules and format settings stay.
   onSource: (_c, s) => ({ ...s, choice: "none", format: "pkg" }),
+  fromRequest(r, s, c) {
+    const lz4Pack = r.lz4 === "pack";
+    const engine: Engine | null = r.zstd_pack ? "zstd" : lz4Pack ? "lz4" : null;
+    const unpack = !!r.zstd_unpack || r.lz4 === "unpack";
+    const level = engine === "zstd" ? r.zstd_level : r.lz4_level;
+    const picked = engine && PACK_LEVELS.find((l) => LEVEL_OF[engine][l] === level);
+    return {
+      // Neither packed nor unpacked: the game's own packs were kept.
+      choice: engine ?? (unpack ? "none" : (ownPacks(c) ?? "none")),
+      levels: engine && picked ? { ...s.levels, [engine]: picked } : s.levels,
+      rules: engine ? (r.pack_profile ?? null) : s.rules,
+      format: r.format === "folder" && lz4Pack ? "lz4" : r.format,
+      inner: r.inner ?? s.inner,
+      // Settings' level keeps applying unless the job had another.
+      krakenLevel: r.kraken_level && r.kraken_level !== getPrefs().krakenLevel ? r.kraken_level : null,
+      ffpfscLevel: r.ffpfsc_level ?? s.ffpfscLevel,
+    };
+  },
   context(c, s) {
     const facts = packsFacts(c, s);
     const f = { ...c, ...facts };

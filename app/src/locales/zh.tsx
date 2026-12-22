@@ -14,6 +14,10 @@ const zh: Messages = {
   app: {
     screens: "页面",
     active: (n) => `，${num(n)} 个进行中`,
+    failedUnseen: (n) => `，${num(n)} 个失败`,
+    doneUnseen: (n) => `，${num(n)} 个已完成`,
+    jobDone: (name) => `${name} 已完成`,
+    jobFailed: (name) => `${name} 失败`,
     edit: "编辑",
     workbench: "工作台",
     storage: "存储",
@@ -303,6 +307,10 @@ const zh: Messages = {
     held: "已保留",
     dismiss: "移除",
     retry: "重试",
+    editRetry: "编辑后重试",
+    checkedOk: (files) => `已检查 ${files}，没有问题`,
+    checkedProblems: (files, n) => `已检查 ${files}，${num(n)} 个问题`,
+    readOnly: (files) => `已读取 ${files}，未写入任何内容`,
     retrying: "正在启动",
     stopJob: "停止任务？",
     cancel: "取消",
@@ -392,7 +400,6 @@ const zh: Messages = {
     thisDevice: "本设备",
     otherDevice: "“移动”只在同一台设备内进行：设备之间的复制请使用“传输”界面。",
     loadingDevices: "正在加载设备",
-    noDevice: "未连接任何设备",
     noDeviceHint: "配对一台 PS5 或电脑，或添加一个 NAS，即可在这里管理其中的文件。",
     openConnect: "打开“连接”",
     dropMove: (folder) => `松开即可移动到 ${folder}`,
@@ -508,7 +515,6 @@ const zh: Messages = {
     pickButton: "选择",
     pickAny: "游戏文件夹、镜像或压缩包",
     source: "源",
-    emptyTitle: "请选择游戏文件夹、镜像或压缩包",
     accepted: "支持的源",
     unknownTitle: "未知游戏",
     unsigned: (n: number) => `${num(n)} 个可执行文件未签名，游戏无法启动。转换游戏时会为其签名。`,
@@ -884,7 +890,6 @@ const zh: Messages = {
     add: "添加安装包",
     clear: "清空",
     queued: "待安装的安装包",
-    emptyTitle: "没有排队的安装包",
     emptyHint: "在“存储”或“传输”中点按安装包的“安装”，或在此添加安装包。",
     remove: (name: string) => `从列表中移除 ${name}`,
     installN: (n: number) => `安装 ${PKGS(n)}`,
@@ -908,7 +913,6 @@ const zh: Messages = {
   // workbench/: the hub, the tools' header, empty and closing cards
   workbench: {
     title: "工作台",
-    pickTitle: "选择游戏",
     pickText: "游戏文件夹或镜像。这里的所有工具都在它上面打开。",
     pickGame: "选择游戏",
     pickFirst: "请先选择游戏。这些工具在它上面打开。",
@@ -918,6 +922,7 @@ const zh: Messages = {
     open: "打开",
     more: "更多工具",
     isNew: "新",
+    needsPkg: "需要 .pkg",
     summary: "概要",
     groups: { check: "检查", change: "修改", package: "打包" },
     tools: {
@@ -1332,6 +1337,8 @@ const zh: Messages = {
     addToQueue: "加入队列",
     queued: "已加入队列",
     openQueue: "打开队列",
+    started: (name) => `正在制作 ${name}`,
+    dlcLeftOut: (n) => `${num(n)} 个 DLC 不在此安装包中。请单独制作。`,
     space: (free: string, dir: string, needed: string) => (
       <>
         <span className="path">{dir}</span> 中有 {free} 可用空间，大约需要 {needed}
@@ -1429,7 +1436,6 @@ const zh: Messages = {
     recommended: "推荐",
     stripDlcEmu: "不含 DLC 模拟器",
     stripDlcEmuHint: "不包含 dlc_emu.ini、fakelib 中的 DLC 模拟器模块和 DLC 文件夹。请用 Workbench 的 DLC 包来构建 DLC。",
-    stripDlcEmuSummary: "不含 DLC 模拟器和 DLC 文件夹。",
     resultTitle: "构建后大约",
     resultNow: "当前游戏",
     resultCustomRules: "自定义规则：无估算",
@@ -1472,7 +1478,6 @@ const zh: Messages = {
     mountedTip: "已由 ShadowMount+ 挂载：要选择它，请先退出游戏并关闭 ShadowMount+",
     withTitle: "传输对象",
     loadingDevices: "正在加载设备",
-    noneTitle: "没有可传输的设备",
     noneHint: "请在“连接”中配对另一个 Dump Forge 或添加 NAS，或者打开一台已保存的设备。",
     openConnect: "打开“连接”",
     deviceOffline: (device) => `${device} 已离线。它恢复在线后，其文件会重新显示。`,

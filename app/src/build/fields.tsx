@@ -221,6 +221,8 @@ export function Toggle(props: {
   tip?: string;
   className?: string;
 }) {
+  const id = useId();
+  const why = props.disabled ? props.tip : undefined;
   return (
     <div className={`field verify ${props.className ?? ""}`} title={props.tip}>
       <label className="switch">
@@ -229,11 +231,17 @@ export function Toggle(props: {
           className="visually-hidden"
           checked={props.checked}
           disabled={props.disabled}
+          aria-describedby={why ? id : undefined}
           onChange={(e) => props.onChange(e.target.checked)}
         />
         <span className="switch-track" aria-hidden="true" />
         <span>{props.label}</span>
       </label>
+      {why && (
+        <p className="muted b-why" id={id}>
+          {why}
+        </p>
+      )}
     </div>
   );
 }

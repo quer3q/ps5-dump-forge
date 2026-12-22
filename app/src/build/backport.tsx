@@ -28,17 +28,14 @@ function BackportSwitch({ ctx, on, set }: { ctx: DeriveCtx; on: boolean; set: (o
       ? t.cantRemove(ins.backport_blocked.replace(/^remove backport: /, ""))
       : t.removeHint(ins.backport.length, emus.filter((n) => n !== "Other"), emus.includes("Other")));
   return (
-    <>
-      <Toggle
-        className="backport"
-        label={t.removeBackport}
-        checked={ok && on}
-        disabled={!ok}
-        onChange={set}
-        tip={typeof tip === "string" ? tip : undefined}
-      />
-      {why && <p className="muted b-why">{why}</p>}
-    </>
+    <Toggle
+      className="backport"
+      label={t.removeBackport}
+      checked={ok && on}
+      disabled={!ok}
+      onChange={set}
+      tip={typeof tip === "string" ? tip : undefined}
+    />
   );
 }
 
@@ -59,6 +56,7 @@ export const backportStep = defineStep<{ removeBackport: boolean }>({
   initial: { removeBackport: false },
   available: (c) => c.ins !== null && !c.ins.patch && !c.ins.ps4_kind,
   onSource: () => ({ removeBackport: false }),
+  fromRequest: (r) => ({ removeBackport: r.remove_backport }),
   context: (c, s) => ({ removeBackport: removesBackport(c, s.removeBackport) }),
   Body: ({ ctx, state, set }) => <BackportSwitch ctx={ctx} on={state.removeBackport} set={(on) => set({ removeBackport: on })} />,
   request: (c, _s, req) => ({ ...req, remove_backport: c.removeBackport }),

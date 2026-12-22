@@ -68,7 +68,7 @@ export function Compare(p: ToolProps) {
               <span className="tag">{t.b}</span>
               <span className={`path grow ${b ? "mono" : "muted"}`}>{b ? readable(b) : t.noB}</span>
             </div>
-            <button type="button" className="small" disabled={run.running} onClick={() => void pickSource((path) => setB(path))}>
+            <button type="button" className="small" disabled={run.running} onClick={() => void pickSource((path) => setB(path), false)}>
               <Icon name="folder" />
               {t.pickBButton}
             </button>

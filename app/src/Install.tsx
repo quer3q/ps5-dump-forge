@@ -145,7 +145,6 @@ export function Install(props: { dispatch: (a: Action) => void; onQueue: () => v
             <span className="empty-icon">
               <Icon name="package" />
             </span>
-            <p className="empty-title">{t.emptyTitle}</p>
             <p className="muted">{t.emptyHint}</p>
           </div>
         ) : (

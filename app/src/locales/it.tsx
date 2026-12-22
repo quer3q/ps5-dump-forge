@@ -15,6 +15,10 @@ const it: Messages = {
   app: {
     screens: "Schermate",
     active: (n) => `, ${num(n)} ${plural(n, { one: "attiva", many: "attive", other: "attive" })}`,
+    failedUnseen: (n) => `, ${num(n)} ${plural(n, { one: "non riuscita", many: "non riuscite", other: "non riuscite" })}`,
+    doneUnseen: (n) => `, ${num(n)} ${plural(n, { one: "completata", many: "completate", other: "completate" })}`,
+    jobDone: (name) => `${name}: completata`,
+    jobFailed: (name) => `${name}: non riuscita`,
     edit: "Modifica",
     workbench: "Banco di lavoro",
     storage: "Archiviazione",
@@ -332,6 +336,10 @@ const it: Messages = {
     held: "In attesa",
     dismiss: "Ignora",
     retry: "Riprova",
+    editRetry: "Modifica e riprova",
+    checkedOk: (files) => `Controllo: ${files}, nessun problema`,
+    checkedProblems: (files, n) => `Controllo: ${files}, ${num(n)} ${plural(n, { one: "problema", many: "problemi", other: "problemi" })}`,
+    readOnly: (files) => `Lettura: ${files}, nulla è stato scritto`,
     retrying: "Avvio in corso",
     stopJob: "Interrompere?",
     cancel: "Annulla",
@@ -423,7 +431,6 @@ const it: Messages = {
     thisDevice: "Questo dispositivo",
     otherDevice: "“Sposta” resta su un solo dispositivo: la schermata “Trasferimento” copia tra dispositivi.",
     loadingDevices: "Caricamento dei dispositivi",
-    noDevice: "Nessun dispositivo connesso",
     noDeviceHint: "Abbina una PS5 o un computer, o aggiungi un NAS, per gestirne qui i file.",
     openConnect: "Apri “Connetti”",
     dropMove: (folder) => `Rilascia per spostare in ${folder}`,
@@ -543,7 +550,6 @@ const it: Messages = {
     pickButton: "Scegli",
     pickAny: "Cartella, immagine o archivio del gioco",
     source: "Sorgente",
-    emptyTitle: "Scegli una cartella, un'immagine o un archivio di gioco",
     accepted: "Sorgenti accettate",
     unknownTitle: "Titolo sconosciuto",
     unsigned: (n: number) =>
@@ -935,7 +941,6 @@ const it: Messages = {
     add: "Aggiungi pacchetti",
     clear: "Svuota",
     queued: "Pacchetti da installare",
-    emptyTitle: "Nessun pacchetto in elenco",
     emptyHint: "Premi Installa su un pacchetto in Archiviazione o Trasferimento, oppure aggiungi pacchetti qui.",
     remove: (name: string) => `Rimuovi ${name} dall’elenco`,
     installN: (n: number) => `Installa ${PKGS(n)}`,
@@ -959,7 +964,6 @@ const it: Messages = {
   // workbench/: the hub, the tools' header, empty and closing cards
   workbench: {
     title: "Banco di lavoro",
-    pickTitle: "Scegli un gioco",
     pickText: "Una cartella di gioco o un'immagine. Ogni strumento qui si apre su di esso.",
     pickGame: "Scegli un gioco",
     pickFirst: "Scegli prima un gioco. Questi strumenti si aprono su di esso.",
@@ -969,6 +973,7 @@ const it: Messages = {
     open: "Apri",
     more: "Altri strumenti",
     isNew: "Nuovo",
+    needsPkg: "Serve un .pkg",
     summary: "Riepilogo",
     groups: { check: "Controlla", change: "Modifica", package: "Pacchetto" },
     tools: {
@@ -1390,6 +1395,13 @@ const it: Messages = {
     addToQueue: "Aggiungi alla coda",
     queued: "Aggiunta alla coda",
     openQueue: "Apri la coda",
+    started: (name) => `Creazione di ${name}`,
+    dlcLeftOut: (n) =>
+      plural(n, {
+        one: `${num(n)} DLC non è in questo pacchetto. Crealo separatamente.`,
+        many: `${num(n)} DLC non sono in questo pacchetto. Creali separatamente.`,
+        other: `${num(n)} DLC non sono in questo pacchetto. Creali separatamente.`,
+      }),
     space: (free: string, dir: string, needed: string) => (
       <>
         {free} liberi in <span className="path">{dir}</span>, ne servono circa {needed}
@@ -1502,7 +1514,6 @@ const it: Messages = {
     recommended: "Consigliato",
     stripDlcEmu: "Escludi l'emulatore DLC",
     stripDlcEmuHint: "Esclude dlc_emu.ini, i moduli dell'emulatore DLC in fakelib e le cartelle dei DLC. Crea i DLC con i pacchetti DLC di Workbench.",
-    stripDlcEmuSummary: "L’emulatore DLC e le cartelle DLC sono esclusi.",
     resultTitle: "Circa, dopo la creazione",
     resultNow: "Gioco ora",
     resultCustomRules: "regole personalizzate: nessuna stima",
@@ -1547,7 +1558,6 @@ const it: Messages = {
     mountedTip: "Montato da ShadowMount+: chiudi il gioco e disattiva ShadowMount+ per selezionarlo",
     withTitle: "Trasferisci con",
     loadingDevices: "Caricamento dei dispositivi",
-    noneTitle: "Nessun dispositivo con cui trasferire",
     noneHint: "Abbina un altro Dump Forge o aggiungi un NAS in “Connetti”, oppure accendi un dispositivo salvato.",
     openConnect: "Apri “Connetti”",
     deviceOffline: (device) => `${device} è offline. I suoi file riappariranno quando tornerà disponibile.`,

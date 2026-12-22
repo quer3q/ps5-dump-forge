@@ -158,7 +158,6 @@ export function Files(props: {
           <span className="empty-icon">
             <Icon name="link" />
           </span>
-          <p className="empty-title">{t.noDevice}</p>
           <p className="muted">{t.noDeviceHint}</p>
           {props.onConnect && (
             <div className="row center">

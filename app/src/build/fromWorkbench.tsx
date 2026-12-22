@@ -6,6 +6,10 @@ import { setHandoff } from "../workbench/store";
 import { size } from "./formats";
 import { defineStep } from "./steps";
 
+/** Language names of the handoffs built this session: a request carries only the files. */
+const built = new Map<string, string[]>();
+const keyOf = (source: string, files: string[]) => JSON.stringify([source, ...files]);
+
 export const fromWorkbenchStep = defineStep<object>({
   id: "workbench",
   title: () => msg().build.fromWorkbench,
@@ -33,6 +37,19 @@ export const fromWorkbenchStep = defineStep<object>({
       </div>
     );
   },
-  request: (c, _s, req) => ({ ...req, leave_out: c.handoff!.leaveOut }),
+  request: (c, _s, req) => {
+    built.set(keyOf(c.source!, c.handoff!.leaveOut), c.handoff!.languages);
+    return { ...req, leave_out: c.handoff!.leaveOut };
+  },
+  fromRequest(r, s, c) {
+    const out = r.leave_out;
+    if (out?.length) {
+      const gone = new Set(out);
+      // shortcut: after a reload the language names are lost ("0 languages"); read `api.languages` if that matters.
+      const bytes = c.ins!.files.reduce((n, f) => (gone.has(f.path) ? n + f.size : n), 0);
+      setHandoff({ source: c.source!, languages: built.get(keyOf(c.source!, out)) ?? [], leaveOut: out, bytes });
+    } else if (c.handoff) setHandoff(null);
+    return s;
+  },
   summary: (c) => [{ text: msg().build.wbSummary(c.handoff!.languages.length, size(c.handoff!.bytes), c.handoff!.languages.join(", ")) }],
 });

@@ -13,6 +13,10 @@ const ja: Messages = {
   app: {
     screens: "画面",
     active: (n) => `、実行中 ${num(n)} 件`,
+    failedUnseen: (n) => `、失敗 ${num(n)} 件`,
+    doneUnseen: (n) => `、完了 ${num(n)} 件`,
+    jobDone: (name) => `${name} が完了しました`,
+    jobFailed: (name) => `${name} が失敗しました`,
     edit: "編集",
     workbench: "ワークベンチ",
     storage: "ストレージ",
@@ -314,6 +318,10 @@ const ja: Messages = {
     held: "保留中",
     dismiss: "閉じる",
     retry: "再試行",
+    editRetry: "編集して再試行",
+    checkedOk: (files) => `${files}をチェック、問題なし`,
+    checkedProblems: (files, n) => `${files}をチェック、問題 ${num(n)} 件`,
+    readOnly: (files) => `${files}を読み取り、書き込みなし`,
     retrying: "開始しています",
     stopJob: "停止しますか？",
     cancel: "キャンセル",
@@ -403,7 +411,6 @@ const ja: Messages = {
     thisDevice: "このデバイス",
     otherDevice: "「移動」は 1 台のデバイス内だけで使えます。デバイス間のコピーは「転送」画面で行います。",
     loadingDevices: "デバイスを読み込み中",
-    noDevice: "接続されているデバイスはありません",
     noDeviceHint: "PS5 やコンピューターをペアリングするか NAS を追加すると、ここでそのファイルを管理できます。",
     openConnect: "「接続」を開く",
     dropMove: (folder) => `ドロップして ${folder} に移動`,
@@ -519,7 +526,6 @@ const ja: Messages = {
     pickButton: "選択",
     pickAny: "ゲームのフォルダ、イメージまたはアーカイブ",
     source: "ソース",
-    emptyTitle: "ゲームのフォルダー、イメージまたはアーカイブを選んでください",
     accepted: "対応するソース",
     unknownTitle: "不明なタイトル",
     unsigned: (n: number) => `${num(n)} 個の実行ファイルが署名されていないため、ゲームは起動しません。ゲームを変換すると署名されます。`,
@@ -905,7 +911,6 @@ const ja: Messages = {
     add: "パッケージを追加",
     clear: "クリア",
     queued: "インストールするパッケージ",
-    emptyTitle: "キューにパッケージがありません",
     emptyHint: "「ストレージ」または「転送」でパッケージの「インストール」を押すか、ここでパッケージを追加してください。",
     remove: (name: string) => `${name} をリストから削除`,
     installN: (n: number) => `${PKGS(n)}をインストール`,
@@ -929,7 +934,6 @@ const ja: Messages = {
   // workbench/: the hub, the tools' header, empty and closing cards
   workbench: {
     title: "ワークベンチ",
-    pickTitle: "ゲームを選ぶ",
     pickText: "ゲームのフォルダまたはイメージ。ここのツールはすべてそれを対象に開きます。",
     pickGame: "ゲームを選ぶ",
     pickFirst: "先にゲームを選んでください。これらのツールはそのゲームを対象に開きます。",
@@ -939,6 +943,7 @@ const ja: Messages = {
     open: "開く",
     more: "その他のツール",
     isNew: "新規",
+    needsPkg: ".pkg が必要",
     summary: "概要",
     groups: { check: "確認", change: "変更", package: "パッケージ" },
     tools: {
@@ -1353,6 +1358,8 @@ const ja: Messages = {
     addToQueue: "キューに追加",
     queued: "キューに追加しました",
     openQueue: "キューを開く",
+    started: (name) => `${name} を作成中`,
+    dlcLeftOut: (n) => `${num(n)} 個の DLC はこのパッケージに含まれません。別に作成してください。`,
     space: (free: string, dir: string, needed: string) => (
       <>
         <span className="path">{dir}</span> の空き {free}、必要なのは約 {needed}
@@ -1450,7 +1457,6 @@ const ja: Messages = {
     recommended: "推奨",
     stripDlcEmu: "DLC エミュレーターを除く",
     stripDlcEmuHint: "dlc_emu.ini、fakelib 内の DLC エミュレーターのモジュール、DLC フォルダーを除きます。DLC は Workbench の DLC パッケージで作成してください。",
-    stripDlcEmuSummary: "DLC エミュレーターと DLC フォルダーは除外されます。",
     resultTitle: "ビルド後の目安",
     resultNow: "現在のゲーム",
     resultCustomRules: "カスタムルール：推定なし",
@@ -1493,7 +1499,6 @@ const ja: Messages = {
     mountedTip: "ShadowMount+ がマウント中です。選択するには、ゲームを終了して ShadowMount+ をオフにしてください",
     withTitle: "転送する相手",
     loadingDevices: "デバイスを読み込み中",
-    noneTitle: "転送できるデバイスがありません",
     noneHint: "「接続」で別の Dump Forge をペアリングするか NAS を追加するか、保存済みのデバイスの電源を入れてください。",
     openConnect: "「接続」を開く",
     deviceOffline: (device) => `${device} はオフラインです。オンラインに戻ると、そのファイルが再び表示されます。`,

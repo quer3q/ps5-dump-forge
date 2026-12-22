@@ -3,13 +3,14 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { api, errorText } from "./api";
+import { api, errorText, runtimePlatform, type ConvertRequest, type RuntimePlatform } from "./api";
 import { useMessages } from "./i18n";
 import { Icon } from "./icons";
 import { JobsCard, retriedJobs, retryJob } from "./JobList";
 import { canRetry, isCancelled, type Action, type Job } from "./jobs";
 import type { Messages } from "./locales/en";
 import { useQueueHeld } from "./queueHeld";
+import { useConnectState } from "./useConnectState";
 import "./queue.css";
 
 type Filter = keyof Messages["queue"]["filters"];
@@ -28,13 +29,18 @@ function shownBy(f: Filter, s: State): boolean {
   return s === "done";
 }
 
-export function Queue(props: { jobs: Job[]; dispatch: (a: Action) => void }) {
+export function Queue(props: { jobs: Job[]; dispatch: (a: Action) => void; onEdit: (request: ConvertRequest) => void }) {
   const { jobs, dispatch } = props;
   const S = useMessages().queue;
   const [filter, setFilter] = useState<Filter>("all");
   const [retrying, setRetrying] = useState<{ i: number; n: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const busy = useRef(false);
+  // Where the Install screen takes a package: on the PS5, else with a paired PS5 online (as Transfer).
+  const [platform, setPlatform] = useState<RuntimePlatform | null>(null);
+  useEffect(() => void runtimePlatform().then(setPlatform, () => {}), []);
+  const snap = useConnectState();
+  const installs = platform === "ps5" || (platform === "host" && !!snap.state?.devices.some((d) => d.platform === "ps5" && d.online));
   const held = useQueueHeld();
   // The app starts unheld and the web page follows the poller; this also covers a webview reload.
   useEffect(() => void api.queueHeld().catch(() => {}), []);
@@ -137,7 +143,7 @@ export function Queue(props: { jobs: Job[]; dispatch: (a: Action) => void }) {
           <p className="muted">{S.empty}</p>
         </div>
       ) : shown.length > 0 ? (
-        <JobsCard jobs={shown} dispatch={dispatch} id="jobs-queue" />
+        <JobsCard jobs={shown} dispatch={dispatch} id="jobs-queue" installs={installs} onEdit={props.onEdit} />
       ) : (
         <div className="card queue-empty">
           <p className="muted">{S.noneShown}</p>

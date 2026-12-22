@@ -4,8 +4,8 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, buildable, errorText, type ConvertRequest, type EstimateKind, type InspectFile, type Inspection, type JobId, type KrakenLevel, type PackEstimate } from "../api";
 import { LEVEL_OF, size, TARGETS } from "./formats";
-import { classify, Dots, isNas, isWithin, onDeleted, Prose, type SourceSelection, SourceCard, useFreeSpace, useKrakenLevel, usePeerPath } from "../common";
-import { dateTime, useMessages } from "../i18n";
+import { basename, classify, Dots, isNas, isWithin, onDeleted, Prose, type SourceSelection, SourceCard, useFreeSpace, useKrakenLevel, usePeerPath } from "../common";
+import { dateTime, gameTitle, useMessages } from "../i18n";
 import { Icon } from "../icons";
 import { jobType, type Action, type Job } from "../jobs";
 import { getPrefs } from "../prefs";
@@ -167,6 +167,8 @@ export function Build(props: {
   onQueue?: () => void;
   /** `path`: the game the tool opens on. */
   openWorkbench: (tool: ToolId, path?: string) => void;
+  /** A failed job's request to fill the screen with; each new `key` is read once. */
+  reopen?: { key: number; request: ConvertRequest } | null;
 }) {
   const t = useMessages().convert;
   const bm = useMessages().build;
@@ -187,6 +189,8 @@ export function Build(props: {
   const submittingRef = useRef(false); // state lags a fast double click
   // Only the latest pick may land (an older inspect can finish last).
   const sourceSeq = useRef(0);
+  // A reopened request, applied once its source is read (it may take a password first).
+  const pending = useRef<ConvertRequest | null>(null);
 
   const sent = useHandoff();
   const handoff = sent && sent.source === source ? sent : null;
@@ -220,10 +224,23 @@ export function Build(props: {
       if (seq !== sourceSeq.current) return;
       setIns(opened.ins);
       setPassword(opened.password);
-      if (name || opened.password !== null) {
+      const r = pending.current;
+      if (r) {
+        pending.current = null;
+        isImage = opened.ins.kind !== "folder";
+        setSourceIsImage(isImage);
+        const base = baseCtx(path, isImage, opened.ins, sent?.source === path ? sent : null);
+        const next = { ...statesNow.current };
+        for (const st of STEPS) if (st.fromRequest) next[st.id] = st.fromRequest(r, next[st.id], base);
+        statesNow.current = next;
+        setStates(next);
+      }
+      if (r || name || opened.password !== null) {
         const c = derive(baseCtx(path, isImage, opened.ins), statesNow.current).ctx;
         named.current = keyOf(c);
-        out.opened(path, c.format, opened.password, c.packKind);
+        // A source that changed since may not take the job's target any more: then a fresh name for the one shown.
+        if (r && c.format === (statesNow.current[packsStep.id] as PacksState).format) out.restore(r.output, path, c.format, opened.password, c.packKind);
+        else out.opened(path, c.format, opened.password, c.packKind);
       }
     } catch (e) {
       if (seq === sourceSeq.current) setInsError(errorText(e));
@@ -232,7 +249,9 @@ export function Build(props: {
     }
   };
 
-  const pickSource = async (path: string, isImage: boolean) => {
+  const pickSource = async (path: string, isImage: boolean, reopened: ConvertRequest | null = null) => {
+    pending.current = reopened;
+    setStarted(null);
     const base = baseCtx(path, isImage, null);
     setSource(path);
     setSourceIsImage(isImage);
@@ -270,9 +289,18 @@ export function Build(props: {
     void pickRef.current(sel.path, sel.kind !== "folder");
   }, [props.selection]);
 
+  const reopenedKey = useRef(0);
+  useEffect(() => {
+    const re = props.reopen;
+    if (!re || re.key === reopenedKey.current) return;
+    reopenedKey.current = re.key;
+    void pickRef.current(re.request.source, false, re.request);
+  }, [props.reopen]);
+
   // No source: forget it and any late answer; `steps`: every step back to its start for a new source.
   const clear = (old: string, steps: boolean) => {
     sourceSeq.current++;
+    pending.current = null;
     setSource(null);
     setSourceIsImage(false);
     setIns(null);
@@ -357,7 +385,9 @@ export function Build(props: {
       : [];
   const summary: SummaryLine[] = ins ? [...checkLines, ...sourceLines, ...summaryOf(active, ctx, states), ...lost] : [];
   // Its own job now, in Workbench: said where the DLC step was.
-  const dlcLine = fmt === "pkg" && !!ins && !ins.patch && ins.dlcs.some(buildable);
+  // With the emulator left out the Summary says it instead.
+  const stripping = (states[optionsStep.id] as OptionsState).stripDlcEmu && !ins?.ps4_kind;
+  const dlcLine = fmt === "pkg" && !!ins && !ins.patch && ins.dlcs.some(buildable) && !stripping;
 
   const { target } = out;
 
@@ -419,12 +449,15 @@ export function Build(props: {
 
   const held = useQueueHeld();
   const queue = held || props.jobs.some(heavy);
-  const [queued, setQueued] = useState(false);
+  // The last start, said until the next pick.
+  const [started, setStarted] = useState<{ name: string; waits: boolean; focus: boolean } | null>(null);
+  const startedRef = useRef<HTMLParagraphElement>(null);
+  const screen = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!queued) return;
-    const timer = setTimeout(() => setQueued(false), 6000);
-    return () => clearTimeout(timer);
-  }, [queued]);
+    // Not when the user has moved to another screen or picked another game meanwhile.
+    const a = document.activeElement;
+    if (started?.focus && (!a || a === document.body || screen.current?.contains(a))) startedRef.current?.focus();
+  }, [started]);
   const ready = !!source && !!ins && !!target && !out.named.error && blocks.length === 0 && !inspecting;
   const build = async () => {
     if (!ready || !source || submittingRef.current) return;
@@ -454,7 +487,7 @@ export function Build(props: {
       const waits = queue || extras.length > 0;
       const id = await api.startJob(request);
       props.dispatch({ type: "started", id, request });
-      setQueued(waits);
+      setStarted({ name: (ins && gameTitle(ins.title_names, ins.title_name)) || basename(request.output), waits, focus: seq === sourceSeq.current });
       // Started: the page empties for the next game.
       if (seq === sourceSeq.current) clear(source, true);
       else out.next(nameSource!, request.output, choice);
@@ -467,10 +500,34 @@ export function Build(props: {
   };
   // An unreadable source fails its naming too: Source already says why.
   const shownError = insError ? null : error;
+  // The toast and the phone's rail make room while the bar shows.
+  const bar = props.active && !!ins;
+  useEffect(() => {
+    if (!bar) return;
+    document.documentElement.classList.add("build-bar-on");
+    return () => document.documentElement.classList.remove("build-bar-on");
+  }, [bar]);
+  const outName = (out.generate ? out.name : out.named.name) || bm.naming;
+  const short = needed !== null && !!outDir && freeHere !== null && freeHere < needed;
+  const reason = blocks[0] ?? shownError ?? out.named.error;
 
   return (
-    <div className="screen build">
+    <div className="screen build" ref={screen}>
       <div className="build-steps">
+        {/* Always mounted, so its text is announced; above the emptied source card, where it is seen. */}
+        <p className="muted build-queued" role="status" tabIndex={-1} ref={startedRef}>
+          {started && (
+            <>
+              <Icon name="check" />
+              <span>{started.waits ? bm.queued : bm.started(started.name)}</span>
+              {props.onQueue && (
+                <button type="button" className="link" onClick={props.onQueue}>
+                  {bm.openQueue}
+                </button>
+              )}
+            </>
+          )}
+        </p>
         <SourceCard
           path={source}
           onPick={(path, isImage) => void pickSource(path, isImage)}
@@ -481,17 +538,6 @@ export function Build(props: {
           findings={false}
           onUnlock={() => source && void open(source, sourceIsImage, true, null)}
         />
-        {queued && (
-          <p className="muted build-queued" role="status">
-            <Icon name="check" />
-            <span>{bm.queued}</span>
-            {props.onQueue && (
-              <button type="button" className="link" onClick={props.onQueue}>
-                {bm.openQueue}
-              </button>
-            )}
-          </p>
-        )}
         {ins &&
           active.map((s) => (
             <Fragment key={s.id}>
@@ -508,7 +554,7 @@ export function Build(props: {
             )}
             <section className="card build-step" aria-labelledby={`b-step-${s.id}`}>
               <div className="build-step-head">
-                <h3 id={`b-step-${s.id}`}>{s.title()}</h3>
+                <h2 id={`b-step-${s.id}`}>{s.title()}</h2>
                 {s.id === fromWorkbenchStep.id && <span className="tag blue">{wb.isNew}</span>}
               </div>
               <ResultSlot.Provider value={s.id === "packs" ? panel : null}>
@@ -520,7 +566,7 @@ export function Build(props: {
         {ins && (
           <section className="card build-step" aria-labelledby="b-step-summary">
             <div className="build-step-head">
-              <h3 id="b-step-summary">{bm.summary}</h3>
+              <h2 id="b-step-summary">{bm.summary}</h2>
             </div>
             {summary.length > 0 && (
               <ul className="build-summary">
@@ -565,27 +611,47 @@ export function Build(props: {
                 <Icon name={freeHere !== null && freeHere < needed ? "warn" : "info"} />
                 <span>
                   {freeHere !== null ? bm.space(size(freeHere), shown(outDir), size(needed)) : bm.needed(size(needed))}
-                  {raw && <> {bm.spaceRaw}</>}
+                  {raw && (
+                    <>
+                      <br />
+                      {bm.spaceRaw}
+                    </>
+                  )}
                 </span>
               </p>
             )}
-            <div className="build-row">
-              <button
-                className="primary"
-                onClick={() => void build()}
-                disabled={!ready}
-                // aria-disabled while busy, so it keeps focus.
-                aria-disabled={submitting || undefined}
-                aria-busy={submitting || undefined}
-              >
-                <Icon name={queue ? "plus" : "bolt"} />
-                {queue ? bm.addToQueue : t.build}
-                {submitting && <Dots />}
-              </button>
-            </div>
           </section>
         )}
       </div>
+      {ins && (
+        <div className="build-bar">
+          <div className="build-bar-text">
+            <span className="build-bar-name" title={outName}>
+              <bdi>{outName}</bdi>
+            </span>
+            {reason ? (
+              <span className="build-bar-why block" title={reason}>
+                <Prose text={reason} />
+              </span>
+            ) : (
+              short && <span className="build-bar-why warn">{bm.space(size(freeHere!), shown(outDir), size(needed!))}</span>
+            )}
+          </div>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => void build()}
+            disabled={!ready}
+            // aria-disabled while busy, so it keeps focus.
+            aria-disabled={submitting || undefined}
+            aria-busy={submitting || undefined}
+          >
+            <Icon name={queue ? "plus" : "bolt"} />
+            {queue ? bm.addToQueue : t.build}
+            {submitting && <Dots />}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

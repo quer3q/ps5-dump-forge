@@ -2,7 +2,7 @@
    dot, colour-coded levels, and the result size in a panel beside the choices. */
 /* The result panel takes the choices' full height and only its content's width. */
 .screen.build .b-split { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 20px; align-items: stretch; }
-.screen.build .b-choices { display: grid; gap: 14px; min-width: 0; }
+.screen.build .b-choices { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
 .screen.build .b-field > .label, .b-scope .b-field > .label { display: block; margin: 0 0 6px; }
 .screen.build .b-chips, .b-scope .b-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .screen.build button.b-chip, .b-scope button.b-chip {
@@ -52,8 +52,8 @@
 }
 /* The gauge: its full height the larger of game now and the build, the fill the build (amber when larger, a tick at now). */
 .screen.build .b-track { flex: none; width: 14px; border-radius: 999px; background: var(--raise); position: relative; overflow: hidden; }
-.screen.build .b-fill { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(var(--accent), #3d6bff); transition: height 0.4s var(--ease-out); }
-.screen.build .b-fill.over { background: linear-gradient(var(--warn), #c98a1c); }
+.screen.build .b-fill { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(var(--accent), var(--focus)); transition: height 0.4s var(--ease-out); }
+.screen.build .b-fill.over { background: linear-gradient(var(--warn), var(--warn-ink)); }
 .screen.build .b-tick { position: absolute; left: 0; right: 0; height: 2px; background: var(--fg); }
 .screen.build .b-col { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 .screen.build .b-result .b-k { font-size: 12px; color: var(--muted); }
@@ -61,10 +61,10 @@
 .screen.build .b-result .b-big { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .screen.build .b-result .tag { margin-top: 6px; }
 /* One column once the choices would get narrow: the open rail takes ~250px of the viewport. */
-@media (max-width: 999px) { html:not(.rail-collapsed) .screen.build .b-split { grid-template-columns: 1fr; } }
-@media (max-width: 760px) { .screen.build .b-split { grid-template-columns: 1fr; } }
+@media (max-width: 999px) { html:not(.rail-collapsed) .screen.build .b-split { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) { .screen.build .b-split { grid-template-columns: minmax(0, 1fr); } }
 .screen.build hr.b-sep { border: 0; border-top: 1px solid var(--line); margin: 18px 0 16px; }
-/* Backport: why the switch is off. */
+/* Why a switch is off, and the chosen format's line. */
 .screen.build .b-why { font-size: 12.5px; margin: 6px 0 0; }
 /* A switch row with a "Recommended" notice at its end (Restore metadata online). */
 .screen.build .field.b-has-rec { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -86,3 +86,31 @@ ul.dlc-rows { list-style: none; margin: 0 0 16px; padding: 0; background: var(--
 .dlc-rows label .mono { font-size: 12px; color: var(--fg-2); overflow-wrap: anywhere; }
 .dlc-rows .dlc-what { flex: 0 0 170px; font-size: 12.5px; color: var(--fg-2); font-variant-numeric: tabular-nums; }
 @media (max-width: 699px) { .dlc-rows .dlc-what { flex-basis: auto; } }
+
+.screen.build .build-step-head h2 { flex: 1 1 auto; min-width: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+/* Empty but mounted (a live region): out of the flex gap. */
+.screen.build .build-queued:empty { position: absolute; }
+/* The sticky build bar; styles.css owns --build-bar-h. */
+.screen.build .build-bar {
+  position: -webkit-sticky; position: sticky; bottom: var(--space-3); z-index: 4; box-sizing: border-box;
+  display: flex; align-items: center; gap: 12px; height: var(--build-bar-h, 64px); padding: 0 16px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow);
+}
+.build-bar-text { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; line-height: 1.3; }
+.build-bar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+/* A file name reads LTR, so it is cut at its end. */
+[dir="rtl"] .build-bar-name { direction: ltr; text-align: right; }
+.build-bar-why { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 12px; overflow-wrap: anywhere; }
+.build-bar-why.block { color: var(--danger-ink); }
+.build-bar-why.warn { color: var(--warn-ink); }
+.screen.build .build-bar > button { flex: none; }
+/* A focused control scrolls clear of the bar. */
+html.build-bar-on .content { scroll-padding-bottom: calc(var(--build-bar-h, 64px) + 24px); }
+@media (max-width: 699px) {
+  /* Above the bottom rail (60px and its two gaps); the floating foot moves above the bar. */
+  .screen.build .build-bar { bottom: calc(60px + var(--space-2) * 2); padding: 0 12px; }
+  html.build-bar-on { scroll-padding-bottom: calc(var(--build-bar-h, 64px) + 100px); }
+  html.build-bar-on .rail-foot { bottom: calc(var(--build-bar-h, 64px) + 84px); }
+}
+/* Inside a sentence: no touch-height box. */
+.build-summary button.link { height: auto; min-height: 0; padding: 0; }

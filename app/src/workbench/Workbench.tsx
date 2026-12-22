@@ -12,7 +12,7 @@ import { Check } from "./Check";
 import { Compare } from "./Compare";
 import { Languages } from "./Languages";
 import { Metadata } from "./Metadata";
-import { MakePatch } from "./MakePatch";
+import { MakePatch, makePatchRefusal } from "./MakePatch";
 import { Patch } from "./Patch";
 import { noteJobs } from "./store";
 import { TOOL, ToolEmpty, ToolHeader, type Game, type ToolId, type ToolProps } from "./parts";
@@ -121,7 +121,7 @@ export function Workbench(props: {
             onUnlock={() => game.source && load(game.source)}
           />
         ) : (
-          <ToolEmpty onPick={pick} text={t.pickTitle} note={t.pickText} />
+          <ToolEmpty onPick={pick} note={t.pickText} />
         )}
         <section className="card tool-primary" aria-labelledby="wb-t-edit">
           <span className="head-icon">
@@ -151,7 +151,10 @@ export function Workbench(props: {
                     <li key={id}>
                       <button type="button" className="tool" {...openTile(id)}>
                         <Icon name={TOOL[id].icon} />
-                        <span className="tool-name">{t.tools[id].name}</span>
+                        <span className="tool-name">
+                          {t.tools[id].name}
+                          {id === "makepatch" && makePatchRefusal(game.source, game.ins) === "notPkg" && <span className="tag">{t.needsPkg}</span>}
+                        </span>
                         <span className="tool-line">{t.tools[id].line}</span>
                         <span className="chev">
                           <Icon name="chevron" />

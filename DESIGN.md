@@ -124,7 +124,7 @@ Each is an ink on its own tint.
 | `--wash` / `--wash-hi` | An explorer row's hover / focus fill |
 | `--orange` | The brand glow's orange (the logo's shadow), never text |
 
-**Format hues.** `.fmt-*` sets `--h` (text), `--h-bg` (tint) and `--h-line`; a light value for each
+**Format hues.** `.fmt-*` sets `--h` (text), `--h-bg` (tint); a light value for each
 follows under `html[data-theme="light"] .fmt-*`. They mark a format wherever it is named as a fact:
 the `.tag.fmt` pills (`FormatPill` in `common.tsx`), a job's format pill and the Kraken level chips (below).
 
@@ -273,8 +273,8 @@ bottom rail. A card has none.
   row summary on the card, controls back to `--raise`. Closed by default; Settings' "Always show
   advanced options" (`advancedOpen` in `forge.ui`) opens every fold.
 - **Empty state** (`.empty`): a flat `--inset` well (no glow: only the game card glows), a round
-  `.empty-icon` (`.bad` for a failure), `.empty-title` at 16px/600 and a muted line; the source's format
-  chips in `.kinds`.
+  `.empty-icon` (`.bad` for a failure) and a muted line, no title where the screen already says it (Build, Transfer, Workbench's hub, Storage,
+  Install; else `.empty-title` at 16px/600); the source's format chips in `.kinds`.
 
 ## App shell: the side rail
 
@@ -290,7 +290,7 @@ replaced the old sticky header and its tab bar. `.content` scrolls on its own; `
 - **Items** (`.rail .rail-item`): 40px, `--radius`, a 20px icon and a `.rail-label`; `--fg-2` until
   hovered (`--surface-2`). Selected (`aria-selected="true"`): `--accent-soft`, `--fg`, 600, its icon in
   `--accent`. A tab's unfinished jobs show as `.count` at the label's end (`--fg` on `--page`; on the
-  selected item `--accent` + `--on-accent`).
+  selected item `--accent` + `--on-accent`). Results not seen yet add a 9px dot after it (`.count.unseen`: `--ok`, `.failed` `--danger`), gone once Queue opens.
 - **Foot** (`.rail-foot`, after a divider): Connect's state as a button that opens Connect
   (`button.rail-item.conn-status`: a `.conn-dot`, green `.on` while a device is online, and the `.tag`
   "Disconnected" or `.tag.green` "N devices"), the GitHub link (`.gh-link`), and in the web build the orange Offline tag and Stop.
@@ -310,14 +310,15 @@ replaced the old sticky header and its tab bar. `.content` scrolls on its own; `
   cards with no numbers (`.build-steps` > `.card.build-step`): Source (`.src-2b`), Target (Packs and
   Format `.b-chips`, the level chips, the result panel, How pack works
   among the opened pack chips), Backport (the Remove backport switch, off with a muted `.b-why` line when it
-  doesn't apply), Options (Restore metadata online with its Recommended notice, Delete the source, the
+  doesn't apply; every disabled switch says why under it, and the chosen format its one line), Options (Restore metadata online with its Recommended notice, Delete the source, the
   Advanced fold with Full verification), Summary. A **From Workbench** step comes first when Languages sent a hand-off (below); Build has
-  no DLC step (a muted `.note-line` before Options links Workbench's DLC packages), and the Summary leads with the last Dump check's problems as warn lines. Settings' "Always show advanced options" shows every chip
-  (no More, no How pack works) and opens every fold. Above the Build button: `ul.build-summary` (the accent's
-  soft fill, no list bullet, one coloured dot per item, `li.warn` and `li.block` in their colours),
-  `.build-space` (free
-  space, `.warn` when short) and `.build-row` with the one `button.primary`. A start that waits shows
-  `.build-queued` with Open Queue.
+  no DLC step (a warn Summary line links Workbench's DLC packages when the DLC are left out, else a muted `.note-line` before Options), and the Summary leads with the last Dump check's problems as warn lines. Settings' "Always show advanced options" shows every chip
+  (no More, no How pack works) and opens every fold. Summary: `ul.build-summary` (the accent's
+  soft fill, no list bullet, one coloured dot per item, `li.warn` and `li.block` in their colours) and
+  `.build-space` (free space, `.warn` when short). The one `button.primary` is in the **build bar** (`.build-bar`, sticky at the
+  bottom while a game is loaded, `--build-bar-h`; above the bottom rail on phones) beside the output name and the
+  first blocking reason or the space warning; `html.build-bar-on` while it shows. Every start says so in
+  `.build-queued` (Building <name>, or Added to the queue) with Open Queue, focused, until the next pick.
 - **Queue** (`Queue.tsx`, `queue.css`): `.queue-head` (the counts, `.queue-counts`, no title; `.queue-actions`, the
   `.queue-filter` chips), then one `.job` tile per job (`--inset`, 12px radius, newest first) in
   `.job-list`. A row: `.job-head` (type and status tags, `.job-name`, actions), the stage bar
@@ -326,8 +327,8 @@ replaced the old sticky header and its tab bar. `.content` scrolls on its own; `
   direction, apart from the explorer's `.crumbs`: `li.done` with a
   green tick, `li.now` bold in the accent, `li.fail` red), the status line (`.job-status`, `.meta`; a
   finished job's `.result-line`), then the error (`.error-box` with `.error-title`), checks and log
-  (`.log-bar`, `pre.log.log-panel`). A peer's mirrored job (`.job.remote`) is greyed at 80% but for its
-  Cancel.
+  (`.log-bar`, `pre.log.log-panel`). A peer's mirrored job (`.job.remote`) has its tags and stage bar
+  greyed, never its text.
 - **Workbench** (`workbench.css`): the hub is the picked game's slot (`.game-chip`: cover thumb, title, chips; Pick) over tool tiles
   (`.tool`: icon, `.tool-name`, `.tool-line`; Edit files first as `.card.tool-primary`, then `.tool-groups` of `.tool-group`s
   Check, Change and Package, each with its label; Check, Compare and Languages carry a `.tag.blue` **New**). A tool replaces the hub: its **tool header** (`ToolHeader`, `.tool-head`: `button.small.back`, the
@@ -338,7 +339,7 @@ replaced the old sticky header and its tab bar. `.content` scrolls on its own; `
   **closing card** (`ClosingCard`: Build's summary card: `SummaryLine`s, an optional space line, a left slot (Edit's Undo and Discard), one
   `button.primary` on the right; when it is off, its reason sits beside it, tied to the button by `aria-describedby`). Build's **From
   Workbench** step uses `.wb-sent`: a globe icon, the languages and files left out, an orange Experimental tag, Change and a red Remove.
-- **Edit** (Edit files): the game card beside the explorer (`.cols.edit`, 1:2 from 1100px). The explorer
+- **Edit** (Edit files): the game card (no Pick: the tool header has it) beside the explorer (`.cols.edit`, 1:2 from 1100px; in one column the explorer first). The explorer
   (`.explorer`, `.explorer-well`, `.xgrid` of `.xrow`s: `.xname`, `.xsize`, `.xact`) marks changes with
   `.tag.xmark`, a drop target with the accent's soft fill (`.xrow.drop`, `.explorer-well.drop`); the
   `.pending-bar` above it carries the count, `.edit-mode` and the uploads' `.upload-line`.
@@ -367,7 +368,7 @@ replaced the old sticky header and its tab bar. `.content` scrolls on its own; `
 - **Dialogs** (`.modal-backdrop` > `.modal`, 440px, `--card` with `--shadow`): one question each, Cancel
   focused for a destructive one; `.modal.help` for How pack works and How to connect; the pairing prompt
   over everything (`.pair-layer`). The update toast (`.update-toast`) sits bottom-right (bottom-left in
-  RTL), full width under 600px.
+  RTL), full width under 600px, above the build bar and the bottom rail; `.shell.has-toast` pads the page's end so it covers nothing there.
 - **Web build**: Stop and the Offline tag in the rail's foot, the quit dialog (`.quit-jobs`), a finished
   job's path shown selected to copy (`.out-box.path-shown`; plain HTTP has no clipboard). The product is
   named "Dump Forge" there.
@@ -415,8 +416,8 @@ warning and danger fills; the brand glow's corner on the hero card. Lowest that 
 
 **Findings under 4.5:1** (not fixed here):
 
-- `.job.remote` (a peer's mirrored job, 80% opacity): `--muted` on `--inset` drops to 3.94 (abyss),
-  3.98 (ember) and 3.94 (moss). The CSS comment's 4.8:1 holds for dark only.
+- `.job.remote` (a peer's mirrored job): its text keeps full opacity (5.84:1 or better, all nine light schemes); only its tags
+  and stage bar are greyed.
 
 Not measured, for the next pass:
 

@@ -33,6 +33,10 @@ const fa: Messages = {
   app: {
     screens: "بخش‌ها",
     active: (n) => `، ${count(n, "کار فعال")}`,
+    failedUnseen: (n) => `، ${count(n, "کار ناموفق")}`,
+    doneUnseen: (n) => `، ${count(n, "کار انجام‌شده")}`,
+    jobDone: (name) => `${iso(name)} انجام شد`,
+    jobFailed: (name) => `${iso(name)} ناموفق بود`,
     edit: "ویرایش",
     workbench: "میز کار",
     storage: "ذخیره‌سازی",
@@ -362,6 +366,10 @@ const fa: Messages = {
     held: "نگه‌داشته‌شده",
     dismiss: "بستن",
     retry: "تلاش مجدد",
+    editRetry: "ویرایش و تلاش مجدد",
+    checkedOk: (files) => `${files} بررسی شد، بدون مشکل`,
+    checkedProblems: (files, n) => `${files} بررسی شد، ${count(n, "مشکل")}`,
+    readOnly: (files) => `${files} خوانده شد، چیزی نوشته نشد`,
     retrying: "در حال شروع",
     stopJob: "توقف کار؟",
     cancel: "لغو",
@@ -456,7 +464,6 @@ const fa: Messages = {
     thisDevice: "این دستگاه",
     otherDevice: "انتقال به پوشهٔ دیگر فقط روی یک دستگاه انجام می‌شود: برای کپی بین دستگاه‌ها از صفحهٔ «انتقال» استفاده کنید.",
     loadingDevices: "در حال بارگذاری دستگاه‌ها",
-    noDevice: "دستگاهی متصل نیست",
     noDeviceHint: `برای مدیریت فایل‌هایش اینجا، یک ${iso("PS5")} یا رایانه را جفت کنید یا یک ${iso("NAS")} اضافه کنید.`,
     openConnect: "باز کردن «اتصال»",
     dropMove: (folder) => `برای انتقال به ${iso(folder)} رها کنید`,
@@ -573,7 +580,6 @@ const fa: Messages = {
     pickButton: "انتخاب",
     pickAny: "پوشهٔ بازی، تصویر یا آرشیو",
     source: "منبع",
-    emptyTitle: "یک پوشهٔ بازی، تصویر یا آرشیو انتخاب کنید",
     accepted: "منابع پذیرفته‌شده",
     unknownTitle: "عنوان ناشناخته",
     unsigned: (n) =>
@@ -964,7 +970,6 @@ const fa: Messages = {
     add: "افزودن بسته‌ها",
     clear: "پاک کردن",
     queued: "بسته‌های آمادهٔ نصب",
-    emptyTitle: "بسته‌ای در صف نیست",
     emptyHint: "روی «نصب» یک بسته در «ذخیره‌سازی» یا «انتقال» بزنید، یا اینجا بسته اضافه کنید.",
     remove: (name) => `حذف ${iso(name)} از فهرست`,
     installN: (n) => `نصب ${count(n, "بسته")}`,
@@ -995,7 +1000,6 @@ const fa: Messages = {
   // workbench/: the hub, the tools' header, empty and closing cards
   workbench: {
     title: "میز کار",
-    pickTitle: "انتخاب بازی",
     pickText: "پوشهٔ بازی یا تصویر. همهٔ ابزارهای اینجا روی آن باز می‌شوند.",
     pickGame: "انتخاب بازی",
     pickFirst: "ابتدا یک بازی انتخاب کنید. این ابزارها روی آن باز می‌شوند.",
@@ -1005,6 +1009,7 @@ const fa: Messages = {
     open: "باز کردن",
     more: "ابزارهای بیشتر",
     isNew: "جدید",
+    needsPkg: `به ${iso(".pkg")} نیاز دارد`,
     summary: "خلاصه",
     groups: { check: "بررسی", change: "تغییر", package: "بسته‌بندی" },
     tools: {
@@ -1432,6 +1437,12 @@ const fa: Messages = {
     addToQueue: "افزودن به صف",
     queued: "به صف افزوده شد",
     openQueue: "باز کردن «صف»",
+    started: (name) => `در حال ساخت ${iso(name)}`,
+    dlcLeftOut: (n) =>
+      localePlural(n, {
+        one: `${num(n)} ${iso("DLC")} در این بسته نیست. آن را جداگانه بسازید.`,
+        other: `${num(n)} ${iso("DLC")} در این بسته نیست. آن‌ها را جداگانه بسازید.`,
+      }),
     space: (free, dir, needed) => (
       <>
         {iso(free)} در <span className="path">{iso(dir)}</span> آزاد است، حدود {iso(needed)} لازم است
@@ -1544,7 +1555,6 @@ const fa: Messages = {
     recommended: "پیشنهادشده",
     stripDlcEmu: `کنار گذاشتن شبیه‌ساز ${iso("DLC")}`,
     stripDlcEmuHint: `${iso("dlc_emu.ini")}، ماژول‌های شبیه‌ساز ${iso("DLC")} در ${iso("fakelib")} و پوشه‌های ${iso("DLC")} را از ساخت کنار می‌گذارد. ${iso("DLC")} را با «بسته‌های ${iso("DLC")}» در «میز کار» بسازید.`,
-    stripDlcEmuSummary: `شبیه‌ساز ${iso("DLC")} و پوشه‌های ${iso("DLC")} از ساخت کنار گذاشته می‌شوند.`,
     resultTitle: "پس از ساخت (تقریبی)",
     resultNow: "بازی اکنون",
     resultCustomRules: "قواعد سفارشی: بدون تخمین",
@@ -1587,7 +1597,6 @@ const fa: Messages = {
     mountedTip: `توسط ${iso("ShadowMount+")} سوار شده است: بازی را متوقف کنید و ${iso("ShadowMount+")} را خاموش کنید تا بتوانید آن را انتخاب کنید`,
     withTitle: "انتقال با",
     loadingDevices: "در حال بارگذاری دستگاه‌ها",
-    noneTitle: "دستگاهی برای انتقال با آن نیست",
     noneHint: `یک ${iso("Dump Forge")} دیگر را جفت کنید یا از «اتصال» یک ${iso("NAS")} اضافه کنید، یا یک دستگاه ذخیره‌شده را فعال کنید.`,
     openConnect: "باز کردن «اتصال»",
     deviceOffline: (device) => `${iso(device)} آفلاین است. فایل‌هایش وقتی برگردد دوباره نمایش داده می‌شوند.`,
