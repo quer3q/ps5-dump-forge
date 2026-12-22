@@ -224,6 +224,9 @@ const en = {
     rebuildText: "A new image is written beside it and replaces it once verified.",
     rebuildNeeds: (need: string, free: string) =>
       `A new image is written beside it (about ${need} free needed, ${free} free) and replaces it once verified.`,
+    keepText: "A new image is written to the output below; the original stays as it is.",
+    keepNeeds: (need: string, free: string) =>
+      `A new image is written to the output below (about ${need} free needed, ${free} free); the original stays as it is.`,
     uploadLater: (n: number) =>
       plural(n, {
         one: `${num(n)} file from this browser is checked once it is uploaded, when you press Apply.`,
@@ -247,6 +250,8 @@ const en = {
     applyRebuild: (name: ReactNode): ReactNode => (
       <>A new image with your changes is written beside {name}, verified, then put in its place. There is no undo once it replaces the image.</>
     ),
+    keepOriginal: "Keep the original",
+    applyKeep: (out: ReactNode, name: ReactNode): ReactNode => <>A new image with your changes is written to {out} and verified. {name} stays exactly as it is.</>,
     closeImage: "If the game is running from this image, close it first.",
     closeFolder: "If the game is running from this folder, close it first.",
     applyRestores: "A previous edit of this image was interrupted: the image is put back as it was first.",
@@ -1356,6 +1361,7 @@ const en = {
     withPacks: (image: string, kind: string) => `${image}, files in ${kind} packs`,
     edited: (what: string) => `${what}, changed in place`,
     rebuilt: (what: string) => `${what}, rebuilt`,
+    rebuiltNew: (what: string) => `${what}, new file`,
     extracted: "Extracted files",
     transferred: "Copied files",
     installed: "Package handed to the PS5's installer",

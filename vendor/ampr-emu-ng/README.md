@@ -1,6 +1,6 @@
-# ampr-emu-ng v0.5.1 (release binary and source)
+# ampr-emu-ng v0.5.4 (release binary and source)
 
-The unmodified v0.5.1 release of ampr-emu-ng, the AMPR emulation runtime (a Rust hard fork of ampr_emu)
+The unmodified v0.5.4 release of ampr-emu-ng, the AMPR emulation runtime (a Rust hard fork of ampr_emu)
 that reads zstd packs (`ampr_zstd.index` + `ampr_zstd-NNN.pak`, format in `docs/zstd.md`) and LZ4 packs
 (`AMPRPAK4`), plus the tag's source archive. It serves fully packed games of either format (everything but
 executables, `sce_sys`, `sce_module`, `fakelib` and `.ini` files: the "pack everything except system files" strategy).
@@ -9,31 +9,35 @@ Forge bundles this one build only; older builds are recognized by their pinned S
 | | |
 |---|---|
 | Upstream | https://github.com/quer3q/ampr-emu-ng |
-| Release | https://github.com/quer3q/ampr-emu-ng/releases/tag/v0.5.1 (tagged 2026-11-23) |
-| Tag | `v0.5.1` (commit `e1789c11bf36c2f4e9b67c5452935c1816674a2c`) |
+| Release | https://github.com/quer3q/ampr-emu-ng/releases/tag/v0.5.4 (tagged 2026-12-17) |
+| Tag | `v0.5.4` (commit `3c06e1d462c067ca23fcb087417cfd33ded32a33`) |
 | Local changes | none: the binary is the release asset byte for byte |
 
 | File here | Upstream asset | Bytes | SHA-256 |
 |---|---|---:|---|
-| `libSceAmpr.sprx` | `libSceAmpr.sprx` (release build) | 706976 | `7ca61afc444f0b44d2f005506dde16cb43e74dae4b1e045323b291b8db1c3d5d` |
-| `SHA256SUMS` | `SHA256SUMS` | 170 | `8d987705fa876a3f2ec9d5ebdc5d2d822a42997dad5c5a4e6508778d9ea6f797` |
-| `VERSION` | `VERSION` (`v0.5.1`, no newline) | 6 | `422b56331f7827e0f68e37702308220f3b6879a2acfff605a6e00bbdd475d271` |
-| `ampr-emu-ng-0.5.1-src.tar.gz` | `git archive --prefix=ampr-emu-ng-0.5.1/ v0.5.1`, gzip | 685475 | `cba0c355f2d66bb902e5f88ae8dccdd2955778f89482037cf347739e69e25f2b` |
+| `libSceAmpr.sprx` | `libSceAmpr.sprx` (release build) | 708272 | `61ad78cf0bcb8baa5f64d356139b501e696818dcf58dcd64828d0b1b2c753e15` |
+| `SHA256SUMS` | `SHA256SUMS` | 170 | `a1a832567e23d7e99fad06da8b3340b4cd2e3c1dd6e270e26b1fe56fcc0cade4` |
+| `VERSION` | `VERSION` (`v0.5.4`, no newline) | 6 | `455c4ec91ff500969a549c5a4dff08b691bd429ace5d73b51282b926458b9f28` |
+| `ampr-emu-ng-0.5.4-src.tar.gz` | GitHub's source archive of `v0.5.4` (top folder `ampr-emu-ng-0.5.4/`), gzip | 696643 | `a7b123592b841c62cdad719652d29d34842e2214531c53f578efd1909e5c6465` |
 
-Release 0.5.1 has no debug build, so none is vendored: the v0.4.1 `libSceAmpr-debug.sprx` was removed
-with the rest of 0.4.1. `SHA256SUMS` still names a `libSceAmpr-debug.sprx` line; check with
+The release's `libSceAmpr-debug.sprx` is not vendored. `SHA256SUMS` still names its line; check with
 `shasum -a 256 -c SHA256SUMS --ignore-missing` in this folder. The release binary carries the strings
-`ampr-emu-ng 0.5.1`, `AMPRZPK1`, `AMPRZDT1`, `AMPRPAK4` and `AMPRDAT3`. The source archive's contents
-match `git archive v0.5.1` of the upstream repository file for file (the gzip bytes may differ).
+`ampr-emu-ng 0.5.4`, `AMPRZPK1`, `AMPRZDT1`, `AMPRPAK4` and `AMPRDAT3`. The source archive's contents
+match `git archive v0.5.4` of the upstream repository file for file (the gzip bytes may differ).
 
-Changes since v0.4.1, the build Forge embedded before (`git log v0.4.1..v0.5.1`, 30 commits): the zstd and
+Changes since v0.4.1 (`git log v0.4.1..v0.5.1`, 30 commits; the build Forge embedded until v0.5.1): the zstd and
 LZ4 pack formats are unchanged (`crates/ampr-format` rewrote its in-memory view; the magics, versions and
 record layouts are the same; the index ledger stays 80 MiB). Behaviour: mmap of a packed file is no longer
 served (the `/data/ampr_cache` disk cache was removed; upstream says no measured game mmaps a packed
 file); a smaller PRX (150.89 MiB) with a decoded cache that grows into the index ledger's idle room;
 runtime threads on pooled stacks; packed POSIX reads on the caller's thread; save-icon, save-mount and
-directory-listing fixes. Dependencies: `zstd-sys` 2.1.3, `lz4_flex` 0.14.2, `crc32fast` 1.5.5,
+directory-listing fixes. Dependencies (of v0.5.1; v0.5.4 changes no pack format): `zstd-sys` 2.1.3, `lz4_flex` 0.14.2, `crc32fast` 1.5.5,
 `iced-x86` 1.22.0.
+
+Changes v0.5.1..v0.5.4 (7 commits): 12 fds held in a title without packs and a game open retried on
+`EMFILE`; the trace names file, offset, length and size of a failed software read; indexed loose files stay
+read-only when `/app0` is read-only; an indexed `/app0` path never answers mtime 0 (it reports 1 s; fixes the
+Ghost of Tsushima black screen as an FPKG).
 
 ## Used by the build
 
@@ -52,7 +56,8 @@ ampr-emu-ng (kept or replaced by the rule above):
 
 | Pin | Build | SHA-256 |
 |---|---|---|
-| `V041_ZSTD_SHA256` | v0.4.1 release (733104 bytes), embedded before v0.5.1 | `9c7c41b3216bc4f877d67e3c2e5c9c8f9ffabdd5065f4f3fe0dd98fa7228386f` |
+| `V051_ZSTD_SHA256` | v0.5.1 release (706976 bytes), embedded before v0.5.4 | `7ca61afc444f0b44d2f005506dde16cb43e74dae4b1e045323b291b8db1c3d5d` |
+| `V041_ZSTD_SHA256` | v0.4.1 release (733104 bytes) | `9c7c41b3216bc4f877d67e3c2e5c9c8f9ffabdd5065f4f3fe0dd98fa7228386f` |
 | `V040_ZSTD_SHA256` | v0.4.0 release (775696 bytes) | `8320eb65c16565f42031b9d88b15a447039f0fd7e5694faf5f1cb84cafdba218` |
 | `V035_ZSTD_SHA256` | v0.3.5 release (751504 bytes) | `998f2029b250d954725f864b57f2eee72aefbfb88054a3f1c3df550d4d6c8261` |
 | `V034_ZSTD_SHA256` | v0.3.4 release (712144 bytes), embedded before v0.4.1 | `7d1bb260f954b755ed687733e52ccfa38c31440a9b88a6fbba5b3b75e08bfa26` |
@@ -69,9 +74,9 @@ Any other build holding the `AMPRZPK1`, `AMPRPAK4` and `AMPRDAT3` magics counts 
 
 ## Corresponding source
 
-`ampr-emu-ng-0.5.1-src.tar.gz` is the `v0.5.1` tag's source archive, kept as the corresponding source of the
+`ampr-emu-ng-0.5.4-src.tar.gz` is the `v0.5.4` tag's source archive, kept as the corresponding source of the
 binary so nothing depends on upstream staying online (by user decision: vendored, never downloaded at
-build or check time). `ps5/build-docker.sh` in it builds `libSceAmpr.sprx` (and a `libSceAmpr-debug.sprx` the release doesn't carry). The exact environment of the
+build or check time). `ps5/build-docker.sh` in it builds `libSceAmpr.sprx` (and a `libSceAmpr-debug.sprx`). The exact environment of the
 release build is not recorded; this is not a claim that the archive reproduces the binary byte for byte.
 
 ## Licenses

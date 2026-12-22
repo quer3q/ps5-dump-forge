@@ -13,6 +13,7 @@ import { checkable, toEdits, type CoreEdit } from "./explorer";
 import { useMessages } from "./i18n";
 import type { Messages } from "./locales/en";
 import { Icon } from "./icons";
+import { GenerateSwitch, OutputField, type Output } from "./target";
 import { joinPath } from "./paths";
 import { readable } from "./peers";
 import { ClosingCard } from "./workbench/parts";
@@ -27,12 +28,12 @@ export function hostPath(src: { path: string }, rel: string | null): string {
   return rel === null ? src.path : rel.split("/").reduce((dir, name) => joinPath(dir, name), src.path);
 }
 
-/** An edit job (`output` and `format` are ignored by core). */
-export function editRequest(source: string, kind: string, edits: CoreEdit[], rebuild: boolean, kraken?: KrakenLevel | null): ConvertRequest {
+/** An edit job (`format` is ignored by core). `output`: the source (replaces it), or a new file for a rebuild. */
+export function editRequest(source: string, kind: string, edits: CoreEdit[], rebuild: boolean, kraken?: KrakenLevel | null, output = source): ConvertRequest {
   return {
     source,
     format: kind as Format,
-    output: source,
+    output,
     compression_threads: null,
     inner: null,
     remove_backport: false,
@@ -64,6 +65,8 @@ export function useEditCheck(
   changes: readonly Pending[],
   nonce: number,
   enabled: boolean,
+  /** Keep the original: the rebuild's new file, so the numbers are its folder's. */
+  keepOut: string | null = null,
 ) {
   const [state, setState] = useState<CheckState | null>(null);
   const seq = useRef(0);
@@ -85,14 +88,14 @@ export function useEditCheck(
         const edits = await toEdits(ins.files, ins.empty_dirs, some, uploaded, async (src, rel) =>
           hostPath(src as { path: string }, rel),
         );
-        const check = edits.length > 0 ? await api.editCheck(editRequest(source, ins.kind, edits, false)) : null;
+        const check = edits.length > 0 ? await api.editCheck(editRequest(source, ins.kind, edits, keepOut !== null, null, keepOut ?? source)) : null;
         if (mine === seq.current) setState({ for: changes, nonce, check, error: null, left, nothing: edits.length === 0 && left === 0 });
       } catch (e) {
         if (mine === seq.current) setState({ for: changes, nonce, check: null, error: errorText(e), left });
       }
     }, 500);
     return () => clearTimeout(timer);
-  }, [source, ins, changes, nonce, enabled]);
+  }, [source, ins, changes, nonce, enabled, keepOut]);
   const current = state !== null && state.for === changes && state.nonce === nonce;
   /** Apply's own check, with the uploads in: the card shows it until the changes change. */
   const settle = (check: EditCheck) => {
@@ -154,6 +157,8 @@ export function ApplyCard(props: {
   /** A .pkg rebuild's Kraken level; null: the device's default. */
   level?: KrakenLevel | null;
   onLevel?: (l: KrakenLevel) => void;
+  /** Keep the original (a rebuild into a new file): the switch and where the file goes. */
+  keep?: { on: boolean; onChange: (on: boolean) => void; out: Output; source: string | null };
   onRetry: () => void;
   disabled?: boolean;
   /** The game's bytes, for the rebuild's time. */
@@ -210,7 +215,9 @@ export function ApplyCard(props: {
     const inPlaceText = need && free ? t.inPlaceNeeds(need, free) : t.inPlaceText;
     const besideNeed = sized(c?.rebuild_needs);
     const besideFree = sized(c?.free_beside);
-    const rebuildText = besideNeed && besideFree ? t.rebuildNeeds(besideNeed, besideFree) : t.rebuildText;
+    const rebuildText = props.keep?.on
+      ? besideNeed && besideFree ? t.keepNeeds(besideNeed, besideFree) : t.keepText
+      : besideNeed && besideFree ? t.rebuildNeeds(besideNeed, besideFree) : t.rebuildText;
     const tag = (hue: string, text: string) => <span className={`tag ${hue}`}>{(done = text)}</span>;
     if (kind === "folder" && m.inPlace) {
       choice = tag("blue", t.changedDirectly);
@@ -270,6 +277,29 @@ export function ApplyCard(props: {
                 <KrakenLevelField value={level} onChange={props.onLevel} />
               </div>
             )}
+            {rebuilding && kind !== "folder" && props.keep && (
+              <div className="edit-apply-detail b-scope">
+                <label className="switch">
+                  <input
+                    type="checkbox"
+                    className="visually-hidden"
+                    checked={props.keep.on}
+                    disabled={props.disabled}
+                    onChange={(e) => props.keep!.onChange(e.target.checked)}
+                  />
+                  <span className="switch-track" aria-hidden="true" />
+                  <span>{t.keepOriginal}</span>
+                </label>
+                {props.keep.on && (
+                  <>
+                    <OutputField out={props.keep.out} source={props.keep.source} prefix="e" />
+                    <div className="field build-generate">
+                      <GenerateSwitch out={props.keep.out} source={props.keep.source} />
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
             {(detail || props.extra) && (
               <div className="edit-apply-detail">
                 {detail}
@@ -310,7 +340,7 @@ export function ApplyCard(props: {
 }
 
 /** "Apply N changes?" (Cancel focused); true: apply. */
-export function confirmApply(o: { n: number; mode: Mode; folder: boolean; name: string; restores: boolean }): Promise<boolean> {
+export function confirmApply(o: { n: number; mode: Mode; folder: boolean; name: string; restores: boolean; keep: string | null }): Promise<boolean> {
   return new Promise((resolve) => {
     let yes = false;
     openOverlay(
@@ -335,6 +365,7 @@ function ApplyDialog(props: {
   folder: boolean;
   name: string;
   restores: boolean;
+  keep: string | null;
   close: () => void;
   onYes: () => void;
 }) {
@@ -349,7 +380,13 @@ function ApplyDialog(props: {
         <h2 id="ap-title">{t.applyTitle(props.n)}</h2>
       </div>
       <div id="ap-text">
-        <p>{props.mode === "rebuild" ? t.applyRebuild(name) : t.applyInPlace(name)}</p>
+        <p>
+          {props.mode === "rebuild" && props.keep !== null
+            ? t.applyKeep(<span className="path">{props.keep}</span>, name)
+            : props.mode === "rebuild"
+              ? t.applyRebuild(name)
+              : t.applyInPlace(name)}
+        </p>
         {props.restores && <p className="muted">{t.applyRestores}</p>}
         <p className="muted">{props.folder ? t.closeFolder : t.closeImage}</p>
       </div>

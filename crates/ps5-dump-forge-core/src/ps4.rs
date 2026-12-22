@@ -13,7 +13,7 @@ use ps5upload_fpkg::source::{self, SourceTree};
 use crate::convert::{Kind, SourceStamp, open_source, preflight_failed};
 use crate::jobs::Ctx;
 use crate::preflight::{self, GameInfo};
-use crate::{ConvertRequest, Format, JobReport};
+use crate::{ConvertRequest, Format, JobReport, KrakenLevel};
 
 pub(crate) const UPDATE_ALONE: &str = "a PS4 update holds only the files it changed: merge it into its game (Workbench's Apply patch, or --patch-base <game>)";
 pub(crate) const PKG_ONLY_GAME: &str =
@@ -263,6 +263,12 @@ pub(crate) fn open_merged(
         "PS4 merge: {} {} -> {}, {} replaced, {} added",
         m.title_id, m.game_version, m.update_version, m.replaced, m.added
     ));
+    if !m.blanked.is_empty() {
+        ctx.log(format!(
+            "PS4 merge: blanked malformed {} in the update's param.sfo",
+            m.blanked.join(", ")
+        ));
+    }
     Ok((Box::new(merged), stamp))
 }
 
@@ -288,6 +294,16 @@ pub(crate) fn refusal(req: &ConvertRequest, kind: Ps4Kind) -> Option<&'static st
         Some(OPTIONS)
     } else {
         None
+    }
+}
+
+/// The zlib level of a PS4 package's image for Build's (Kraken) level chips.
+pub(crate) fn zlib_level(level: KrakenLevel) -> u32 {
+    match level {
+        KrakenLevel::Stored => 0,
+        KrakenLevel::Fast => 1,
+        KrakenLevel::Balanced => 6,
+        KrakenLevel::Smallest => 9,
     }
 }
 
@@ -357,7 +373,10 @@ pub(crate) fn package(
     let written = write::write(
         tree.as_mut(),
         &mut file,
-        &write::Options::default(),
+        &write::Options {
+            zlib_level: zlib_level(req.kraken_level),
+            ..Default::default()
+        },
         // The package stages: writing the image is "compress", hashing it "write".
         &mut |step, done, of| match step {
             write::Step::Write => {
@@ -370,6 +389,12 @@ pub(crate) fn package(
     )
     .map_err(|e| anyhow::anyhow!("writing the PS4 package: {e}"))?;
     ctx.log(format!("PS4 package: {}", written.content_id));
+    if !written.blanked.is_empty() {
+        ctx.log(format!(
+            "PS4 package: blanked malformed {} in param.sfo",
+            written.blanked.join(", ")
+        ));
+    }
     // ponytail: the vendored writer's own `sync_all` and `set_len` have no U4 retries nor SyncEvery; the upgrade is a vendor patch.
     #[cfg(target_os = "freebsd")]
     if matches!(
@@ -634,6 +659,25 @@ mod tests {
             ("gd".into(), "01.01".into())
         );
         assert!(merged.contains_key("sce_sys/param.json"));
+    }
+
+    #[test]
+    fn merge_blanks_a_malformed_addcont_service_id() {
+        let sfo = param_sfo(&[
+            ("CATEGORY", SfoField::Text("gp", 4)),
+            ("SERVICE_ID_ADDCONT_ADD_1", SfoField::Text("\n\n\n", 20)),
+            (
+                "SERVICE_ID_ADDCONT_ADD_2",
+                SfoField::Text("EP0001-CUSA12345_00", 20),
+            ),
+        ])
+        .unwrap();
+        let (out, blanked) = ps5upload_fpkg::ps4_merge::with_category(&sfo, "gd").unwrap();
+        assert_eq!(blanked, ["SERVICE_ID_ADDCONT_ADD_1"]);
+        let p = ps5upload_pkg::sfo_params(&out).unwrap();
+        let t = |k| ps4_pkg::sfo_text(&p, k).unwrap_or_default();
+        assert_eq!(t("SERVICE_ID_ADDCONT_ADD_1"), "");
+        assert_eq!(t("SERVICE_ID_ADDCONT_ADD_2"), "EP0001-CUSA12345_00");
     }
 
     #[test]

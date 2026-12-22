@@ -60,7 +60,6 @@ export const ps4UpdateStep = defineStep<State>({
   available: (c) => c.ins?.ps4_kind === "game" && c.ins.kind === "pkg" && !!c.source && !isNetwork(c.source),
   onSource: () => none,
   Body,
-  // shortcut: the generated output name keeps the game's version, not the update's; rename by hand.
   request: (c, s, req) => (s.update ? { ...req, source: s.update, patch_base: c.source } : req),
   summary: (_c, s) => (s.update && s.info ? [{ text: msg().build.ps4UpdateSummary(s.info.version ?? "") }] : []),
   findings(c, s) {

@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { api, connect, errorText, pick, pickFiles, prettyBytes, serverAddress, web, type ConnectDevice, type ConnectState, type NasDevice, type PairOutgoing, type PairRequest } from "./api";
 import { AddressQr, basename, CardHead, ChooseMenu, Dots, Head, Modal, openOverlay, ViewSwitch } from "./common";
 import { openConnectHelp } from "./ConnectHelp";
-import { getLang, msg, num, useMessages } from "./i18n";
+import { dateTime, msg, num, useMessages } from "./i18n";
 import { Icon } from "./icons";
 import { queueInstall } from "./installQueue";
 import { NAS_PORT, readable, type NasProtocol } from "./peers";
@@ -67,8 +67,7 @@ function deviceIp(fallback: string | null): string | null {
 
 function lastSeen(s: number): string {
   if (!s) return msg().connect.never;
-  const lang = getLang();
-  return new Date(s * 1000).toLocaleString(lang === "ar" ? "ar-u-nu-latn" : lang);
+  return dateTime(s * 1000);
 }
 
 export function ErrorLine({ text, lead }: { text: string; lead?: string }) {

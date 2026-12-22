@@ -53,6 +53,8 @@ pub struct MergeInfo {
     /// Files of the game the update replaces, and files it adds.
     pub replaced: usize,
     pub added: usize,
+    /// The update's malformed `SERVICE_ID_ADDCONT_ADD_n` keys, blanked.
+    pub blanked: Vec<String>,
 }
 
 /// See the module docs.
@@ -88,8 +90,65 @@ fn params_of(tree: &mut dyn SourceTree, what: &str) -> Result<(String, Vec<u8>, 
     Ok((path, bytes, params))
 }
 
-/// `sfo` with its CATEGORY set to `category`, written in place: same layout, same length.
-pub fn with_category(sfo: &[u8], category: &str) -> Result<Vec<u8>> {
+/// Blanks each `SERVICE_ID_ADDCONT_ADD_n` that is neither empty nor `AA9999-AAAA99999_00` (a
+/// console that installed an update with junk there shut down and damaged its storage, issue
+/// #124), in place: same slot, zero-filled, used length 1 as an empty string is. Returns the keys.
+pub fn blank_addcont(sfo: &mut [u8]) -> Vec<String> {
+    let le = |s: &[u8], at: usize, n: usize| {
+        s.get(at..at + n)
+            .map(|b| b.iter().rev().fold(0usize, |a, x| a << 8 | *x as usize))
+    };
+    let shaped = |v: &[u8]| {
+        v.len() == 19
+            && v.iter().enumerate().all(|(i, c)| match i {
+                0 | 1 | 7..=10 => c.is_ascii_uppercase(),
+                2..=5 | 11..=15 => c.is_ascii_digit(),
+                6 => *c == b'-',
+                16 => *c == b'_',
+                _ => *c == b'0',
+            })
+    };
+    let (Some(keys), Some(data), Some(count)) = (le(sfo, 8, 4), le(sfo, 12, 4), le(sfo, 16, 4))
+    else {
+        return Vec::new();
+    };
+    let mut blanked = Vec::new();
+    for i in 0..count.min(4096) {
+        let row = 0x14 + i * 16;
+        let (Some(key_at), Some(max), Some(at)) =
+            (le(sfo, row, 2), le(sfo, row + 8, 4), le(sfo, row + 12, 4))
+        else {
+            break;
+        };
+        let Some(key) = sfo
+            .get(keys + key_at..)
+            .and_then(|k| k.split(|b| *b == 0).next())
+            .filter(|k| k.starts_with(b"SERVICE_ID_ADDCONT_ADD_"))
+            .map(|k| String::from_utf8_lossy(k).into_owned())
+        else {
+            continue;
+        };
+        // Only a utf8 row (0x0204) holds a service id.
+        if sfo.get(row + 2..row + 4) != Some(&[0x04, 0x02][..]) {
+            continue;
+        }
+        let Some(slot) = sfo.get_mut(data + at..data + at + max) else {
+            continue;
+        };
+        let text = slot.split(|b| *b == 0).next().unwrap_or_default();
+        if text.is_empty() || shaped(text) {
+            continue;
+        }
+        slot.fill(0);
+        sfo[row + 4..row + 8].copy_from_slice(&1u32.to_le_bytes());
+        blanked.push(key);
+    }
+    blanked
+}
+
+/// `sfo` with its CATEGORY set to `category`, written in place: same layout, same length, and
+/// its malformed `SERVICE_ID_ADDCONT_ADD_n` blanked (their keys returned).
+pub fn with_category(sfo: &[u8], category: &str) -> Result<(Vec<u8>, Vec<String>)> {
     let bad = || crate::Error::Format("param.sfo has no CATEGORY that can be rewritten".into());
     let le16 = |at: usize| {
         sfo.get(at..at + 2)
@@ -130,7 +189,8 @@ pub fn with_category(sfo: &[u8], category: &str) -> Result<Vec<u8>> {
         out[row + 4..row + 8].copy_from_slice(&(category.len() as u32 + 1).to_le_bytes());
         out[start..start + max].fill(0);
         out[start..start + category.len()].copy_from_slice(category.as_bytes());
-        return Ok(out);
+        let blanked = blank_addcont(&mut out);
+        return Ok((out, blanked));
     }
     Err(bad())
 }
@@ -224,7 +284,7 @@ impl Ps4Merged {
             }
             from.insert(f.path.clone(), (Side::Update, f.path.clone()));
         }
-        let sfo = with_category(&update_sfo, "gd")?;
+        let (sfo, blanked) = with_category(&update_sfo, "gd")?;
         if let Some(f) = files.iter_mut().find(|f| f.path == update_sfo_path) {
             f.size = sfo.len() as u64;
         }
@@ -243,6 +303,7 @@ impl Ps4Merged {
             update_version,
             replaced,
             added,
+            blanked,
         };
         Ok(Self {
             game,
@@ -339,7 +400,7 @@ impl Ps4WholeGame {
                  {category:?}"
             ));
         }
-        let sfo = with_category(&bytes, "gd")?;
+        let sfo = with_category(&bytes, "gd")?.0;
         let mut files = inner.files().to_vec();
         if let Some(f) = files.iter_mut().find(|f| f.path == path) {
             f.size = sfo.len() as u64;

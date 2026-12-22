@@ -60,6 +60,15 @@ pub fn pack_estimate(
     let emit: Box<dyn Fn(crate::Event) + Send + Sync> = Box::new(|_| {});
     let ctx = Ctx::new(0, &emit, &cancel);
     let mut tree = open(source, kind, password, unpack, &ctx)?;
+    // A PS4 game's package is zlib, at the level its Kraken chip maps to.
+    let enc = match enc {
+        Encoder::Kraken(_) if crate::ps4::kind(source, tree.as_mut()).is_some() => {
+            use crate::KrakenLevel::*;
+            let chip = [Stored, Fast, Balanced, Smallest][usize::from(level)];
+            Encoder::Zlib(crate::ps4::zlib_level(chip))
+        }
+        enc => enc,
+    };
     let files = tree.files().to_vec();
     let packed: Vec<SourceFile> = (files.iter())
         .filter(|f| f.size > 0 && enc.packs(&f.path, f.size))

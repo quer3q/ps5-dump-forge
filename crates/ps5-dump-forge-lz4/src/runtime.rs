@@ -1,4 +1,4 @@
-//! The embedded AMPR runtime (ampr-emu-ng v0.5.1) and recognition of a game's runtime by SHA-256,
+//! The embedded AMPR runtime (ampr-emu-ng v0.5.4) and recognition of a game's runtime by SHA-256,
 //! or for ampr-emu-ng by its magics.
 
 use std::sync::OnceLock;
@@ -17,7 +17,7 @@ fn unpacked(cell: &'static OnceLock<Vec<u8>>, packed: &[u8], len: usize) -> &'st
     })
 }
 
-/// ampr-emu-ng v0.5.1's `libSceAmpr.sprx`, byte for byte: reads zstd and LZ4 packs.
+/// ampr-emu-ng v0.5.4's `libSceAmpr.sprx`, byte for byte: reads zstd and LZ4 packs.
 pub fn zstd() -> &'static [u8] {
     static CELL: OnceLock<Vec<u8>> = OnceLock::new();
     unpacked(&CELL, ZSTD_PACKED, ZSTD_LEN)
@@ -26,17 +26,18 @@ pub fn zstd() -> &'static [u8] {
 /// The last drakmor ampr_emu release Forge bundled (no longer shipped; still reported).
 pub const VERSION: &str = "0.4.2.1";
 /// The version the bundled ampr-emu-ng ([`zstd()`]) names itself with (pinned by a test).
-pub const NG_VERSION: &str = "0.5.1";
+pub const NG_VERSION: &str = "0.5.4";
 /// drakmor's ampr_emu 0.4.2.1 release build Forge once installed (`RuntimeKind::ForgeRelease`).
 const RELEASE_SHA256: &str = "69e6c4d5e4f5fb83c9e01815db5861c4c75734acbf4595cafa50d4c218116d1a";
 /// The tracing runtime (`test-debug-pack`) Forge once installed: recognized so a conversion
 /// replaces it.
 const TRACE_SHA256: &str = "b44a986f2fa9903e74a34cbbd4681e899cd99196613652cd073ed11f2ca947c2";
-/// [`zstd()`]: the ampr-emu-ng v0.5.1 release's `libSceAmpr.sprx`
+/// [`zstd()`]: the ampr-emu-ng v0.5.4 release's `libSceAmpr.sprx`
 /// (`vendor/ampr-emu-ng/SHA256SUMS`).
-const ZSTD_SHA256: &str = "7ca61afc444f0b44d2f005506dde16cb43e74dae4b1e045323b291b8db1c3d5d";
+const ZSTD_SHA256: &str = "61ad78cf0bcb8baa5f64d356139b501e696818dcf58dcd64828d0b1b2c753e15";
 // Older ampr-emu-ng builds, recognized by hash: releases by version, PREVIOUS = v0.1.0, NG_6972875
 // = a local build before v0.3.0, OLD = the local build before v0.1.0.
+const V051_ZSTD_SHA256: &str = "7ca61afc444f0b44d2f005506dde16cb43e74dae4b1e045323b291b8db1c3d5d";
 const V041_ZSTD_SHA256: &str = "9c7c41b3216bc4f877d67e3c2e5c9c8f9ffabdd5065f4f3fe0dd98fa7228386f";
 const V040_ZSTD_SHA256: &str = "8320eb65c16565f42031b9d88b15a447039f0fd7e5694faf5f1cb84cafdba218";
 const V035_ZSTD_SHA256: &str = "998f2029b250d954725f864b57f2eee72aefbfb88054a3f1c3df550d4d6c8261";
@@ -86,11 +87,10 @@ fn by_hash(hash: &str, bytes: &[u8]) -> RuntimeKind {
     match hash {
         RELEASE_SHA256 => RuntimeKind::ForgeRelease,
         TRACE_SHA256 => RuntimeKind::ForgeTrace,
-        ZSTD_SHA256 | V041_ZSTD_SHA256 | V040_ZSTD_SHA256 | V035_ZSTD_SHA256 | V034_ZSTD_SHA256
-        | V033_ZSTD_SHA256 | V032_ZSTD_SHA256 | V031_ZSTD_SHA256 | V030_ZSTD_SHA256
-        | NG_6972875_SHA256 | V020_ZSTD_SHA256 | PREVIOUS_ZSTD_SHA256 | OLD_ZSTD_SHA256 => {
-            RuntimeKind::Zstd
-        }
+        ZSTD_SHA256 | V051_ZSTD_SHA256 | V041_ZSTD_SHA256 | V040_ZSTD_SHA256 | V035_ZSTD_SHA256
+        | V034_ZSTD_SHA256 | V033_ZSTD_SHA256 | V032_ZSTD_SHA256 | V031_ZSTD_SHA256
+        | V030_ZSTD_SHA256 | NG_6972875_SHA256 | V020_ZSTD_SHA256 | PREVIOUS_ZSTD_SHA256
+        | OLD_ZSTD_SHA256 => RuntimeKind::Zstd,
         _ if reads_zstd(bytes) => RuntimeKind::Zstd,
         _ => RuntimeKind::Other,
     }
@@ -175,7 +175,7 @@ mod tests {
     fn pinned_sizes_and_hashes() {
         assert_eq!(RELEASE_SHA256.len(), 64);
         assert_eq!(TRACE_SHA256.len(), 64);
-        assert_eq!(zstd().len(), 706976);
+        assert_eq!(zstd().len(), 708272);
         assert_eq!(sha256_hex(zstd()), ZSTD_SHA256);
         assert_eq!(OLD_ZSTD_SHA256.len(), 64);
         assert!(
@@ -196,6 +196,7 @@ mod tests {
         // The old local ampr-emu-ng build (no longer in the repo) is known by its hash alone.
         assert_eq!(by_hash(OLD_ZSTD_SHA256, b"x"), RuntimeKind::Zstd);
         assert_eq!(by_hash(PREVIOUS_ZSTD_SHA256, b"x"), RuntimeKind::Zstd);
+        assert_eq!(by_hash(V051_ZSTD_SHA256, b"x"), RuntimeKind::Zstd);
         assert_eq!(by_hash(V041_ZSTD_SHA256, b"x"), RuntimeKind::Zstd);
         assert_eq!(by_hash(V040_ZSTD_SHA256, b"x"), RuntimeKind::Zstd);
         assert_eq!(by_hash(V035_ZSTD_SHA256, b"x"), RuntimeKind::Zstd);

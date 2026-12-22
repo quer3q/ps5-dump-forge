@@ -211,6 +211,9 @@ const ko: Messages = {
     rebuildText: "새 이미지를 옆에 기록하고, 검증이 끝나면 원래 이미지를 대체합니다.",
     rebuildNeeds: (need, free) =>
       `새 이미지를 옆에 기록하고(여유 공간 약 ${need} 필요, 현재 ${free}), 검증이 끝나면 원래 이미지를 대체합니다.`,
+    keepText: "새 이미지를 아래 출력 위치에 기록합니다. 원래 이미지는 그대로 남습니다.",
+    keepNeeds: (need, free) =>
+      `새 이미지를 아래 출력 위치에 기록합니다(여유 공간 약 ${need} 필요, 현재 ${free}). 원래 이미지는 그대로 남습니다.`,
     uploadLater: (n) => `이 브라우저의 파일 ${num(n)}개는 ‘적용’을 누른 뒤 업로드가 끝나면 확인합니다.`,
     decidedOnApply: (n) =>
       n === 1
@@ -228,6 +231,8 @@ const ko: Messages = {
     applyRebuild: (name) => (
       <>변경 사항을 반영한 새 이미지를 {name} 옆에 기록하고 검증한 뒤 그 자리에 놓습니다. 이미지가 대체되면 되돌릴 수 없습니다.</>
     ),
+    keepOriginal: "원본 유지",
+    applyKeep: (out, name) => <>변경 사항이 반영된 새 이미지를 {out}에 쓰고 검증합니다. {name}은(는) 그대로 유지됩니다.</>,
     closeImage: "게임이 이 이미지에서 실행 중이면 먼저 종료하세요.",
     closeFolder: "게임이 이 폴더에서 실행 중이면 먼저 종료하세요.",
     applyRestores: "이 이미지의 이전 편집이 중단되었습니다. 먼저 이미지를 원래 상태로 되돌립니다.",
@@ -1303,6 +1308,7 @@ const ko: Messages = {
     withPacks: (image: string, kind: string) => `${image}, 파일은 ${kind} 팩에 담김`,
     edited: (what: string) => `${what}, 제자리에서 변경됨`,
     rebuilt: (what: string) => `${what}, 다시 빌드됨`,
+    rebuiltNew: (what: string) => `${what}, 새 파일`,
     extracted: "추출한 파일",
     transferred: "복사한 파일",
     installed: "패키지를 PS5 설치 프로그램에 넘김",

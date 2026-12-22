@@ -1103,8 +1103,8 @@ pub(crate) fn build(
     ctx.check()?;
 
     ctx.progress("preflight", 0, 1);
-    // A rebuild's output is the source itself; its `.part` goes beside it.
-    let in_place = rebuild;
+    // A rebuild's output is the source itself (its `.part` beside it), unless the request names another file.
+    let in_place = rebuild && !crate::edit_job::elsewhere(req);
     //
     let remote_out = !in_place && crate::remote::is_remote(&req.output);
     // An fpkg's in-place spool and LZ4 volume headers rewrite what they wrote: an FTP output must take `REST` + `STOR`.
@@ -1206,7 +1206,7 @@ pub(crate) fn build(
     findings.extend(prepared.findings);
     let mut source = prepared.tree;
     let mut pack = prepared.pack;
-    if rebuild {
+    if in_place {
         ctx.log(format!(
             "rebuild: writing an edited copy beside {} (about the image's size of free space); \
              it replaces the source only once it verifies",

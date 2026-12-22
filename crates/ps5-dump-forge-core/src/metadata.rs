@@ -796,6 +796,11 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
             false => req.edits.clone(),
         },
         edit_rebuild: req.edit_rebuild || kind.is_some_and(rebuilds),
+        // An unreserved output is never written.
+        output: match req.edit_rebuild {
+            true => req.output.clone(),
+            false => req.source.clone(),
+        },
         ..req.clone()
     };
     let mut stages = STAGES.to_vec();

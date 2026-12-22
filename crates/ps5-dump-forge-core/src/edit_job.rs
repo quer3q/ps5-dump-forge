@@ -50,6 +50,12 @@ const JOURNAL_MARGIN: u64 = 1 << 20;
 /// What the request asks for that an edit doesn't take.
 pub(crate) fn request_findings(req: &ConvertRequest) -> Vec<String> {
     let mut findings = Vec::new();
+    if elsewhere(req) && crate::remote::is_remote(&req.output) {
+        findings.push("a rebuild is written on this device, not on a NAS or a paired one".into());
+    }
+    if elsewhere(req) && Kind::of(&req.source).is_ok_and(|k| k == Kind::Folder) {
+        findings.push("a folder is changed directly: an output needs an image".into());
+    }
     if crate::net::is_network(&req.source) {
         findings.push(
             "a game on a NAS or another device can be browsed but not edited; convert it first"
@@ -117,6 +123,12 @@ fn format_of(kind: Kind) -> Format {
         Kind::Pkg => Format::Pkg,
         other => unreachable!("{other:?} is not an image"),
     }
+}
+
+/// Whether a rebuild names an output other than the source (a rebuild into a new file, the source kept);
+/// compared as written, so another spelling of the source is an output that exists and is refused.
+pub(crate) fn elsewhere(req: &ConvertRequest) -> bool {
+    req.edit_rebuild && !req.output.as_os_str().is_empty() && req.output != req.source
 }
 
 /// The source image's own format when the request is an `edit_rebuild` (`None`: in place, a
@@ -507,8 +519,12 @@ fn check_rebuild(
         Ok(folded) => folded,
         Err(findings) => return Ok(Err(findings)),
     };
-    let at = preflight::output_path(&image)?;
+    let keep = elsewhere(req);
+    let at = preflight::output_path(if keep { &req.output } else { &image })?;
     let dir = at.parent().expect("output_path gives a parent");
+    if keep {
+        findings.extend(preflight::output(&image, &at, format_of(kind)));
+    }
     // A PS4 `.pkg` is rebuilt by the PS4 writer: its own checks and size.
     let ps4 = match kind == Kind::Pkg && crate::ps4::is_ps4_pkg(&image) {
         true => Some(crate::ps4::kind(&image, tree.as_mut()).ok_or_else(|| {

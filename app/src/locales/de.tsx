@@ -222,6 +222,9 @@ const de: Messages = {
     rebuildText: "Daneben wird ein neues Image geschrieben, das es nach der Prüfung ersetzt.",
     rebuildNeeds: (need: string, free: string) =>
       `Daneben wird ein neues Image geschrieben (etwa ${need} freier Platz nötig, ${free} frei), das es nach der Prüfung ersetzt.`,
+    keepText: "Ein neues Image wird in die Ausgabe unten geschrieben; das Original bleibt unverändert.",
+    keepNeeds: (need: string, free: string) =>
+      `Ein neues Image wird in die Ausgabe unten geschrieben (etwa ${need} freier Platz nötig, ${free} frei); das Original bleibt unverändert.`,
     uploadLater: (n: number) =>
       plural(n, {
         one: `${num(n)} Datei aus diesem Browser wird hochgeladen, wenn Sie auf „Anwenden“ klicken, und dann geprüft.`,
@@ -245,6 +248,8 @@ const de: Messages = {
     applyRebuild: (name) => (
       <>Neben {name} wird ein neues Image mit Ihren Änderungen geschrieben, geprüft und dann an seine Stelle gesetzt. Sobald es das Image ersetzt hat, lässt sich nichts rückgängig machen.</>
     ),
+    keepOriginal: "Original behalten",
+    applyKeep: (out, name) => <>Ein neues Image mit Ihren Änderungen wird nach {out} geschrieben und geprüft. {name} bleibt unverändert.</>,
     closeImage: "Läuft das Spiel aus diesem Image, schließen Sie es zuerst.",
     closeFolder: "Läuft das Spiel aus diesem Ordner, schließen Sie es zuerst.",
     applyRestores: "Eine frühere Bearbeitung dieses Images wurde unterbrochen: Das Image wird zuerst wiederhergestellt, wie es war.",
@@ -1340,6 +1345,7 @@ const de: Messages = {
     withPacks: (image: string, kind: string) => `${image}, Dateien in ${kind}-Paketen`,
     edited: (what: string) => `${what}, direkt geändert`,
     rebuilt: (what: string) => `${what}, neu erstellt`,
+    rebuiltNew: (what: string) => `${what}, neue Datei`,
     extracted: "Extrahierte Dateien",
     transferred: "Kopierte Dateien",
     installed: "Paket an den Installer der PS5 übergeben",

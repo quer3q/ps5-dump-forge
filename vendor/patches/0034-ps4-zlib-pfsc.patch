@@ -1,0 +1,633 @@
+diff --git a/ps5upload-fpkg/examples/ps4_pkg_build.rs b/ps5upload-fpkg/examples/ps4_pkg_build.rs
+index 825167b..80d2f83 100644
+--- a/ps5upload-fpkg/examples/ps4_pkg_build.rs
++++ b/ps5upload-fpkg/examples/ps4_pkg_build.rs
+@@ -28,7 +28,10 @@ fn main() {
+     let written = match write(
+         tree.as_mut(),
+         &mut out,
+-        &Options { time },
++        &Options {
++            time,
++            ..Default::default()
++        },
+         &mut |_, _, _| {},
+         &cancel,
+     ) {
+diff --git a/ps5upload-fpkg/src/ps4_app_pkg.rs b/ps5upload-fpkg/src/ps4_app_pkg.rs
+index 3f90f39..27d2e7d 100644
+--- a/ps5upload-fpkg/src/ps4_app_pkg.rs
++++ b/ps5upload-fpkg/src/ps4_app_pkg.rs
+@@ -131,7 +131,10 @@ pub fn build(folder: &Path, out: &Path, time: Option<i64>) -> Result<(Written, P
+         let written = ps4_pkg_write::write(
+             tree.as_mut(),
+             &mut file,
+-            &ps4_pkg_write::Options { time },
++            &ps4_pkg_write::Options {
++                time,
++                ..Default::default()
++            },
+             &mut |_, _, _| {},
+             &cancel,
+         )?;
+diff --git a/ps5upload-fpkg/src/ps4_pkg_write.rs b/ps5upload-fpkg/src/ps4_pkg_write.rs
+index 04bdc9b..45bd692 100644
+--- a/ps5upload-fpkg/src/ps4_pkg_write.rs
++++ b/ps5upload-fpkg/src/ps4_pkg_write.rs
+@@ -15,8 +15,9 @@
+ //!   directly in `sce_sys` that has an entry name (`icon0.png`, `pic1.png`, `nptitle.dat`...);
+ //! - from the next 512 KiB on, an outer PFS of 64 KiB blocks, signed and encrypted (AES-XTS per
+ //!   4 KiB sector) with keys from the content ID and the all-zero passcode, its seed all zeros;
+-//! - its one file, `pfs_image.dat`: a version-6 PFSC whose blocks are stored, around an
+-//!   unsigned PFS of every other file of the game (a `keystone` made when it has none).
++//! - its one file, `pfs_image.dat`: a version-6 PFSC whose blocks are stored (or zlib where that
++//!   saves 5%, [`Options::zlib_level`]), around an unsigned PFS of every other file of the game
++//!   (a `keystone` made when it has none).
+ //!
+ //! Differences from LibOrbisPkg, each where its bytes would be wrong: a directory whose entries
+ //! spill into another block (LibOrbisPkg moves an entry that would end in a block's last 280
+@@ -34,6 +35,8 @@
+ //! and written in place; what stays in memory grows with the number of files and blocks (36
+ //! bytes of signature per 64 KiB), never with the game's size. Each file's SHA-256 is taken on
+ //! the way, so [`read_back`] can compare the finished package with what went in.
++//! Compressed, the blocks are first written past where the data will start, then copied down
++//! signed and encrypted once the image's size is known: the file never outgrows a stored one.
+ 
+ use std::cmp::Ordering;
+ use std::collections::{BTreeMap, HashMap};
+@@ -1541,6 +1544,8 @@ struct InnerImage<'a> {
+     extents: Vec<(u64, usize)>,
+     tree: &'a mut dyn SourceTree,
+     hashes: Hashes,
++    /// Where [`compress`] wrote its blocks, and their length.
++    stash: Option<(u64, u64)>,
+ }
+ 
+ impl InnerImage<'_> {
+@@ -1617,6 +1622,8 @@ pub struct Options {
+     /// Every time stamp in the image, Unix seconds; and, when `param.sfo` has no creation date,
+     /// that date. Default: `param.sfo`'s creation date and time, else now.
+     pub time: Option<i64>,
++    /// zlib level of `pfs_image.dat`'s 64 KiB blocks, 0..=9; 0 stores every block.
++    pub zlib_level: u32,
+ }
+ 
+ /// What [`write`] made.
+@@ -2197,56 +2204,18 @@ pub fn write(
+         },
+     )?;
+     let inner_size = inner.size();
+-    let pfsc = pfsc_header(inner_size);
+-    let pfsc_size = pfsc.len() as u64 + inner_size;
+-    let mut outer_tree = FsTree::new();
+-    outer_tree.add_file(FsFile {
+-        name: "pfs_image.dat".into(),
+-        parent: 0,
+-        size: pfsc_size,
+-        csize: inner_size,
+-        compress: true,
+-        payload: Payload::Inner,
+-    });
+-    let outer = Pfs::plan(
+-        outer_tree,
+-        PfsProps {
+-            sign: true,
+-            encrypt: true,
+-            min_blocks: 0,
+-            time,
+-            ekpfs,
+-            seed: [0; 16],
+-        },
+-    )?;
+-    let pfs_size = outer.size();
+-
+-    // param.sfo as the package stores it.
+-    let first_package_size = 0x80000 + pfs_size; // what BuildPkg has at this point
+-    let tool_info = format!(
+-        "c_date={c_date}{},img0_l0_size={},img0_l1_size=0,img0_sc_ksize=512,img0_pc_ksize=832",
+-        if c_time.is_empty() {
+-            String::new()
+-        } else {
+-            format!(",c_time={c_time}")
++    let mut pfsc = pfsc_header(inner_size);
++    let mut image = InnerImage {
++        pfs: &inner,
++        meta: inner.metadata(),
++        extents: inner.extents(),
++        tree,
++        hashes: Hashes {
++            done: HashMap::new(),
++            open: None,
+         },
+-        first_package_size.div_ceil(1 << 20)
+-    );
+-    sfo.set(SfoEntry {
+-        key: "PUBTOOLINFO".into(),
+-        format: SFO_UTF8,
+-        text: tool_info.into_bytes(),
+-        number: 0,
+-        max_length: 0x200,
+-    });
+-    sfo.set(SfoEntry {
+-        key: "PUBTOOLVER".into(),
+-        format: SFO_INTEGER,
+-        text: Vec::new(),
+-        number: 0x0289_0000,
+-        max_length: 4,
+-    });
+-    let sfo_out = sfo.write();
++        stash: None,
++    };
+ 
+     // The entries, in body order.
+     const K_KEYS: usize = 0;
+@@ -2257,6 +2226,7 @@ pub fn write(
+     const K_NAMES: usize = 5;
+     const K_CHUNK_DAT: usize = 6;
+     const K_CHUNK_SHA: usize = 7;
++    const K_SFO: usize = 11;
+     let mut entries = vec![
+         Entry::new(0x10, None, entry_keys(&content_id, passcode)),
+         Entry::new(0x20, None, mt_wrap(&keys::PS4_FAKE_MODULUS, &ekpfs)),
+@@ -2273,7 +2243,7 @@ pub fn write(
+         ),
+         Entry::new(0x400, None, licence),
+         Entry::new(0x401, None, licence_info),
+-        Entry::new(0x1000, Some("param.sfo"), sfo_out.clone()),
++        Entry::new(0x1000, Some("param.sfo"), Vec::new()),
+         Entry::new(0x409, None, vec![0u8; 0x2000]),
+     ];
+     for (id, name, data) in file_entries {
+@@ -2309,103 +2279,188 @@ pub fn write(
+     }
+     entries[K_NAMES].data = names;
+ 
+-    // Offsets and sizes (BuildPkg's second pass). LibOrbisPkg reserves the PlayGo chunk
+-    // digests' room from an estimate made before the entries are laid out and gives up when the
+-    // package outgrows it; there, and only there, the room needed is reserved (Alembic's fix).
++    // Stored: one pass. zlib: laid out first for every block stored (the most it takes), the
++    // blocks compressed into where stored data would start; then for their real size, which only
++    // moves the data down, and `write_outer` reads ahead of what it writes.
++    let mut pfsc_size = pfsc.len() as u64 + inner_size;
+     let mut header = Header {
+         content_id: content_id.clone(),
+         ..Header::default()
+     };
+-    let mut chunk_room = 0u64;
+-    loop {
+-        let mut offset = BODY_OFFSET;
+-        for i in 0..count {
+-            let (f1, f2) = match entries[i].id {
+-                0x1 => (0x4000_0000, 0),
+-                0x10 => (0x6000_0000, 0),
+-                0x20 => (0xE000_0000, 3 << 12),
+-                0x80 => (0x6000_0000, 0),
+-                0x100 => (0x6000_0000, 0),
+-                0x200 => (0x4000_0000, 0),
+-                0x400 => (0x8000_0000, 3 << 12),
+-                0x401 => (0x8000_0000, 2 << 12),
+-                _ => (0, 0),
+-            };
+-            entries[i].flags1 = f1;
+-            entries[i].flags2 = f2;
+-            entries[i].offset = offset as u32;
+-            let size = if i == K_METAS {
+-                (count * 32) as u64
+-            } else if i == K_CHUNK_SHA {
+-                // Estimated from the entries so far (metas: one per entry up to this one).
+-                let sum: u64 = (0..count)
+-                    .map(|j| {
+-                        let length = if j == K_METAS {
+-                            (i as u64 + 1) * 32
+-                        } else if j == K_CHUNK_SHA {
+-                            0
+-                        } else {
+-                            entries[j].data.len() as u64
+-                        };
+-                        align(length, 16)
+-                    })
+-                    .sum();
+-                let mut estimate = align(BODY_OFFSET + sum, 0x80000) + pfs_size;
+-                estimate += (estimate + 16) / BS * 4;
+-                if chunk_room != 0 {
+-                    chunk_room
++    let mut sfo_out;
++    let outer = loop {
++        let mut outer_tree = FsTree::new();
++        outer_tree.add_file(FsFile {
++            name: "pfs_image.dat".into(),
++            parent: 0,
++            size: pfsc_size,
++            csize: inner_size,
++            compress: true,
++            payload: Payload::Inner,
++        });
++        let outer = Pfs::plan(
++            outer_tree,
++            PfsProps {
++                sign: true,
++                encrypt: true,
++                min_blocks: 0,
++                time,
++                ekpfs,
++                seed: [0; 16],
++            },
++        )?;
++        let pfs_size = outer.size();
++
++        // param.sfo as the package stores it.
++        let first_package_size = 0x80000 + pfs_size; // what BuildPkg has at this point
++        let tool_info = format!(
++            "c_date={c_date}{},img0_l0_size={},img0_l1_size=0,img0_sc_ksize=512,img0_pc_ksize=832",
++            if c_time.is_empty() {
++                String::new()
++            } else {
++                format!(",c_time={c_time}")
++            },
++            first_package_size.div_ceil(1 << 20)
++        );
++        sfo.set(SfoEntry {
++            key: "PUBTOOLINFO".into(),
++            format: SFO_UTF8,
++            text: tool_info.into_bytes(),
++            number: 0,
++            max_length: 0x200,
++        });
++        sfo.set(SfoEntry {
++            key: "PUBTOOLVER".into(),
++            format: SFO_INTEGER,
++            text: Vec::new(),
++            number: 0x0289_0000,
++            max_length: 4,
++        });
++        sfo_out = sfo.write();
++        entries[K_SFO].data = sfo_out.clone();
++
++        // Offsets and sizes (BuildPkg's second pass). LibOrbisPkg reserves the PlayGo chunk
++        // digests' room from an estimate made before the entries are laid out and gives up when the
++        // package outgrows it; there, and only there, the room needed is reserved (Alembic's fix).
++        let mut chunk_room = 0u64;
++        loop {
++            let mut offset = BODY_OFFSET;
++            for i in 0..count {
++                let (f1, f2) = match entries[i].id {
++                    0x1 => (0x4000_0000, 0),
++                    0x10 => (0x6000_0000, 0),
++                    0x20 => (0xE000_0000, 3 << 12),
++                    0x80 => (0x6000_0000, 0),
++                    0x100 => (0x6000_0000, 0),
++                    0x200 => (0x4000_0000, 0),
++                    0x400 => (0x8000_0000, 3 << 12),
++                    0x401 => (0x8000_0000, 2 << 12),
++                    _ => (0, 0),
++                };
++                entries[i].flags1 = f1;
++                entries[i].flags2 = f2;
++                entries[i].offset = offset as u32;
++                let size = if i == K_METAS {
++                    (count * 32) as u64
++                } else if i == K_CHUNK_SHA {
++                    // Estimated from the entries so far (metas: one per entry up to this one).
++                    let sum: u64 = (0..count)
++                        .map(|j| {
++                            let length = if j == K_METAS {
++                                (i as u64 + 1) * 32
++                            } else if j == K_CHUNK_SHA {
++                                0
++                            } else {
++                                entries[j].data.len() as u64
++                            };
++                            align(length, 16)
++                        })
++                        .sum();
++                    let mut estimate = align(BODY_OFFSET + sum, 0x80000) + pfs_size;
++                    estimate += (estimate + 16) / BS * 4;
++                    if chunk_room != 0 {
++                        chunk_room
++                    } else {
++                        estimate / BS * 4
++                    }
+                 } else {
+-                    estimate / BS * 4
++                    entries[i].data.len() as u64
++                };
++                entries[i].size = size as u32;
++                offset = align(offset + size, 16);
++            }
++            let body = offset - BODY_OFFSET;
++            header.entry_count = count as u32;
++            header.body_size = align(BODY_OFFSET + body, 0x80000) - BODY_OFFSET;
++            header.main_ent_data_size = (2048 + 256 + 0x180 + count * 32 + count * 32) as u32;
++            header.pfs_offset = BODY_OFFSET + header.body_size;
++            header.pfs_size = pfs_size;
++            header.package_size = header.body_size + BODY_OFFSET + pfs_size;
++            let chunk_sha = 4 * (header.package_size / BS);
++            if chunk_sha > u64::from(entries[K_CHUNK_SHA].size) {
++                if chunk_room >= chunk_sha {
++                    return format_err("the PlayGo chunk digests do not fit");
+                 }
+-            } else {
+-                entries[i].data.len() as u64
+-            };
+-            entries[i].size = size as u32;
+-            offset = align(offset + size, 16);
+-        }
+-        let body = offset - BODY_OFFSET;
+-        header.entry_count = count as u32;
+-        header.body_size = align(BODY_OFFSET + body, 0x80000) - BODY_OFFSET;
+-        header.main_ent_data_size = (2048 + 256 + 0x180 + count * 32 + count * 32) as u32;
+-        header.pfs_offset = BODY_OFFSET + header.body_size;
+-        header.pfs_size = pfs_size;
+-        header.package_size = header.body_size + BODY_OFFSET + pfs_size;
+-        let chunk_sha = 4 * (header.package_size / BS);
+-        if chunk_sha > u64::from(entries[K_CHUNK_SHA].size) {
+-            if chunk_room >= chunk_sha {
+-                return format_err("the PlayGo chunk digests do not fit");
++                chunk_room = chunk_sha;
++                continue;
+             }
+-            chunk_room = chunk_sha;
+-            continue;
++            entries[K_CHUNK_SHA].size = chunk_sha as u32;
++            entries[K_CHUNK_SHA].data = vec![0u8; chunk_sha as usize];
++            entries[K_CHUNK_DAT].data = chunk_dat(&content_id, header.package_size, inner_size);
++            header.promote_size = (header.body_size + BODY_OFFSET) as u32;
++            break;
+         }
+-        entries[K_CHUNK_SHA].size = chunk_sha as u32;
+-        entries[K_CHUNK_SHA].data = vec![0u8; chunk_sha as usize];
+-        entries[K_CHUNK_DAT].data = chunk_dat(&content_id, header.package_size, inner_size);
+-        header.promote_size = (header.body_size + BODY_OFFSET) as u32;
+-        break;
+-    }
+ 
+-    // The outer PFS, straight into the package.
+-    out.set_len(header.package_size)?;
+-    let mut image = InnerImage {
+-        pfs: &inner,
+-        meta: inner.metadata(),
+-        extents: inner.extents(),
+-        tree,
+-        hashes: Hashes {
+-            done: HashMap::new(),
+-            open: None,
+-        },
++        let data_at = header.pfs_offset + outer.file_start[0] * BS + pfsc.len() as u64;
++        match image.stash {
++            _ if options.zlib_level == 0 => {}
++            None => {
++                out.set_len(header.package_size)?;
++                let len = compress(
++                    &mut image,
++                    out,
++                    data_at,
++                    &mut pfsc,
++                    options.zlib_level,
++                    &mut |done| progress(Step::Write, done, 2 * inner_size),
++                    cancel,
++                )?;
++                pfsc_size = pfsc.len() as u64 + len;
++                image.stash = Some((data_at, len));
++                continue;
++            }
++            // ponytail: a stash that grew past where it was written fails here; re-run with `stored`.
++            Some((at, _)) if data_at > at => {
++                return format_err("the compressed image would start after where it was written")
++            }
++            Some(_) => {}
++        }
++        break outer;
+     };
++    let pfs_size = outer.size();
++
++    // The outer PFS, straight into the package; then the stash past its end cut off.
++    if image.stash.is_none() {
++        out.set_len(header.package_size)?;
++    }
+     write_outer(
+         &outer,
+         out,
+         header.pfs_offset,
+         &pfsc,
+         &mut image,
+-        &mut |done| progress(Step::Write, done, pfsc_size),
++        // One scale across both passes: the compress pass is the first half.
++        &mut |done| match options.zlib_level {
++            0 => progress(Step::Write, done, pfsc_size),
++            _ => {
++                let part =
++                    (u128::from(done) * u128::from(inner_size)) / u128::from(pfsc_size.max(1));
++                progress(Step::Write, inner_size + part as u64, 2 * inner_size)
++            }
++        },
+         cancel,
+     )?;
++    out.set_len(header.package_size)?;
+     let hashes = image.hashes.done;
+ 
+     // Read back: the image's digests and the PlayGo chunk digests.
+@@ -2604,7 +2659,7 @@ pub fn write(
+ }
+ 
+ /// The outer image (signed and encrypted) at `offset` of `out`: its one file is `pfsc` then
+-/// the inner image's blocks.
++/// the inner image's blocks, or its `stash`.
+ fn write_outer(
+     m: &Pfs,
+     out: &mut File,
+@@ -2678,8 +2733,16 @@ fn write_outer(
+                         .copy_from_slice(&pfsc[(b * bs) as usize..((b + 1) * bs) as usize]);
+                     k += 1;
+                 } else {
+-                    let n = (count - k) as usize;
+-                    inner.fill(b - header_blocks, &mut span[at..at + n * bs as usize])?;
++                    let rest = &mut span[at..];
++                    match inner.stash {
++                        Some((from, len)) => {
++                            let skip = (b - header_blocks) * bs;
++                            let got = (rest.len() as u64).min(len - skip) as usize;
++                            read_at(out, from + skip, &mut rest[..got])?;
++                            rest[got..].fill(0);
++                        }
++                        None => inner.fill(b - header_blocks, rest)?,
++                    }
+                     k = count;
+                 }
+             }
+@@ -2746,6 +2809,60 @@ fn write_outer(
+     Ok(())
+ }
+ 
++/// `pfs_image.dat`'s data at zlib `level`, written in order from `at`: each inner block zlib
++/// where that saves 5% (the `.ffpfsc` rule) and the PS5's inflater reads it (`console_safe`),
++/// else stored as it is; a block shorter than 64 KiB is what the reader inflates. Fills `pfsc`'s
++/// offset table and returns the data's length.
++fn compress(
++    inner: &mut InnerImage,
++    out: &mut File,
++    at: u64,
++    pfsc: &mut [u8],
++    level: u32,
++    progress: &mut dyn FnMut(u64),
++    cancel: &AtomicBool,
++) -> Result<u64> {
++    let blocks = inner.pfs.size() / BS;
++    let header = pfsc.len() as u64;
++    let limit = BS as usize * 95 / 100;
++    let mut buf = vec![0u8; BATCH * BS as usize];
++    let (mut len, mut first) = (0u64, 0u64);
++    while first < blocks {
++        if workshop::checkpoint(cancel) {
++            return Err(Error::Cancelled);
++        }
++        let count = (BATCH as u64).min(blocks - first);
++        let span = &mut buf[..(count * BS) as usize];
++        inner.fill(first, span)?;
++        let packed: Vec<std::sync::Mutex<Option<Vec<u8>>>> =
++            (0..count).map(|_| Default::default()).collect();
++        each_block(span, &|k, block| {
++            let mut e =
++                flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(level));
++            let z = e.write_all(block).ok().and_then(|()| e.finish().ok());
++            let z = z.filter(|z| z.len() <= limit && crate::ffpfsc_compat::console_safe(z));
++            if let Ok(mut slot) = packed[k].lock() {
++                *slot = z;
++            }
++        });
++        let mut data = Vec::with_capacity(span.len());
++        for (k, slot) in packed.into_iter().enumerate() {
++            let row = 0x400 + (first as usize + k) * 8;
++            put64(pfsc, row, header + len + data.len() as u64);
++            match slot.into_inner().ok().flatten() {
++                Some(z) => data.extend_from_slice(&z),
++                None => data.extend_from_slice(&span[k * BS as usize..(k + 1) * BS as usize]),
++            }
++        }
++        write_at(out, at + len, &data)?;
++        len += data.len() as u64;
++        first += count;
++        progress(first * BS);
++    }
++    put64(pfsc, 0x400 + blocks as usize * 8, header + len);
++    Ok(len)
++}
++
+ // ── reading the package back ─────────────────────────────────────────────────────────────────
+ 
+ /// Opens the package at `path` with our PS4 reader and compares every file with what was
+@@ -2826,3 +2943,115 @@ pub fn read_back(
+     }
+     Ok(())
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::path::{Path, PathBuf};
++
++    /// A small PS4 game: compressible files and one of noise.
++    fn game(root: &Path) {
++        let sfo = param_sfo(&[
++            ("APP_VER", SfoField::Text("01.00", 8)),
++            ("CATEGORY", SfoField::Text("gd", 4)),
++            (
++                "CONTENT_ID",
++                SfoField::Text("UP0000-CUSA01234_00-TESTGAME00000000", 48),
++            ),
++            ("TITLE", SfoField::Text("Test Game", 128)),
++            ("TITLE_ID", SfoField::Text("CUSA01234", 12)),
++        ])
++        .unwrap();
++        let mut x = 0x2545_F491_4F6C_DD1Du64;
++        let noise: Vec<u8> = (0..200_000)
++            .map(|_| {
++                x ^= x << 13;
++                x ^= x >> 7;
++                x ^= x << 17;
++                x as u8
++            })
++            .collect();
++        let text: Vec<u8> = (0..300_000u32).map(|i| b"forge "[i as usize % 6]).collect();
++        for (rel, bytes) in [
++            ("sce_sys/param.sfo", sfo),
++            ("eboot.bin", text.clone()),
++            ("data/a.bin", text),
++            ("data/noise.bin", noise),
++        ] {
++            let path = root.join(rel);
++            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
++            std::fs::write(path, bytes).unwrap();
++        }
++    }
++
++    fn build(dir: &Path, zlib_level: u32) -> (PathBuf, Written) {
++        let src = dir.join("src");
++        if !src.exists() {
++            game(&src);
++        }
++        let mut tree = crate::source::open(&src).unwrap();
++        let path = dir.join(format!("game-{zlib_level}.pkg"));
++        let _ = std::fs::remove_file(&path);
++        let mut out = std::fs::OpenOptions::new()
++            .read(true)
++            .write(true)
++            .create_new(true)
++            .open(&path)
++            .unwrap();
++        let options = Options {
++            time: Some(1_700_000_000),
++            zlib_level,
++        };
++        let cancel = AtomicBool::new(false);
++        let written = write(
++            tree.as_mut(),
++            &mut out,
++            &options,
++            &mut |_, _, _| {},
++            &cancel,
++        )
++        .unwrap();
++        drop(out);
++        read_back(&path, &written, &mut |_, _| {}, &cancel).unwrap();
++        (path, written)
++    }
++
++    fn dir(name: &str) -> PathBuf {
++        let d = std::env::temp_dir().join(format!("ps4-write-{name}-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&d);
++        d
++    }
++
++    #[test]
++    fn ps4_zlib_package_reads_back_smaller() {
++        let d = dir("zlib");
++        let (stored, _) = build(&d, 0);
++        // read_back inside build compares every file's bytes; the data moves down a block here
++        // (the outer file needs no indirect block once compressed).
++        let (zlib, written) = build(&d, 6);
++        let len = |p: &Path| std::fs::metadata(p).unwrap().len();
++        assert_eq!(written.size, len(&zlib));
++        assert!(
++            len(&zlib) < len(&stored),
++            "{} >= {}",
++            len(&zlib),
++            len(&stored)
++        );
++        let _ = std::fs::remove_dir_all(&d);
++    }
++
++    #[test]
++    fn ps4_stored_package_bytes_are_pinned() {
++        let d = dir("pin");
++        let (path, _) = build(&d, 0);
++        let hex: String = sha256(&std::fs::read(&path).unwrap())
++            .iter()
++            .map(|b| format!("{b:02x}"))
++            .collect();
++        assert_eq!(
++            hex,
++            "71846afd190784a7380c215d09beff28bb170477b5d3c66c875348449f90f1d2"
++        );
++        let _ = std::fs::remove_dir_all(&d);
++    }
++}

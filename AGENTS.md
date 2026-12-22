@@ -62,7 +62,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   files and folders copied into a folder here, on a peer or on a NAS), `metadata.rs` (a game's plaintext
   `sce_sys` metadata from Sony's update server: into a build's output, or a recovery edit job; Key
   decisions), `estimate.rs` (`pack_estimate`: a Pack's, an fpkg's
-  or an ffpfsc's compressed size before the job, `EstimateKind` zstd/lz4/kraken/zlib → `PackEstimate`: the source opened
+  or an ffpfsc's compressed size before the job, `EstimateKind` zstd/lz4/kraken/zlib → `PackEstimate` (kraken for a PS4 source samples zlib at the level's mapping): the source opened
   as a job opens it, the built-in strategy's packed set (every file for Kraken and zlib), evenly spread chunks
   compressed by the real encoder, at most 64 MiB and 10 s, extrapolated by size; reads only), `lib.rs`'s
   `free_space` (a folder here, `flink://`, `smb://` or `nfs://`; `None` for FTP or a failed lookup) and `out`
@@ -107,16 +107,16 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
 - `crates/ps5-dump-forge-lz4`: ampr_emu asset packs: AMPRPAK4 manifest + AMPRDAT3 volume writer and
   reader (unpack view as a `SourceTree`), the AMPRIDX3 reader, the packing strategy (`rules.rs`, shared by zstd and LZ4 Pack), LZ4 blocks through
   the C liblz4 (`block.rs`, `lz4-sys`: `LZ4_compress_default` at level 0, `LZ4_compress_HC` at 3..=12,
-  `LZ4_decompress_safe`), the embedded runtime (`runtime.rs`: ampr-emu-ng 0.5.1 `runtime::zstd()`, the one
+  `LZ4_decompress_safe`), the embedded runtime (`runtime.rs`: ampr-emu-ng 0.5.4 `runtime::zstd()`, the one
   bundled, `NG_VERSION`: `build.rs` stores the `.sprx` as one zstd frame (level 22), decoded once on first use
   into a `OnceLock`; size and SHA-256 pinned (`pinned_sizes_and_hashes`); `classify` also recognizes by pinned
   SHA-256 builds no longer shipped: drakmor's ampr_emu 0.4.2.1 release (`RELEASE_SHA256`, `VERSION`), the old
-  trace build (`TRACE_SHA256`) and the old ng builds (`OLD_ZSTD_SHA256`, `NG_6972875_SHA256`, `V020_ZSTD_SHA256`, `V030_ZSTD_SHA256`, `V031_ZSTD_SHA256`, `V032_ZSTD_SHA256`, `V033_ZSTD_SHA256`, `V034_ZSTD_SHA256`, `V035_ZSTD_SHA256`, `V040_ZSTD_SHA256`, `V041_ZSTD_SHA256`, `PREVIOUS_ZSTD_SHA256`); `version_of`
+  trace build (`TRACE_SHA256`) and the old ng builds (`OLD_ZSTD_SHA256`, `NG_6972875_SHA256`, `V020_ZSTD_SHA256`, `V030_ZSTD_SHA256`, `V031_ZSTD_SHA256`, `V032_ZSTD_SHA256`, `V033_ZSTD_SHA256`, `V034_ZSTD_SHA256`, `V035_ZSTD_SHA256`, `V040_ZSTD_SHA256`, `V041_ZSTD_SHA256`, `V051_ZSTD_SHA256`, `PREVIOUS_ZSTD_SHA256`); `version_of`
   reads an ampr_emu build's version, `ng_version_of` an ampr-emu-ng's). Glue in `core/src/lz4.rs` (open/unpack of LZ4 and zstd packs, index,
   runtime swap). `tree.rs` is `PackedTree`, the packs served as a `SourceTree` from a `writer::measure` pass.
-  `vendor/ampr-emu-ng/`: the ampr-emu-ng v0.5.1 release (tag commit e1789c1; `libSceAmpr.sprx`, embedded as
-  `runtime::zstd()`; `VERSION`; `SHA256SUMS`, the release's, which still names a debug build 0.5.1 doesn't
-  ship) + the tag's source archive. drakmor's ampr_emu (`vendor/ampr_emu/`, `runtime::release()`) is gone (by
+  `vendor/ampr-emu-ng/`: the ampr-emu-ng v0.5.4 release (tag commit 3c06e1d; `libSceAmpr.sprx`, embedded as
+  `runtime::zstd()`; `VERSION`; `SHA256SUMS`, the release's, which names a debug build not kept
+  here) + the tag's source archive. drakmor's ampr_emu (`vendor/ampr_emu/`, `runtime::release()`) is gone (by
   user decision); its builds are still detected.
 - `crates/ps5-dump-forge-zstd`: zstd packs (`ampr_zstd.index` + `ampr_zstd-NNN.pak` volumes of at most 4 GiB -
   64 KiB, 256 KiB chunks, one zstd frame or raw each): the format (encode + validating decode), the
@@ -354,11 +354,11 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
 - zstd packs (`core/src/zstd_pack.rs`, `ps5-dump-forge-zstd`; spec `docs/zstd.md`; named zstd, files on disk AMPR
   style, by user decision: `ampr_zstd.index` (`AMPRZPK1`) + `ampr_zstd-NNN.pak` (`AMPRZDT1`, from 000)): volumes
   (zstd, 256 KiB chunks, a chunk kept raw when zstd doesn't shrink it) that ampr-emu-ng (`runtime::zstd()`,
-  `RuntimeKind::Zstd`, id `zstd`, `vendor/ampr-emu-ng/libSceAmpr.sprx`, the v0.5.1 release, the one runtime
+  `RuntimeKind::Zstd`, id `zstd`, `vendor/ampr-emu-ng/libSceAmpr.sprx`, the v0.5.4 release, the one runtime
   Forge bundles, size and SHA-256 pinned (`ZSTD_SHA256`); the user's runtime, which reads LZ4 packs too and serves
   a fully packed zstd or LZ4 game; by user decision, D2, 0.5.x no longer serves mmap of a packed file (its
   `/data/ampr_cache` disk cache went; upstream measured no game that does); its index cap is 80 MiB;
-  the v0.4.1 release (`V041_ZSTD_SHA256`), the v0.4.0 release (`V040_ZSTD_SHA256`), the v0.3.5 release (`V035_ZSTD_SHA256`), the v0.3.4 release (`V034_ZSTD_SHA256`), the v0.3.3 release (`V033_ZSTD_SHA256`), the v0.3.2 release (`V032_ZSTD_SHA256`), the v0.3.1 release (`V031_ZSTD_SHA256`), the v0.3.0 release (`V030_ZSTD_SHA256`), the local 6972875 build embedded before v0.3.0 (`NG_6972875_SHA256`), the v0.2.0 release
+  the v0.5.1 release (`V051_ZSTD_SHA256`), the v0.4.1 release (`V041_ZSTD_SHA256`), the v0.4.0 release (`V040_ZSTD_SHA256`), the v0.3.5 release (`V035_ZSTD_SHA256`), the v0.3.4 release (`V034_ZSTD_SHA256`), the v0.3.3 release (`V033_ZSTD_SHA256`), the v0.3.2 release (`V032_ZSTD_SHA256`), the v0.3.1 release (`V031_ZSTD_SHA256`), the v0.3.0 release (`V030_ZSTD_SHA256`), the local 6972875 build embedded before v0.3.0 (`NG_6972875_SHA256`), the v0.2.0 release
   (`V020_ZSTD_SHA256`), the v0.1.0 release (`PREVIOUS_ZSTD_SHA256`) and the old local build (`OLD_ZSTD_SHA256`),
   their files removed, are still recognized by their hashes, and any other build holding the
   `AMPRZPK1`, `AMPRPAK4` and `AMPRDAT3` magics counts as ampr-emu-ng too) reads.
@@ -389,7 +389,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   the builder packages its index as it is (upstream's `source::packed_kind`: LZ4 or zstd packs). Remove backport is
   refused in the UI for a packed source (`zstdBackport`/`lz4Backport`: unpack first). Its label is
   shown wherever the LZ4 one is: the source card's AMPR tile (`AmprTile`, one for LZ4 and zstd, by user
-  decision: the runtime with its version as the title, e.g. `ampr-emu-ng 0.5.1`, `ampr_emu 0.4.2.1`, "No runtime" (with no notes, by user decision);
+  decision: the runtime with its version as the title, e.g. `ampr-emu-ng 0.5.4`, `ampr_emu 0.4.2.1`, "No runtime" (with no notes, by user decision);
   the value Packed (zstd) / Packed (LZ4) in the green neon look, Damaged packs as before, Unpacked greyed
   `.tile.unpacked`).
   UI: Build's packs row (Build, below); How pack works in `PackHelp.tsx`. Job rows: `jobType` `pack`, a tag
@@ -424,7 +424,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
 - Every conversion repairs an AMPR title (`eboot.bin` imports libSceAmpr; by user decision): any target, Build,
   CLI, server and pack jobs alike (`lz4::plain` for a request without LZ4 options, `prepare`'s full path otherwise).
   Edit jobs are the exception (their own index rule, runtime never swapped; see Edit files below).
-  Runtime (by user decision, the redesign's rule): one bundled runtime, ampr-emu-ng 0.5.1 (`runtime::zstd()`), no
+  Runtime (by user decision, the redesign's rule): one bundled runtime, ampr-emu-ng 0.5.4 (`runtime::zstd()`), no
   version selector; drakmor's ampr_emu is no longer shipped, only detected (`classify`, `version_of`,
   `Lz4Facts.runtime`). `lz4::runtime_of(tree)` → `Runtime`, then `Runtime::action(ampr, packs,
   replace_ampr_emu)` → `RuntimeAction`, shared by the jobs and `inspect`: `Install` where an AMPR title has
@@ -530,7 +530,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
      A peer's path goes to that peer's own Delete and Move to, a NAS's to its adapter (A peer's files and
      Managed from the File explorer, under Connect below).
   2. Edits (Edit files, below): a request with non-empty `ConvertRequest.edits` is an edit job, which
-     changes its source (`output` and `format` ignored; `JobReport.output` is the source). A folder is
+     changes its source (`output` and `format` ignored, except an edit rebuild's `output` naming another file, which
+     keeps the source: Keep the original, below; `JobReport.output` is the source, or that new file). A folder is
      changed directly (no rollback); an image is edited in place by its format's editor behind an undo
      journal, or rebuilt beside and renamed over it (`edit_rebuild`): the job writes
      `<source>.<job>-<pid>.part` beside the source, verifies it as usual, re-checks the source's
@@ -691,7 +692,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
 - Build (by user decision, Convert and Pack merged; `app/src/build/`): Source (no findings on its card: each is a Summary line, a blocking one a "Can't build" note; a source
   that can't be read, or that reads as no game (no title, no title ID: `inspectSource` throws its findings), an
   error card with Pick; a packed game's `zstd`/`LZ4` tag after its kind pill on every game card), then the steps in `STEPS`
-  (`Build.tsx`: `fromWorkbenchStep` (From Workbench, first, only with a hand-off), `ps4UpdateStep` (`ps4Update.tsx`, Apply update: only for a local PS4 game `.pkg`, an optional update `.pkg` merged through `patch_base`; the generated name keeps the game's version), `packsStep` (Target), `backportStep` (Backport), `optionsStep` (Options); no DLC step (Workbench's); no step numbers), then
+  (`Build.tsx`: `fromWorkbenchStep` (From Workbench, first, only with a hand-off), `ps4UpdateStep` (`ps4Update.tsx`, Apply update: only for a local PS4 game `.pkg`, an optional update `.pkg` merged through `patch_base`; while one is picked the generated name is made from the update (`BuildCtx.nameSource`: its version; folder and a typed name kept)), `packsStep` (Target), `backportStep` (Backport), `optionsStep` (Options); no DLC step (Workbench's); no step numbers), then
   the summary, the space line and one button. `steps.ts` is the
   contract (`BuildStep`, `defineStep`): `available`, `context` (facts for the later steps, `DeriveCtx`),
   `onSource` (a new source, or the page emptied after a start: choices that stick kept), `Body`, `request`,
@@ -799,12 +800,19 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   - **Modes** (by user decision, shown in the pending bar): **In place** (written into the source; the
     default when both work) or **Rebuild** (a new image of the source's format beside it, verified as a
     conversion, then renamed over it; every image format, `.ffpfsc` and `.pkg` included); a folder is
-    always **Changed directly**. The UI asks `edit_check` 500 ms after the last change (core
+    always **Changed directly**. Rebuild (chosen or the only mode) has a **Keep the original** switch (issue #88; off,
+    memory only): on, the pending bar shows the house output row (`useOutput`/`OutputField`) and the request (and its
+    check) sends `output: <new file>` with `edit_rebuild`. Core (`edit_job::elsewhere`, compared by canonical identity):
+    an output other than the source makes the rebuild a normal new output (`.part` there, no-replace publish,
+    `preflight::output` findings: exists, extension, stem, installed), the source untouched; `used_paths` reserves the
+    output and its `.part`; a NAS or peer output is refused; an empty output or the source itself replaces as before, an
+    in-place or folder edit ignores it. CLI `edit <image> --rebuild -o <file>`. The Apply confirm and the Queue row say a
+    new file was written. The UI asks `edit_check` 500 ms after the last change (core
     `Jobs::edit_check(&ConvertRequest) -> EditCheck`, reads only but for settling a leftover undo journal
     (below) and, on the PS5, the destination probe's file: `in_place`/`rebuild` findings, empty =
     that mode works; `needed_inside`/`free_inside` from the `.exfat`/`.ffpkg` editor's `plan_sized`;
     `rebuild_needs` = the image + 64 MiB (`.ffpfsc` its every-block-raw worst case, `.pkg` the builder's
-    estimate + 1% + 64 MiB) and `free_beside`; fields that don't apply `null`; a job using the image gives
+    estimate + 1% + 64 MiB) and `free_beside` (the output's folder with Keep the original); fields that don't apply `null`; a job using the image gives
     "a job is using <image>" in both lists). In place refused shows **Rebuild needed** with the reason
     (`.ffpfsc`/`.pkg`: "always rebuilt"),
     both refused **Can't apply** with core's findings, both possible a radio choice (by user decision In
@@ -999,13 +1007,18 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   update. A PS4 game has no `param.json` (or one holding only `gameIntent`): `generated` makes it from `param.sfo`
   (`ps4_param::param_json`, `contentVersion` from `APP_VER`) for the title id, names and image plans, and a folder/image target
   gains it. It names no content ID: `ps4::input` takes `CONTENT_ID` from `param.sfo` (Build offers FPKG only with one). Targets: a game (or a merged one) into folder, `.exfat`, `.ffpkg`, `.ffpfs`, `.ffpfsc`, or FPKG = a PS4 fake package
-  (`ps4::package`: `ps4_pkg_write::write`, read back and compared, local output only, `.part` + no-replace publish); an add-on only
+  (`ps4::package`: `ps4_pkg_write::write`, its `pfs_image.dat` PFSC zlib-compressed per 64 KiB block at the Kraken level's
+  mapping (`ps4::zlib_level`: smallest 9, balanced 6, fast 1, `stored` every block stored, LibOrbisPkg's bytes; a block kept
+  compressed only when it saves 5% and passes `console_safe`; vendor patch 0034; `stored` is the fallback), read back and compared, local output only, `.part` + no-replace publish; the free-space
+  preflight still asks for every block stored); an add-on only
   into a folder. Skipped for PS4: zstd/LZ4 packs, backport, the AMPR runtime and index, fself signing, module-case fixes,
   Sony metadata, DLC packages and strip (`OPTIONS`: given any of those it is a finding; the UI hides them). Refusals: an update
   alone (`UPDATE_ALONE`: it holds only what it changed), an add-on into anything but a folder, `--to pkg` of an update or add-on,
   a PS4 `.pkg` edited in place (Edit files rebuilds a PS4 game's `.pkg`: the edited tree through `ps4::package` with `in_place`,
-  read back, then `Part::replace`d over the source; no Kraken level; `ps4::package_check` is `edit_check`'s rebuild half for it),
-  a PS4 `.pkg` written on another device, a PS4 game `.pkg` without a root `eboot.bin`, `delete_source` with any PS4 source (`KEEP_SOURCE`: the outputs drop the container's licence, PlayGo and icons). A PS4 add-on `.pkg` whose image holds no files (a licence-style AC) says so (`NO_FILES`). Merge: `ConvertRequest.patch_base` with a PS4 update source and the game's local `.pkg` as the base (`BASE_PKG`: a folder or image base is refused; `ps4::open_merged`; stamps both; Workbench's Apply patch and Build's Apply update step; the vendored `Ps4Merged::new` refuses when the title ids differ or the update isn't newer), then any target. The PS4 package reports the `.pkg` stages (check, plan, compress = image write, write = image hash, verify, finalize); on FreeBSD it probes the destination and `sync_retry`s after the write, but the vendored writer's own `set_len`/`sync_all` get no U4 retries and no `SyncEvery`.
+  read back, then `Part::replace`d over the source; its Kraken level maps to zlib as Build's; `ps4::package_check` is `edit_check`'s rebuild half for it),
+  a PS4 `.pkg` written on another device, a PS4 game `.pkg` without a root `eboot.bin`, `delete_source` with any PS4 source (`KEEP_SOURCE`: the outputs drop the container's licence, PlayGo and icons). A PS4 add-on `.pkg` whose image holds no files (a licence-style AC) says so (`NO_FILES`). Merge: `ConvertRequest.patch_base` with a PS4 update source and the game's local `.pkg` as the base (`BASE_PKG`: a folder or image base is refused; `ps4::open_merged`; stamps both; Workbench's Apply patch and Build's Apply update step; the vendored `Ps4Merged::new` refuses when the title ids differ or the update isn't newer), then any target. A `param.sfo` Forge writes for a PS4 game (the merge's, a whole game's, the PS4 package writer's) has each
+  `SERVICE_ID_ADDCONT_ADD_n` that is neither empty nor `AA9999-AAAA99999_00` blanked in place, zero-filled (issue #124: ps4mount's
+  `sfo_check` refuses it, and line breaks there powered a console off; vendor patch 0035); a merge logs the blanked keys. The PS4 package reports the `.pkg` stages (check, plan, compress = image write (compressed: the blocks zlib'd, then copied down signed and encrypted, so its bar runs twice), write = image hash, verify, finalize); on FreeBSD it probes the destination and `sync_retry`s after the write, but the vendored writer's own `set_len`/`sync_all` get no U4 retries and no `SyncEvery`.
   DLC is not merged: an add-on stays its own package (own content id, installed under `/user/addcont`), installed with Install, which
   already took PS4 packages.
 - Storage (the screen after Edit, `app/src/Storage.tsx`; by user decision the Library view and its backend
@@ -1585,7 +1598,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   game's folder (an installed game's `/data/homebrew`)), **Output names** (issue #33; the naming template, below) and, on the PS5 web build, the
   saved job-end notification switch.
 - UI languages: English (the fallback), Russian, Simplified Chinese (`zh`), German, Spanish, French,
-  Japanese, Brazilian Portuguese (`pt`), Italian, Korean and Arabic; UI text only (`app/src/i18n.ts`). Backend text
+  Japanese, Brazilian Portuguese (`pt`), Italian, Korean, Arabic and Persian (`fa`, issue #118, contributed); UI text only (`app/src/i18n.ts`). Backend text
   (errors, findings, job logs, checks, `describe`), the CLI, `entry.c`'s notices, format ids, file names, product
   names and IEC units stay English; code that matches backend English keeps doing so. Messages live in
   `app/src/locales/<lang>.tsx`, one file per language, grouped by the file that shows them
@@ -1604,7 +1617,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `Inspection`, `PackageEntry`; `gameTitle`): the chosen language, else the system languages, else
   English, else `title_name` (the default language, still used for sorting). Generated names' `{title}` is the English title (`localizedParameters` `en-US`, `en-GB`, then any `en*`, by user decision), else `title_name`.
   Every UI copy change updates every language; the UI says "game", never "dump" (except the product
-  names). Russian writes trace terms as трейс/трейсы/трейсинг. Arabic is right-to-left (`rtl` in
+  names). Russian writes trace terms as трейс/трейсы/трейсинг. Arabic and Persian are right-to-left (`rtl` in
   `LANGUAGES`: `<html dir="rtl">`; styles.css uses logical properties plus a few `[dir="rtl"]` overrides,
   paths stay LTR) with Latin digits (`numbers`), and its Latin file names and paths are wrapped in
   LRI…PDI (U+2066/U+2069) so the bidi algorithm can't reorder them. Durations are whole messages per
@@ -1797,7 +1810,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
 - zstd packs (`docs/zstd.md`): `ampr_zstd.index` (`AMPRZPK1`, version 1, 128-byte header, file, chunk and volume
   records, FNV-1a 64 path hashes, CRC-32 over header and tables) and `ampr_zstd-NNN.pak` volumes (`AMPRZDT1`, from 000; 64-byte header with
   the index's archive id, at most 4 GiB - 64 KiB, at most 4,096); 256 KiB chunks, each one zstd frame or raw
-  when zstd doesn't shrink it. Only ampr-emu-ng (`vendor/ampr-emu-ng/libSceAmpr.sprx`, v0.5.1, `runtime::zstd()`) reads them. Not an SMP image, as LZ4 packs.
+  when zstd doesn't shrink it. Only ampr-emu-ng (`vendor/ampr-emu-ng/libSceAmpr.sprx`, v0.5.4, `runtime::zstd()`) reads them. Not an SMP image, as LZ4 packs.
 
 ## Commands
 ```sh

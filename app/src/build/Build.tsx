@@ -197,7 +197,9 @@ export function Build(props: {
   );
   const out = useOutput(derived.format, props.jobs, setError, derived.packKind, props.active);
   const fmt = derived.format;
-  const ctx: BuildCtx = { ...derived, jobs: props.jobs, out, openWorkbench: props.openWorkbench };
+  const update = (states.ps4update as { update: string | null } | undefined)?.update ?? null;
+  const nameSource = update ?? source;
+  const ctx: BuildCtx = { ...derived, jobs: props.jobs, out, nameSource, openWorkbench: props.openWorkbench };
 
   // The (format, pack kind) the output was last named for: a change names it again.
   const named = useRef<string | null>(null);
@@ -251,11 +253,11 @@ export function Build(props: {
   // A format or pack kind changed (a step's choice, or a re-read source): name the output again.
   useEffect(() => {
     if (!source || !ins) return;
-    const key = keyOf(derived);
+    const key = keyOf(derived) + (update ? `|${update}` : "");
     if (named.current === key) return;
     named.current = key;
-    out.retarget(source, derived.format, derived.packKind);
-  }, [source, ins, derived.format, derived.packKind]);
+    out.retarget(nameSource, derived.format, derived.packKind);
+  }, [source, ins, derived.format, derived.packKind, update]);
 
   // A new Storage selection: the same path as a picker choice (resets the form for it).
   const pickRef = useRef(pickSource);
@@ -455,7 +457,7 @@ export function Build(props: {
       setQueued(waits);
       // Started: the page empties for the next game.
       if (seq === sourceSeq.current) clear(source, true);
-      else out.next(source, request.output, choice);
+      else out.next(update ?? source, request.output, choice);
     } catch (e) {
       if (seq === sourceSeq.current) setError(errorText(e));
     } finally {

@@ -201,7 +201,7 @@ which makes debug `.pkg` installs possible.
 
 Thanks again to **[drakmor](https://github.com/drakmor)** for **[ampr_emu](https://github.com/drakmor/ampr_emu)**
 (GPL-3.0-or-later), the runtime that first made LZ4 asset packs work. Forge now bundles its Rust fork,
-**[ampr-emu-ng](https://github.com/quer3q/ampr-emu-ng)** (v0.5.1, with its source archive in
+**[ampr-emu-ng](https://github.com/quer3q/ampr-emu-ng)** (v0.5.4, with its source archive in
 `vendor/ampr-emu-ng/`), which reads both zstd and LZ4 packs. **[Lazy_AMPR](https://github.com/Nazky/Lazy_AMPR)**
 by Nazky was a reference for the packing strategy (no code taken). The licences of the LZ4 library and of
 what ampr-emu-ng compiles in are in `THIRD-PARTY-NOTICES.md`.

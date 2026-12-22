@@ -2092,12 +2092,57 @@ fn workbench_modes_refuse_other_options() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// An edit request that rebuilds `image` (its `format` and `output` are ignored).
+/// An edit request that rebuilds `image` over itself (its `format` is ignored).
 fn rebuild(image: &Path, edits: Vec<ps5_dump_forge_core::Edit>) -> ConvertRequest {
     ConvertRequest {
         edits,
         edit_rebuild: true,
-        ..request(image, Format::Pkg, &image.with_file_name("ignored"))
+        ..request(image, Format::Pkg, image)
+    }
+}
+
+#[test]
+fn a_rebuild_into_a_new_file_keeps_the_source() {
+    for case in [REBUILT[0], REBUILT[6]] {
+        let root = dir(&format!("edit-rebuild-new-{}", case.0));
+        let src = root.join("src");
+        game(&src);
+        let image = rebuilt_image(&root, &src, case);
+        let before = std::fs::read(&image).unwrap();
+        let ext = image.extension().unwrap().to_str().unwrap();
+        let out = root.join(format!("copy.{ext}"));
+        let mut req = rebuild(
+            &image,
+            vec![ps5_dump_forge_core::Edit::Mkdir {
+                path: "more/deep".into(),
+            }],
+        );
+        req.output = out.clone();
+        // The source under another spelling (a case-insensitive volume) or through a link is an existing output.
+        let upper = root.join(image.file_name().unwrap().to_str().unwrap().to_uppercase());
+        let link = root.join(format!("link.{ext}"));
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&image, &link).unwrap();
+        for other in [upper, link] {
+            if other.exists() && other != image {
+                let mut same = req.clone();
+                same.output = other;
+                assert!(run(same).1.unwrap_err().contains("already exists"));
+                assert_eq!(std::fs::read(&image).unwrap(), before);
+            }
+        }
+        // An existing file there is refused before anything is written.
+        std::fs::write(&out, b"mine").unwrap();
+        assert!(run(req.clone()).1.unwrap_err().contains("already exists"));
+        assert_eq!(std::fs::read(&out).unwrap(), b"mine");
+        std::fs::remove_file(&out).unwrap();
+        let report = run(req).1.unwrap();
+        assert_eq!(report.output, out);
+        assert_eq!(std::fs::read(&image).unwrap(), before);
+        let back = root.join("back");
+        run(request(&out, Format::Folder, &back)).1.unwrap();
+        assert!(back.join("more/deep").is_dir());
+        let _ = std::fs::remove_dir_all(root);
     }
 }
 

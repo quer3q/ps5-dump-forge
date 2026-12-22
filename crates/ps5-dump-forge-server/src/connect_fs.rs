@@ -3136,7 +3136,14 @@ mod tests {
             let (b, ka) = (b.clone(), ka.clone());
             move || b.speed_test_of(&ka, "r1", SPEED_MAX)
         });
-        std::thread::sleep(Duration::from_millis(50));
+        // Cancel once its lanes are open (mid-test); a fixed sleep lost the race on a fast loopback.
+        while !run.is_finished()
+            && !lock(&SPEED_OPEN)
+                .as_ref()
+                .is_some_and(|m| m.contains_key(&kb))
+        {
+            std::thread::sleep(Duration::from_micros(100));
+        }
         while !run.is_finished() {
             b.speed_test_cancel(&ka, "r1");
             std::thread::sleep(Duration::from_millis(1));

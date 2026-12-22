@@ -89,7 +89,7 @@ impl Table {
         ended
     }
 
-    /// An edit job's output is its source (a rebuild writes its `.part` beside it).
+    /// An edit job's output is its source (a rebuild in place writes its `.part` beside it).
     /// A DLC job's are its packages, each with its own `.part`.
     pub fn unfinished(&self) -> Vec<(JobId, PathBuf)> {
         self.requests()
@@ -98,7 +98,9 @@ impl Table {
                     let outs = ps5_dump_forge_core::dlc_outputs(r);
                     return outs.into_iter().map(|o| (id, o)).collect::<Vec<_>>();
                 }
-                let in_place = !r.edits.is_empty() || r.recover_metadata.is_some();
+                let kept =
+                    r.edit_rebuild && !r.output.as_os_str().is_empty() && r.output != r.source;
+                let in_place = (!r.edits.is_empty() || r.recover_metadata.is_some()) && !kept;
                 vec![(id, if in_place { &r.source } else { &r.output }.clone())]
             })
             .collect()

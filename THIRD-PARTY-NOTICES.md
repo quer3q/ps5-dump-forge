@@ -157,8 +157,8 @@ SUCH DAMAGE.
 
 ## ampr-emu-ng (GPL-3.0-or-later)
 
-`vendor/ampr-emu-ng/` holds the ampr-emu-ng v0.5.1 release binary (`libSceAmpr.sprx`) and the tagged
-source archive `ampr-emu-ng-0.5.1-src.tar.gz` (https://github.com/quer3q/ampr-emu-ng, a Rust hard fork
+`vendor/ampr-emu-ng/` holds the ampr-emu-ng v0.5.4 release binary (`libSceAmpr.sprx`) and the tagged
+source archive `ampr-emu-ng-0.5.4-src.tar.gz` (https://github.com/quer3q/ampr-emu-ng, a Rust hard fork
 of drakmor's ampr_emu, GPL-3.0-or-later) that reads zstd and LZ4 packs; Forge embeds the release
 `libSceAmpr.sprx` and installs it into AMPR games and on zstd and LZ4 Pack. It compiles in libzstd
 (`zstd-sys` 2.1.3, BSD-3-Clause or GPL-2.0), `lz4_flex` 0.14.2 (MIT), `crc32fast` 1.5.5 and `cfg-if`

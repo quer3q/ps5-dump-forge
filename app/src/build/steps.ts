@@ -37,6 +37,8 @@ export interface DeriveCtx {
 export interface BuildCtx extends DeriveCtx {
   jobs: Job[];
   out: Output;
+  /** What the output is named from: a PS4 update when one is merged in (its version), else the source. */
+  nameSource: string | null;
   openWorkbench: (tool: ToolId, path?: string) => void;
 }
 

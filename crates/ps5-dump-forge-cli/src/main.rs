@@ -132,6 +132,8 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
   --mkdir   with edit: a new empty game folder (parents created too)
   --rebuild with edit on an image: write a new image from the source plus the edits beside it,
             then rename it over the source, instead of editing the image in place
+  -o, --output
+            with edit --rebuild: write the new image to this file instead, the source kept as it is
   --kraken  with edit --rebuild of a .pkg: the compression level, as with convert
   --strip-dlc-emu
             with --to pkg: leave the DLC emulator out of a game's package (dlc_emu.ini, its
@@ -463,7 +465,7 @@ fn parse_edit(mut args: impl Iterator<Item = OsString>) -> Result<Cli, String> {
     let (mut rebuild, mut check, mut edits, mut positional) =
         (false, false, Vec::new(), Vec::new());
     let (mut restore, mut url, mut original_runtime) = (false, None, false);
-    let mut kraken = None;
+    let (mut kraken, mut output) = (None, None);
     while let Some(arg) = args.next() {
         let mut value = |flag: &str| args.next().ok_or(format!("{flag} needs a value"));
         let text = |v: OsString| v.into_string().map_err(|_| "option values must be text");
@@ -472,6 +474,7 @@ fn parse_edit(mut args: impl Iterator<Item = OsString>) -> Result<Cli, String> {
             // Events are JSON lines already.
             "--json" => {}
             "--rebuild" => rebuild = true,
+            "-o" | "--output" => output = Some(PathBuf::from(value("-o")?)),
             "--check" => check = true,
             "--kraken" => kraken = Some(parse_kraken(&text(value("--kraken")?)?)?),
             "--restore-metadata" => restore = true,
@@ -530,6 +533,9 @@ fn parse_edit(mut args: impl Iterator<Item = OsString>) -> Result<Cli, String> {
         return Err("--check doesn't download: run it without --restore-metadata".into());
     }
     let format = format_of(&image);
+    if output.is_some() && !rebuild {
+        return Err("-o goes with --rebuild: it names the new file, the source stays".into());
+    }
     if kraken.is_some() && !(rebuild && format == Format::Pkg) {
         return Err("--kraken goes with --rebuild of a .pkg".into());
     }
@@ -543,6 +549,7 @@ fn parse_edit(mut args: impl Iterator<Item = OsString>) -> Result<Cli, String> {
                 original_runtime,
                 ..Default::default()
             }),
+            output: output.unwrap_or_default(),
             ..base_request(image, format)
         },
         check,

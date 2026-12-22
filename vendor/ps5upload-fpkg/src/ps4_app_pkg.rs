@@ -131,7 +131,10 @@ pub fn build(folder: &Path, out: &Path, time: Option<i64>) -> Result<(Written, P
         let written = ps4_pkg_write::write(
             tree.as_mut(),
             &mut file,
-            &ps4_pkg_write::Options { time },
+            &ps4_pkg_write::Options {
+                time,
+                ..Default::default()
+            },
             &mut |_, _, _| {},
             &cancel,
         )?;

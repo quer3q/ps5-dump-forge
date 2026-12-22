@@ -28,7 +28,10 @@ fn main() {
     let written = match write(
         tree.as_mut(),
         &mut out,
-        &Options { time },
+        &Options {
+            time,
+            ..Default::default()
+        },
         &mut |_, _, _| {},
         &cancel,
     ) {

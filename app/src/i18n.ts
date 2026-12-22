@@ -21,6 +21,7 @@ const LANGUAGES = {
   it: { name: "Italiano", load: () => import("./locales/it") },
   ko: { name: "한국어", load: () => import("./locales/ko") },
   ar: { name: "العربية", load: () => import("./locales/ar"), rtl: true, numbers: "ar-u-nu-latn" },
+  fa: { name: "فارسی", load: () => import("./locales/fa"), rtl: true, numbers: "fa-u-nu-latn" },
 } satisfies Record<string, Info>;
 
 export type Lang = keyof typeof LANGUAGES;

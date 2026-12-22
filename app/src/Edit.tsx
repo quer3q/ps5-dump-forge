@@ -12,10 +12,12 @@ import {
   prettyBytes,
   type ConvertRequest,
   type Edit as CoreEdit,
+  type Format,
   type Inspection,
   type JobId,
   type KrakenLevel,
 } from "./api";
+import { useOutput } from "./target";
 import {
   CardHead,
   dirname,
@@ -129,6 +131,7 @@ export function Edit(props: {
   const abort = useRef<AbortController | null>(null);
   const [applyError, setApplyError] = useState<{ lead: string; text?: string; lines?: string[] } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [keep, setKeep] = useState(false); // Keep the original: a rebuild into a new file; memory only
   const rereading = useRef(false);
   /** While an Apply runs the source stays: a pick or delete is refused, a Storage hand-off dropped with a note. */
   const holding = useRef(false);
@@ -181,6 +184,7 @@ export function Edit(props: {
     setRefreshing(false);
     rereading.current = false;
     setWant("in_place");
+    setKeep(false);
     setApplyError(null);
     setDeleteError(null);
     setDeleted(null);
@@ -287,9 +291,19 @@ export function Edit(props: {
   const running = props.jobs.some((j) => !j.result && changesSource(j) && j.request!.source === source);
   const locked = running || applying || refreshing;
   holding.current = applying || applyingRef.current;
-  const check = useEditCheck(source, ins, changes, nonce, !locked);
   const kind = ins?.kind ?? "folder";
-  const mode = chosenMode(check.state, check.current, kind, want);
+  const keeping = keep && kind !== "folder";
+  const out = useOutput(kind as Format, props.jobs, (e) => setApplyError(e ? { lead: e } : null), null, props.visible);
+  useEffect(() => {
+    if (keeping && source) out.reset(source, kind as Format);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keeping, source, kind]);
+  // Never the source itself: core would replace it.
+  const keepOut = keeping && out.target && !out.named.error && out.target !== source ? out.target : null;
+  const check = useEditCheck(source, ins, changes, nonce, !locked, keepOut);
+  // Keeping the original never falls back to an in-place edit.
+  const chosen = chosenMode(check.state, check.current, kind, keeping ? "rebuild" : want);
+  const mode = keeping && chosen !== "rebuild" ? null : chosen;
 
   const { onLoaded } = props;
   useEffect(
@@ -338,7 +352,7 @@ export function Edit(props: {
 
   // Apply: ask, upload (web page), check again, start the job; a failure before the job keeps the changes.
   const apply = async () => {
-    if (!source || !ins || mode === null || locked || applyingRef.current) return;
+    if (!source || !ins || mode === null || locked || applyingRef.current || (mode === "rebuild" && keeping && keepOut === null)) return;
     const path = source;
     const base = ins;
     const gen = live.current.gen;
@@ -352,7 +366,7 @@ export function Edit(props: {
     try {
       const n = list.length;
       const restores = !!base.interrupted_edit;
-      if (!(await confirmApply({ n, mode, folder, name: path, restores })) || gen !== live.current.gen) return;
+      if (!(await confirmApply({ n, mode, folder, name: path, restores, keep: mode === "rebuild" ? keepOut : null })) || gen !== live.current.gen) return;
       const ctl = new AbortController();
       abort.current = ctl;
       const ups = uploadsOf(list);
@@ -384,7 +398,7 @@ export function Edit(props: {
         setApplyError({ lead: t.nothingToChange });
         return;
       }
-      const request = editRequest(path, base.kind, edits, mode === "rebuild", level);
+      const request = editRequest(path, base.kind, edits, mode === "rebuild", level, mode === "rebuild" && keepOut ? keepOut : path);
       if (staged) {
         setFullCheck(true);
         const full = await api.editCheck(request);
@@ -459,14 +473,18 @@ export function Edit(props: {
       state={check.state}
       current={check.current && !fullCheck}
       want={want}
-      onWant={setWant}
+      onWant={(m) => {
+        setWant(m);
+        if (m === "in_place") setKeep(false); // the switch hides with Rebuild: the job must match the card
+      }}
       level={level}
       onLevel={ins?.ps4_kind ? undefined : setLevel}
+      keep={{ on: keep, onChange: setKeep, out, source }}
       onRetry={() => setNonce((n) => n + 1)}
       disabled={locked}
       size={ins?.total_bytes}
       wait={source === null ? t.pickFirst : running ? t.applyRunning : refreshing ? messages.common.reading : null}
-      off={refreshing || mode === null}
+      off={refreshing || mode === null || (mode === "rebuild" && keeping && keepOut === null)}
       busy={applying || running}
       onUndo={() => {
         dispatch({ type: "undo" });

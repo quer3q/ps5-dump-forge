@@ -444,7 +444,7 @@ function outputType(r: ConvertRequest | undefined, output: string): string {
   if (r.edits?.length) {
     const k = kindOfPath(output);
     const what = R.kinds[k] ?? k;
-    return r.edit_rebuild && k !== "folder" ? R.rebuilt(what) : R.edited(what);
+    return r.edit_rebuild && k !== "folder" ? (r.output !== r.source ? R.rebuiltNew(what) : R.rebuilt(what)) : R.edited(what);
   }
   const p = packJob(r);
   const kind = targetKind(r);
@@ -467,8 +467,8 @@ function resultFacts(job: Job, report: JobReport, shown: (p: string) => string):
   ];
   const after = report.bytes;
   const before = report.source_bytes || report.verify?.total_bytes;
-  // A ratio only when they differ (packs, compression, image metadata), never for a copy.
-  const copy = !!job.request?.transfer?.length || !!job.request?.extract?.length;
+  // A ratio only when they differ (packs, compression, image metadata), never for a copy or an edit.
+  const copy = !!job.request?.transfer?.length || !!job.request?.extract?.length || !!job.request?.edits?.length;
   if (before && after && !copy && !(job.request && makesPatch(job.request)) && Math.abs(after - before) / before >= 0.01)
     facts.push(["size", `${prettyBytes(before)} -> ${prettyBytes(after)} (${R.ofSource((100 * after) / before)})`]);
   else facts.push(["size", prettyBytes(after)]);

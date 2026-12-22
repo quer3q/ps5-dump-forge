@@ -377,7 +377,11 @@ fn used_paths(job: JobId, req: &ConvertRequest) -> Vec<PathBuf> {
     }
     // A metadata recovery is an edit of its source.
     let edit = !req.edits.is_empty() || req.recover_metadata.is_some();
-    let out = if edit { &req.source } else { &req.output };
+    let out = if edit && !crate::edit_job::elsewhere(req) {
+        &req.source
+    } else {
+        &req.output
+    };
     let mut paths = vec![req.source.clone()];
     paths.extend(req.patch_base.clone());
     if !req.dlc.is_empty() {

@@ -237,6 +237,9 @@ const es: Messages = {
     rebuildText: "Se escribe una imagen nueva al lado, que la reemplaza una vez verificada.",
     rebuildNeeds: (need: string, free: string) =>
       `Se escribe una imagen nueva al lado (hacen falta unos ${need} libres, hay ${free} libres), que la reemplaza una vez verificada.`,
+    keepText: "Se escribe una imagen nueva en la salida de abajo; la original queda tal cual.",
+    keepNeeds: (need: string, free: string) =>
+      `Se escribe una imagen nueva en la salida de abajo (hacen falta unos ${need} libres, hay ${free} libres); la original queda tal cual.`,
     uploadLater: (n: number) =>
       plural(n, {
         one: `${num(n)} archivo de este navegador se comprueba cuando se sube, al pulsar “Aplicar”.`,
@@ -260,6 +263,8 @@ const es: Messages = {
     applyRebuild: (name) => (
       <>Se escribe al lado de {name} una imagen nueva con tus cambios, se verifica y luego ocupa su lugar. Una vez que reemplaza la imagen, no se puede deshacer.</>
     ),
+    keepOriginal: "Conservar el original",
+    applyKeep: (out, name) => <>Se escribe en {out} una imagen nueva con tus cambios y se verifica. {name} queda tal como está.</>,
     closeImage: "Si el juego se está ejecutando desde esta imagen, ciérralo primero.",
     closeFolder: "Si el juego se está ejecutando desde esta carpeta, ciérralo primero.",
     applyRestores: "Una edición anterior de esta imagen se interrumpió: primero se deja la imagen como estaba.",
@@ -1357,6 +1362,7 @@ const es: Messages = {
     withPacks: (image: string, kind: string) => `${image}, archivos en paquetes ${kind}`,
     edited: (what: string) => `${what}, cambiado en el sitio`,
     rebuilt: (what: string) => `${what}, reconstruido`,
+    rebuiltNew: (what: string) => `${what}, archivo nuevo`,
     extracted: "Archivos extraídos",
     transferred: "Archivos copiados",
     installed: "Paquete entregado al instalador de la PS5",

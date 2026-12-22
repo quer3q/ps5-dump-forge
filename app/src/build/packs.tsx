@@ -332,9 +332,9 @@ export const packsStep = defineStep<PacksState>({
             {engine && <RulesPick value={state.rules} onChange={(p) => set({ rules: p })} />}
           </Advanced>
         )}
-        <OutputField out={ctx.out} source={ctx.source} prefix="b" />
+        <OutputField out={ctx.out} source={ctx.nameSource} prefix="b" />
         <div className="field build-generate">
-          <GenerateSwitch out={ctx.out} source={ctx.source} />
+          <GenerateSwitch out={ctx.out} source={ctx.nameSource} />
         </div>
       </>
     );

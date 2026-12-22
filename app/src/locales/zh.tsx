@@ -208,6 +208,9 @@ const zh: Messages = {
     alwaysRebuilt: "ffpfsc 和 FPKG 镜像总是重建。",
     rebuildText: "在旁边写入一个新镜像，校验通过后替换原镜像。",
     rebuildNeeds: (need, free) => `在旁边写入一个新镜像（约需 ${need} 可用空间，当前可用 ${free}），校验通过后替换原镜像。`,
+    keepText: "新镜像写入下方的输出文件，原镜像保持不变。",
+    keepNeeds: (need, free) =>
+      `新镜像写入下方的输出文件（约需 ${need} 可用空间，当前可用 ${free}），原镜像保持不变。`,
     uploadLater: (n) => `来自此浏览器的 ${num(n)} 个文件将在您点击“应用”并上传完成后检查。`,
     decidedOnApply: (n) =>
       n === 1
@@ -223,6 +226,8 @@ const zh: Messages = {
     applyTitle: (n) => `应用 ${num(n)} 项修改？`,
     applyInPlace: (name) => <>这些修改将直接写入 {name}。完成后无法撤销。</>,
     applyRebuild: (name) => <>将在 {name} 旁边写入包含您修改的新镜像，校验后放到原镜像的位置。替换完成后无法撤销。</>,
+    keepOriginal: "保留原文件",
+    applyKeep: (out, name) => <>包含您修改的新镜像将写入 {out} 并校验。{name} 保持原样。</>,
     closeImage: "如果游戏正从此镜像运行，请先关闭游戏。",
     closeFolder: "如果游戏正从此文件夹运行，请先关闭游戏。",
     applyRestores: "此镜像上一次的编辑被中断：会先将镜像恢复原状。",
@@ -1288,6 +1293,7 @@ const zh: Messages = {
     withPacks: (image: string, kind: string) => `${image}，文件位于 ${kind} 包中`,
     edited: (what: string) => `${what}，已就地修改`,
     rebuilt: (what: string) => `${what}，已重建`,
+    rebuiltNew: (what: string) => `${what}，新文件`,
     extracted: "已提取的文件",
     transferred: "已复制的文件",
     installed: "安装包已交给 PS5 的安装程序",

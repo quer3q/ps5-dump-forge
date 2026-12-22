@@ -217,6 +217,9 @@ const ja: Messages = {
     rebuildText: "新しいイメージを隣に書き込み、検証後に元のイメージと置き換えます。",
     rebuildNeeds: (need, free) =>
       `新しいイメージを隣に書き込み（約 ${need} の空きが必要、空き ${free}）、検証後に元のイメージと置き換えます。`,
+    keepText: "新しいイメージを下の出力先に書き込みます。元のイメージはそのまま残ります。",
+    keepNeeds: (need, free) =>
+      `新しいイメージを下の出力先に書き込みます（約 ${need} の空きが必要、空き ${free}）。元のイメージはそのまま残ります。`,
     uploadLater: (n) => `このブラウザーからの ${num(n)} 個のファイルは、「適用」を押してアップロードされた後に確認されます。`,
     decidedOnApply: (n) =>
       n === 1
@@ -234,6 +237,8 @@ const ja: Messages = {
     applyRebuild: (name) => (
       <>変更を加えた新しいイメージを {name} の隣に書き込み、検証してから置き換えます。置き換えた後は元に戻せません。</>
     ),
+    keepOriginal: "元のファイルを残す",
+    applyKeep: (out, name) => <>変更を反映した新しいイメージを {out} に書き込み、検証します。{name} はそのまま残ります。</>,
     closeImage: "ゲームをこのイメージから実行中の場合は、先にゲームを終了してください。",
     closeFolder: "ゲームをこのフォルダーから実行中の場合は、先にゲームを終了してください。",
     applyRestores: "このイメージの前回の編集が中断されています。先にイメージを元の状態に戻します。",
@@ -1309,6 +1314,7 @@ const ja: Messages = {
     withPacks: (image: string, kind: string) => `${image}、ファイルは ${kind} パック内`,
     edited: (what: string) => `${what}、その場で変更`,
     rebuilt: (what: string) => `${what}、再構築`,
+    rebuiltNew: (what: string) => `${what}、新しいファイル`,
     extracted: "取り出したファイル",
     transferred: "コピーしたファイル",
     installed: "パッケージを PS5 のインストーラーに渡しました",
