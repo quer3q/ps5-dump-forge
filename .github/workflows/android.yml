@@ -4,6 +4,10 @@ on:
   push:
     branches: ["**"]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the APKs as a prerelease under this tag (empty: build only)"
+        default: ""
 
 permissions:
   contents: read
@@ -23,9 +27,6 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    permissions:
-      contents: read
-      checks: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -38,14 +39,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - run: scripts/release-android.sh 2>&1 | tee build.log
-      - if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          { grep -nE -A14 '^error|FAILURE|What went wrong|^e: |::error' build.log | head -c 40000; echo ======; tail -c 18000 build.log; } > out.txt || true
-          jq -n --rawfile t out.txt --arg s "$GITHUB_SHA" '{name:"diag-build",head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' |
-            gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - > /dev/null
+      - run: scripts/release-android.sh
       - uses: actions/upload-artifact@v7
         with:
           name: release-android
@@ -56,9 +50,6 @@ jobs:
   arm32:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    permissions:
-      contents: read
-      checks: write
     env:
       CARGO_PROFILE_RELEASE_LTO: "false"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
@@ -77,11 +68,89 @@ jobs:
           cargo test --release --locked --no-fail-fast --target armv7-unknown-linux-gnueabihf \
             -p ps5upload-pkg -p ps5upload-fpkg -p ps5-dump-forge-exfat -p ps5-dump-forge-ufs2 -p ps5-dump-forge-pfs \
             -p ps5-dump-forge-patch -p ps5-dump-forge-archive -p ps5-dump-forge-fpkg -p ps5-dump-forge-flink \
-            -p ps5-dump-forge-lz4 -p ps5-dump-forge-zstd -p ps5-dump-forge-core 2>&1 | tee build.log
-      - if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
+            -p ps5-dump-forge-lz4 -p ps5-dump-forge-zstd -p ps5-dump-forge-core
+
+  lint:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --no-self-update
+      - if: runner.os == 'Linux'
         run: |
-          { grep -nE -A14 '^error|panicked|FAILED|test result' build.log | head -c 40000; echo ======; tail -c 18000 build.log; } > out.txt || true
-          jq -n --rawfile t out.txt --arg s "$GITHUB_SHA" '{name:"diag-arm32",head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' |
-            gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev \
+            librsvg2-dev libayatana-appindicator3-dev patchelf file
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - working-directory: app
+        run: npm ci && npm run build
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  # The release APKs started on emulators (their x86-64 images translate ARM).
+  smoke:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: "30", abi: armeabi-v7a }
+          - { api: "34", abi: arm64-v8a }
+          - { api: "37.0", abi: arm64-v8a }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-android
+          path: dist
+      - run: sudo chmod 666 /dev/kvm
+      - run: scripts/smoke-android.sh "${{ matrix.api }}" dist/*-${{ matrix.abi }}.apk
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-${{ matrix.api }}
+          path: smoke
+          retention-days: 3
+
+  # Only when started by hand with a tag. A prerelease: the desktop builds' own release stays Latest.
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish != ''
+    needs: [build, arm32, lint, smoke]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-android
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.publish }}
+        working-directory: dist
+        run: |
+          sha256sum -- *.apk | tee SHA256SUMS.txt
+          cat > notes.md <<'EOF'
+          Android 8.0 to 17, one APK per processor:
+
+          - `arm64-v8a`: nearly every current phone, tablet and TV box
+          - `armeabi-v7a`: older 32-bit devices
+
+          Started on emulators (Android 11, 14 and 17) before publishing; not yet tried on a physical device.
+          Unless the repository has its own signing key, each build is signed with a new one: uninstall the earlier version before installing a later one.
+          EOF
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "PS5 Dump Forge for Android ($TAG)" \
+            --notes-file notes.md \
+            -- *.apk SHA256SUMS.txt

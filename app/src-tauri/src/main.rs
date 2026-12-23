@@ -82,7 +82,7 @@ impl AppState {
                 jobs.set_external_busy(connect.writing_hook());
             }
             // A confirmed replace never takes the home folder, as Delete and Move keep it.
-            jobs.set_protected(Arc::new(|| protected_folders()));
+            jobs.set_protected(Arc::new(protected_folders));
             jobs
         })
     }

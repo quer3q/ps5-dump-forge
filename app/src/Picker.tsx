@@ -10,7 +10,7 @@ import { useMessages } from "./i18n";
 import type { Messages } from "./locales/en";
 import { Icon, type IconName } from "./icons";
 import { Bookmarks, BookmarkToggle } from "./bookmarks";
-import { joinPath, SEPARATORS } from "./paths";
+import { basename, joinPath, SEPARATORS } from "./paths";
 import { shownRoots } from "./prefs";
 import type { PickOptions } from "./transport";
 
@@ -461,7 +461,8 @@ function Picker({
                       {here === null ? e.path : e.name}
                     </span>
                     {e.size !== null && <span className="muted">{prettyBytes(e.size)}</span>}
-                    {e.nas && <span className="muted">{e.name}</span>}
+                    {/* A NAS by its name, and Android's storage by the system's. */}
+                    {(e.nas || (here === null && e.name !== e.path && e.name !== basename(e.path))) && <span className="muted">{e.name}</span>}
                   </button>
                 </li>
               );

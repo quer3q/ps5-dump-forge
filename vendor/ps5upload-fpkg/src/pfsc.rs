@@ -284,7 +284,7 @@ pub fn write(payload: &[u8], codec: Codec) -> crate::Result<Written> {
     // Sentinel: the totals, no flags and no hint.
     let s = block_count * DIR_ENTRY;
     boundaries[s..s + 8].copy_from_slice(&cumulative_comp.to_le_bytes());
-    boundaries[s + 8..s + 16].copy_from_slice(&payload.len().to_le_bytes());
+    boundaries[s + 8..s + 16].copy_from_slice(&(payload.len() as u64).to_le_bytes());
 
     let total = off7 + cumulative_comp as usize;
     out.truncate(total);
