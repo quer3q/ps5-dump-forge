@@ -21,7 +21,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   them, U3), `awake.rs` (`awake()`: one refcounted U8 guard for jobs, paired peers and browser
   uploads/downloads), BLAKE3 verification (`verify.rs`: 8 MiB slice hashes on a pool of up to 8 threads (hashed inline if none starts),
   at most 64 files and 64 MiB of partial slices held at once, past that a file hashed by a second read; fast
-  sample or full), `fself.rs` (`Signed`: unsigned PS5 ELF executables served as fake-signed SELFs, make_fself's bytes;
+  sample or full), `fself.rs` (`Signed`: unsigned PS5 and PS4 ELF executables served as fake-signed SELFs, make_fself's bytes;
   `unsigned`), `inspect.rs` (cover, firmware, backport firmware from executables, embedded DLC; default and
   generated output names), `prefetch.rs` (read-ahead thread), `delete.rs` (Edit's and Storage's delete,
   Storage's move; `in_use`, the job-path guard; a `flink://` path handed to its peer, `delete_remote`/`move_remote`;
@@ -409,7 +409,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   threads create, write, sync and close them (at most 13 files in flight; joined before the folder's sync, so the
   macOS F_FULLFSYNC barrier and FreeBSD's per-file `sync_retry` hold); larger files take the old path.
 - Every conversion fake-signs a plain ELF executable (user request, from a Borderlands 4 dump that never started; core `fself.rs`): a file with an
-  executable extension (`sdk::is_executable`; a `.bin` only when named `eboot*` or at the game root (issue #103: `tllr-boot.bin`), so data `.bin` files aren't opened), the ELF magic and `e_type` `0xFE10`/`0xFE18` (`fakelib*` included)
+  executable extension (`sdk::is_executable`; a `.bin` only when named `eboot*` or at the game root (issue #103: `tllr-boot.bin`), so data `.bin` files aren't opened), the ELF magic and `e_type` `0xFE10`/`0xFE18`, or an older PS4 game's `0xFE00` (`fakelib*` included; a PS4 game's too, issue #131: CE-100008-9)
   doesn't launch, so `Inspection.unsigned` lists it (CLI `unsigned:` line; Edit's source card warn note and a
   Build summary line, `common.unsigned`, not for a patch) and a conversion or Pack job (not an edit, Extract, transfer or install)
   serves it through `fself::Signed` right after the backport step, before the AMPR index: byte for byte
@@ -1011,7 +1011,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   mapping (`ps4::zlib_level`: smallest 9, balanced 6, fast 1, `stored` every block stored, LibOrbisPkg's bytes; a block kept
   compressed only when it saves 5% and passes `console_safe`, a block `ffpfsc_block::incompressible` rules out stored untried; blocks compressed on every core in order (as MkPFS; Sony's orbis-pub-cmd, which PSVIETHOA drives, makes the same per-block layout; LibOrbisPkg stores every block); vendor patches 0034, 0036; `stored` is the fallback; Build's and Edit's level chips, hints worded for zlib (`target.ps4Kraken`)), read back and compared, local output only, `.part` + no-replace publish; the free-space
   preflight still asks for every block stored); an add-on only
-  into a folder. Skipped for PS4: zstd/LZ4 packs, backport, the AMPR runtime and index, fself signing, module-case fixes,
+  into a folder. Skipped for PS4: zstd/LZ4 packs, backport, the AMPR runtime and index, module-case fixes,
   Sony metadata, DLC packages and strip (`OPTIONS`: given any of those it is a finding; the UI hides them). Refusals: an update
   alone (`UPDATE_ALONE`: it holds only what it changed), an add-on into anything but a folder, `--to pkg` of an update or add-on,
   a PS4 `.pkg` edited in place (Edit files rebuilds a PS4 game's `.pkg`: the edited tree through `ps4::package` with `in_place`,

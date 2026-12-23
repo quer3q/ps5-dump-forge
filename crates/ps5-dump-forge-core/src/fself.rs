@@ -1,4 +1,4 @@
-//! A game's unsigned PS5 executables (plain ELF, `e_type` `0xFE10`/`0xFE18`) served as
+//! A game's unsigned PS5 or PS4 executables (plain ELF, `e_type` `0xFE00`/`0xFE10`/`0xFE18`) served as
 //! fake-signed SELFs: the console's loader refuses a plain ELF, so such a game never starts.
 //! Byte for byte ampr-emu-ng's `tools/make_fself.py --ptype fake` (paid `0x3100000000000002`, ptype 1): header, entry pairs per segment, ELF and program headers, ex-info (ELF SHA-256), zero NPDRM, meta, footer, signature, the segments, `PT_SCE_VERSION`.
 
@@ -9,6 +9,8 @@ use sha2::{Digest, Sha256};
 
 use crate::sdk::{ELF, MAX_EXECUTABLES, is_executable, le};
 
+/// Older PS4 games' `eboot.bin`.
+const ET_SCE_EXEC: u16 = 0xFE00;
 const ET_SCE_EXEC_ASLR: u16 = 0xFE10;
 const ET_SCE_DYNAMIC: u16 = 0xFE18;
 const PT_LOAD: u32 = 1;
@@ -29,7 +31,7 @@ const HEAD: u64 = 0x4000;
 const PAID: u64 = 0x3100_0000_0000_0002;
 const PTYPE_FAKE: u64 = 1;
 
-/// The executables (by extension) that are unsigned PS5 ELFs, in `files()` order (`fakelib*/` included).
+/// The executables (by extension) that are unsigned ELFs, in `files()` order (`fakelib*/` included).
 /// ponytail: at most `MAX_EXECUTABLES` are found (a game has a few dozen).
 pub(crate) fn unsigned(tree: &mut dyn SourceTree) -> Vec<String> {
     let paths: Vec<String> = tree
@@ -83,7 +85,8 @@ pub(crate) fn root_launcher(tree: &mut dyn SourceTree, path: &str) -> bool {
 
 fn is_unsigned(head: &[u8]) -> bool {
     let kind = le::<2>(head, 0x10).map(u16::from_le_bytes);
-    le::<4>(head, 0) == Some(ELF) && matches!(kind, Some(ET_SCE_EXEC_ASLR | ET_SCE_DYNAMIC))
+    le::<4>(head, 0) == Some(ELF)
+        && matches!(kind, Some(ET_SCE_EXEC | ET_SCE_EXEC_ASLR | ET_SCE_DYNAMIC))
 }
 
 fn align16(x: u64) -> Option<u64> {
@@ -114,7 +117,7 @@ fn plan(tree: &mut dyn SourceTree, path: &str, elf_size: u64) -> Result<Plan, St
     let u32_at = |b: &[u8], at| le::<4>(b, at).map(u32::from_le_bytes);
     let u64_at = |b: &[u8], at| le::<8>(b, at).map(u64::from_le_bytes);
     if h.len() < 0x40 || !is_unsigned(h) {
-        return Err("not a whole PS5 ELF header".into());
+        return Err("not a whole PS5 or PS4 ELF header".into());
     }
     // make_fself's own refusals.
     if h[4] != 2 || h[5] != 1 {
@@ -242,7 +245,7 @@ fn plan(tree: &mut dyn SourceTree, path: &str, elf_size: u64) -> Result<Plan, St
     })
 }
 
-/// A tree whose unsigned PS5 executables read as fake-signed SELFs at their SELF sizes; every other file as it is.
+/// A tree whose unsigned executables read as fake-signed SELFs at their SELF sizes; every other file as it is.
 pub(crate) struct Signed {
     inner: Box<dyn SourceTree>,
     files: Vec<SourceFile>,
@@ -442,7 +445,7 @@ impl SourceTree for Signed {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::sdk::tests::Files;
     use crate::sdk::{PROCESS_PARAM_MAGIC, PT_SCE_PROCPARAM, highest_sdk, ps5_sdk};
@@ -451,7 +454,7 @@ mod tests {
 
     /// An eboot-like ELF: a PT_LOAD of 0x4321 bytes holding the process param, a RELRO,
     /// a PT_DYNAMIC (no entry), a PT_SCE_VERSION, section headers left at the end.
-    fn elf(kind: u16) -> Vec<u8> {
+    pub(crate) fn elf(kind: u16) -> Vec<u8> {
         let mut f: Vec<u8> = (0..0x58C0u32).map(|i| (i * 7 + 3) as u8).collect();
         let mut put = |at: usize, b: &[u8]| f[at..at + b.len()].copy_from_slice(b);
         put(0, &ELF);

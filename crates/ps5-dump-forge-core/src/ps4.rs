@@ -609,6 +609,43 @@ mod tests {
         out
     }
 
+    /// A plain ELF fails with CE-100008-9 on the console (#131).
+    #[test]
+    fn unsigned_executables_are_signed() {
+        const SELF: [u8; 4] = [0x4F, 0x15, 0x3D, 0x1D];
+        let elf = crate::fself::tests::elf;
+        let dir = crate::test_dir("ps4-fself");
+        let src = dir.join("src");
+        let files = [
+            ("eboot.bin", elf(0xFE00)),
+            ("sce_module/libc.prx", elf(0xFE18)),
+            ("data/a.bin", data(5, 90_000)),
+        ];
+        game(&src, "01.00", "gd", &files);
+        let unsigned = |path: &Path| crate::inspect_with(path, None).unwrap().unsigned;
+        assert_eq!(unsigned(&src), ["eboot.bin", "sce_module/libc.prx"]);
+
+        let folder = dir.join("folder");
+        run(&request(&src, "folder", &folder)).unwrap();
+        let signed = tree(&folder);
+        assert!(signed["eboot.bin"].starts_with(&SELF));
+        assert!(signed["sce_module/libc.prx"].starts_with(&SELF));
+        assert_eq!(signed["data/a.bin"], files[2].1);
+
+        // Through the package the same bytes; an executable signed already stays as it is.
+        let pkg = dir.join("game.pkg");
+        run(&request(&src, "pkg", &pkg)).unwrap();
+        assert!(unsigned(&pkg).is_empty());
+        let back = dir.join("back");
+        run(&request(&pkg, "folder", &back)).unwrap();
+        let back = tree(&back);
+        for (path, _) in &files {
+            assert_eq!(back[*path], signed[*path], "{path}");
+        }
+        // The source is never touched.
+        assert_eq!(tree(&src)["eboot.bin"], files[0].1);
+    }
+
     #[test]
     fn game_round_trips_through_a_ps4_package() {
         let dir = crate::test_dir("ps4-round");
