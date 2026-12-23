@@ -1,7 +1,17 @@
-name: Android build (arm64 + armv7)
+name: Android build (arm64-v8a)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "app/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/android.yml"
   pull_request:
     paths:
       - "app/**"
@@ -15,12 +25,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-${{ github.ref }}
+  group: android-arm64-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   android:
-    name: Android APK + AAB (arm64-v8a + armeabi-v7a)
+    name: Android APK + AAB (arm64-v8a)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -46,16 +56,15 @@ jobs:
       - name: Install Android NDK
         run: |
           sdkmanager "ndk;${NDK_VERSION}"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
 
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install --no-self-update
           rustc -Vv
 
-      - name: Install Rust Android targets
-        run: |
-          rustup target add aarch64-linux-android armv7-linux-androideabi
+      - name: Install Rust Android target
+        run: rustup target add aarch64-linux-android
 
       - name: Install frontend dependencies
         working-directory: app
@@ -65,24 +74,23 @@ jobs:
         working-directory: app
         run: npm run tauri android init -- --ci
 
-      - name: Build APKs for both requested ABIs
+      - name: Build arm64-v8a APK
         working-directory: app
-        run: npm run tauri android build -- --apk --target aarch64 --target armv7 --ci
+        run: npm run tauri android build -- --apk --target aarch64 --ci
 
-      - name: Build Android App Bundle for both requested ABIs
+      - name: Build arm64-v8a Android App Bundle
         working-directory: app
-        run: npm run tauri android build -- --aab --target aarch64 --target armv7 --ci
+        run: npm run tauri android build -- --aab --target aarch64 --ci
 
       - name: Verify Android outputs
         run: |
-          find app/src-tauri/gen/android/app/build/outputs -type f \\( -name '*.apk' -o -name '*.aab' \\) -print
-          test -n "$(find app/src-tauri/gen/android/app/build/outputs -type f \\( -name '*.apk' -o -name '*.aab' \\) -print -quit)"
+          find app/src-tauri/gen/android/app/build/outputs -type f \( -name '*.apk' -o -name '*.aab' \) -print
           test -n "$(find app/src-tauri/gen/android/app/build/outputs -type f -name '*.apk' -print -quit)"
           test -n "$(find app/src-tauri/gen/android/app/build/outputs -type f -name '*.aab' -print -quit)"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: ps5-dump-forge-android-builds
+          name: ps5-dump-forge-android-arm64
           path: |
             app/src-tauri/gen/android/app/build/outputs/**/*.apk
             app/src-tauri/gen/android/app/build/outputs/**/*.aab
