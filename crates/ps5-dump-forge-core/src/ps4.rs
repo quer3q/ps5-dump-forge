@@ -35,13 +35,33 @@ pub(crate) fn is_ps4_pkg(path: &Path) -> bool {
             .is_ok_and(|()| ps4_pkg::is_ps4_magic(&magic))
 }
 
-/// A PS4 update `.pkg` (peek only).
+/// A PS4 update: a `.pkg` (peek only) or a folder on this device (its `param.sfo` only).
 pub(crate) fn is_update(path: &Path) -> bool {
+    if path.is_dir() {
+        return is_update_folder(path);
+    }
     is_ps4_pkg(path)
         && ps4_pkg::peek_path(path)
             .ok()
             .flatten()
             .is_some_and(|i| i.kind == Ps4Kind::Patch)
+}
+
+fn is_update_folder(path: &Path) -> bool {
+    use std::io::Read;
+    let sfo = path.join("sce_sys/param.sfo");
+    // A FIFO there would block the open.
+    if !sfo.is_file() {
+        return false;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(sfo)
+        .and_then(|f| f.take(source::MAX_PARAM_BYTES).read_to_end(&mut bytes))
+        .is_ok()
+        && parse_sfo(&bytes).is_some_and(|(params, _)| {
+            ps4_pkg::sfo_text(&params, "CATEGORY")
+                .is_some_and(|c| Ps4Kind::of_category(&c) == Some(Ps4Kind::Patch))
+        })
 }
 
 pub(crate) fn open_pkg(path: &Path) -> anyhow::Result<Ps4Package> {
@@ -278,6 +298,12 @@ pub(crate) fn open_merged(
     game: &Path,
     ctx: &Ctx,
 ) -> anyhow::Result<(Box<dyn SourceTree>, SourceStamp)> {
+    // First: the Queue tells a refused merge from a Make patch by this line too.
+    ctx.log(format!(
+        "PS4 merge: {} into {}",
+        update.display(),
+        game.display()
+    ));
     let is_game = is_ps4_pkg(game)
         && ps4_pkg::peek_path(game)
             .ok()
@@ -286,10 +312,11 @@ pub(crate) fn open_merged(
     if !is_game {
         return Err(preflight_failed(vec![BASE_PKG.into()]));
     }
-    let stamp = SourceStamp::take(update, Kind::Pkg)?.with_parts(&[game.to_path_buf()])?;
+    let kind = Kind::of(update)?;
+    let stamp = SourceStamp::take(update, kind)?.with_parts(&[game.to_path_buf()])?;
     let merged = Ps4Merged::new(
         open_source(game, Kind::Pkg, ctx.cancel)?,
-        open_source(update, Kind::Pkg, ctx.cancel)?,
+        open_source(update, kind, ctx.cancel)?,
     )
     .map_err(|e| anyhow::anyhow!("{}: {e}", update.display()))?;
     let m = merged.info();
@@ -678,21 +705,57 @@ mod tests {
             &request(&update, "folder", &dir.join("alone")),
             UPDATE_ALONE,
         );
-        let out = dir.join("merged");
-        let mut req = request(&update, "folder", &out);
-        req.patch_base = Some(base);
-        run(&req).unwrap();
-        let merged = tree(&out);
-        assert_eq!(merged["data/a.bin"], changed);
-        assert_eq!(merged["data/c.bin"], new);
-        assert_eq!(merged["data/b.bin"], files_v1()[2].1);
-        let params = ps5upload_pkg::sfo_params(&merged["sce_sys/param.sfo"]).unwrap();
-        let text = |k| ps4_pkg::sfo_text(&params, k).unwrap();
-        assert_eq!(
-            (text("CATEGORY"), text("APP_VER")),
-            ("gd".into(), "01.01".into())
+        // The update as a folder, with the `param.json` a real dump carries (issue #126).
+        let folder = dir.join("update-folder");
+        game(
+            &folder,
+            "01.01",
+            "gp",
+            &[
+                ("eboot.bin", data(3, 70_000)),
+                ("data/a.bin", changed.clone()),
+                ("data/c.bin", new.clone()),
+                ("sce_sys/param.json", br#"{"gameIntent":{}}"#.to_vec()),
+            ],
         );
-        assert!(merged.contains_key("sce_sys/param.json"));
+        refused(
+            &request(&folder, "folder", &dir.join("alone")),
+            UPDATE_ALONE,
+        );
+
+        let check = |out: &Path| {
+            let merged = tree(out);
+            assert_eq!(merged["data/a.bin"], changed);
+            assert_eq!(merged["data/c.bin"], new);
+            assert_eq!(merged["data/b.bin"], files_v1()[2].1);
+            let params = ps5upload_pkg::sfo_params(&merged["sce_sys/param.sfo"]).unwrap();
+            let text = |k| ps4_pkg::sfo_text(&params, k).unwrap();
+            assert_eq!(
+                (text("CATEGORY"), text("APP_VER")),
+                ("gd".into(), "01.01".into())
+            );
+            let json = preflight::parse_param(&merged["sce_sys/param.json"]);
+            assert_eq!(json.title_id.as_deref(), Some("CUSA01234"));
+            assert_eq!(json.param_json.unwrap()["contentVersion"], "01.01");
+        };
+        for (name, source) in [("file", &update), ("dir", &folder)] {
+            let out = dir.join(format!("merged-{name}"));
+            let mut req = request(source, "folder", &out);
+            req.patch_base = Some(base.clone());
+            run(&req).unwrap();
+            check(&out);
+
+            let pkg = dir.join(format!("merged-{name}.pkg"));
+            let mut req = request(source, "pkg", &pkg);
+            req.patch_base = Some(base.clone());
+            run(&req).unwrap();
+            let back = dir.join(format!("back-{name}"));
+            run(&request(&pkg, "folder", &back)).unwrap();
+            check(&back);
+        }
+        let mut req = request(&folder, "pkg", &folder.join("in.pkg"));
+        req.patch_base = Some(base);
+        refused(&req, "is inside the source folder");
     }
 
     #[test]
