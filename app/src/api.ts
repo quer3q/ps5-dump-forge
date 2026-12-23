@@ -125,7 +125,7 @@ export interface ConvertRequest {
   leave_out?: string[];
   /** Missing: true. */
   replace_ampr_emu?: boolean;
-  /** A patch `.pkg` source: the base `.pkg` it is applied to (this device only). */
+  /** A patch `.pkg` or PS4 update (`.pkg` or folder) source: the base `.pkg` (this device only); another folder source: a Make patch. */
   patch_base?: string | null;
   /** With `patch_base` and a folder source: rebuild the whole patch (CLI only; the UI never sets it). */
   patch_rebuild?: boolean;

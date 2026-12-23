@@ -73,7 +73,7 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
             whole updated game is converted (every base block is checked against its SHA3).
             With a folder as the source and --to pkg: makes an update (LIH) of the base plus
             the folder's files (changed and new); the base must be a plaintext Kraken .pkg.
-            With a PS4 update .pkg as the source: its PS4 game, a local .pkg; the
+            With a PS4 update (.pkg or folder) as the source: its PS4 game, a local .pkg; the
             update is merged into it (any --to, pkg = a PS4 package)
   --patch-rebuild
             with that update: its target is a plain full rebuild (the base's image layout
