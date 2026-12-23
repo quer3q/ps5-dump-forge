@@ -111,7 +111,6 @@ jobs:
   # The release APKs build a package on emulators, the app in the background (their x86-64 images translate ARM).
   smoke:
     needs: build
-    permissions: { contents: read, checks: write }
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -119,11 +118,7 @@ jobs:
       matrix:
         include:
           - { api: "30", abi: armeabi-v7a }
-          - { api: "34", abi: arm64-v8a, n: "1" }
-          - { api: "34", abi: arm64-v8a, n: "2" }
-          - { api: "34", abi: arm64-v8a, n: "3" }
-          - { api: "34", abi: arm64-v8a, n: "4" }
-          - { api: "34", abi: arm64-v8a, n: "5" }
+          - { api: "34", abi: arm64-v8a }
           - { api: "37.0", abi: arm64-v8a }
     steps:
       - uses: actions/checkout@v7
@@ -134,20 +129,11 @@ jobs:
           name: release-android
           path: dist
       - run: sudo chmod 666 /dev/kvm
-      - run: scripts/smoke-android.sh "${{ matrix.api }}" dist/*-${{ matrix.abi }}.apk 2>&1 | tee build.log
-      - if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          { sudo apt-get update; sudo apt-get install -y imagemagick; } > /dev/null 2>&1 || true
-          montage $(ls -tr smoke/*.png) -tile x1 -geometry 270x600+4+0 -quality 50 s.jpg || touch s.jpg
-          { tail -c 22000 build.log; echo ==LOG; grep -aE 'AndroidRuntime|F DEBUG|F libc|Rust|am_|wm_|JobService|foreground|vold|surfaceflinger|system_server' smoke/logcat.txt | grep -v s_gl | grep -aE 'dumpforge|FATAL|DEBUG|Rust|vold|am_kill|am_proc_died|Exit' | cut -c1-250 | tail -c 5000; echo; echo ==JPG; base64 -w0 s.jpg | head -c 40000; echo; echo ==PICK; } > out.txt || true
-          jq -n --rawfile t out.txt --arg s "$GITHUB_SHA" --arg n "diag-e-${{ matrix.api }}-${{ matrix.n }}" '{name:$n,head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' > out.json
-          gh api "repos/$GITHUB_REPOSITORY/check-runs" --input out.json > /dev/null
+      - run: scripts/smoke-android.sh "${{ matrix.api }}" dist/*-${{ matrix.abi }}.apk
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: smoke-${{ matrix.api }}${{ matrix.n }}
+          name: smoke-${{ matrix.api }}
           path: smoke
           retention-days: 3
 

@@ -105,7 +105,7 @@ fail() {
 }
 shot() { adb exec-out screencap -p > "$out/$1.png" || true; }
 # The page's texts and where they are; the WebView builds its tree only once something asks for it.
-dump() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb exec-out cat /sdcard/ui.xml > "$out/ui.xml"; }
+dump() { rm -f "$out/ui.xml"; adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb exec-out cat /sdcard/ui.xml > "$out/ui.xml"; }
 texts() { python3 - "$out/ui.xml" << 'EOF'
 import re, sys
 print("on screen:", re.findall(r'(?:text|content-desc)="([^"]+)"', open(sys.argv[1], encoding="utf-8").read()))
@@ -178,7 +178,8 @@ sleep 2
 start
 sleep 4
 shot done
-dump && texts
+dump || fail "the page can't be read after the job"
+texts
 grep -q '\.pkg is done' "$out/ui.xml" || fail "the page doesn't say the job is done"
 # Android may destroy a hidden activity and make it again.
 pid=$(adb shell pidof "$pkg")
@@ -188,8 +189,10 @@ sleep 4
 start
 sleep 8
 shot again
-dump && texts
-echo "process: $pid, then $(adb shell pidof "$pkg" || echo none)"
+again=$(adb shell pidof "$pkg") || fail "the app didn't come back"
+echo "process: $pid, then $again"
+dump || fail "the page can't be read after the return"
+texts
 [[ -n $(find_text 'Pick|Build|Convert.*') ]] || fail "blank after Android destroyed the hidden activity"
 logs
 adb shell dumpsys package com.google.android.webview | grep -m1 versionName || true
