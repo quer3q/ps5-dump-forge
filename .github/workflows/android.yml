@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   android:
-    name: Android APK (arm64-v8a + armeabi-v7a)
+    name: Android APK + AAB (arm64-v8a + armeabi-v7a)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -69,14 +69,22 @@ jobs:
         working-directory: app
         run: npm run tauri android build -- --apk --target aarch64 --target armv7 --ci
 
-      - name: Verify APK outputs
+      - name: Build Android App Bundle for both requested ABIs
+        working-directory: app
+        run: npm run tauri android build -- --aab --target aarch64 --target armv7 --ci
+
+      - name: Verify Android outputs
         run: |
-          find app/src-tauri/gen/android/app/build/outputs -type f -name '*.apk' -print
+          find app/src-tauri/gen/android/app/build/outputs -type f \\( -name '*.apk' -o -name '*.aab' \\) -print
+          test -n "$(find app/src-tauri/gen/android/app/build/outputs -type f \\( -name '*.apk' -o -name '*.aab' \\) -print -quit)"
           test -n "$(find app/src-tauri/gen/android/app/build/outputs -type f -name '*.apk' -print -quit)"
+          test -n "$(find app/src-tauri/gen/android/app/build/outputs -type f -name '*.aab' -print -quit)"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: ps5-dump-forge-android-apks
-          path: app/src-tauri/gen/android/app/build/outputs/**/*.apk
+          name: ps5-dump-forge-android-builds
+          path: |
+            app/src-tauri/gen/android/app/build/outputs/**/*.apk
+            app/src-tauri/gen/android/app/build/outputs/**/*.aab
           if-no-files-found: error
           retention-days: 7
