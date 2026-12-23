@@ -21,6 +21,8 @@ image=$(grep -m1 "${SMOKE_IMAGE:-google_apis};" <<< "$images")
 [[ -n $image ]] || { echo "no image for $api"; exit 1; }
 sdkmanager --install "$image" emulator platform-tools > /dev/null
 echo no | avdmanager create avd -n smoke -k "$image" -d pixel_6 --force > /dev/null
+# No navigation bar: Android 17's image crashes sampling the colours behind it on a software GPU.
+[[ $api == 3[0-6]* ]] || sed -i '/^hw.mainKeys/d; $a hw.mainKeys=yes' "$ANDROID_AVD_HOME/smoke.avd/config.ini"
 emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu "${SMOKE_GPU:-swiftshader_indirect}" -memory 4096 -partition-size 4096 > "$out/emulator.txt" 2>&1 &
 emulator=$!
 trap 'adb emu kill > /dev/null 2>&1 || true; echo "== emulator"; tail -n 25 "$out/emulator.txt"' EXIT
@@ -33,6 +35,7 @@ df -h / | tail -n1
 timeout 420 bash -c 'until [[ $(adb shell getprop sys.boot_completed 2> /dev/null | tr -d "\r") == 1 ]]; do sleep 3; done'
 # Android 17's image restarts its system server once after its first boot: wait for a minute of calm.
 calm=0
+[[ -z ${SMOKE_BUTTONS:-} ]] || timeout 200 bash -c 'until adb shell cmd overlay enable com.android.internal.systemui.navbar.threebutton 2>&1 | tee /dev/stderr | grep -qv .; do sleep 1; [[ $((++n)) -gt 60 ]] && break; done' || true
 for _ in {1..60}; do
   if adb shell pm path android 2> /dev/null | grep -q ^package: && adb shell settings get global device_name > /dev/null 2>&1; then
     calm=$((calm + 1))
@@ -42,6 +45,7 @@ for _ in {1..60}; do
   [[ $calm -ge 12 ]] && break
   sleep 5
 done
+echo "calm: $calm; restarts: $(adb logcat -d -b crash | grep -c 'Cmdline: /system/bin/surfaceflinger' || true)"
 echo "ABIs: $(adb shell getprop ro.product.cpu.abilist)"
 adb install -r "$apk"
 adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow || true

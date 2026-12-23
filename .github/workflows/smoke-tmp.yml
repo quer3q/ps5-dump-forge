@@ -15,11 +15,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { api: "37.0", abi: arm64-v8a, n: 1, gpu: swangle, image: google_apis }
-          - { api: "37.0", abi: arm64-v8a, n: 2, gpu: swiftshader, image: google_apis }
-          - { api: "37.0", abi: arm64-v8a, n: 3, gpu: guest, image: google_apis }
-          - { api: "37.0", abi: arm64-v8a, n: 4, gpu: swangle, image: google_apis_ps16k }
-          - { api: "37.0", abi: arm64-v8a, n: 5, gpu: swiftshader_indirect, image: google_apis_ps16k }
+          - { api: "37.0", abi: arm64-v8a, n: 1, gpu: swiftshader_indirect, image: google_apis, buttons: "" }
+          - { api: "37.0", abi: arm64-v8a, n: 2, gpu: swiftshader_indirect, image: google_apis_ps16k, buttons: "" }
+          - { api: "37.0", abi: arm64-v8a, n: 3, gpu: swiftshader_indirect, image: google_apis, buttons: "1" }
+          - { api: "37.1", abi: arm64-v8a, n: 4, gpu: swiftshader_indirect, image: google_apis, buttons: "" }
+          - { api: "36", abi: arm64-v8a, n: 5, gpu: swiftshader_indirect, image: google_apis, buttons: "" }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,6 +33,7 @@ jobs:
       - run: sudo chmod 666 /dev/kvm
       - env:
           SMOKE_GPU: ${{ matrix.gpu }}
+          SMOKE_BUTTONS: ${{ matrix.buttons }}
           SMOKE_IMAGE: ${{ matrix.image }}
         run: scripts/smoke-android.sh "${{ matrix.api }}" dist/*-${{ matrix.abi }}.apk 2>&1 | tee build.log
       - if: always()
@@ -45,6 +46,6 @@ jobs:
           convert smoke/picker.png -resize 400x -quality 50 p.jpg || touch p.jpg
           { tail -c 7000 build.log; echo ==UI; grep -oE 'text="[^"]+"' smoke/ui.xml | head -c 4000
             echo ==LOG; grep -E 'AndroidRuntime|F DEBUG|F libc|Rust|am_(kill|proc_died|crash|proc_start|anr)|wm_(finish|destroy|on_destroy)|Killing|has died|Force stop|SIG|CONSOLE' smoke/logcat.txt | grep -v s_gl | grep -E 'dumpforge|AndroidRuntime|DEBUG|libc|Rust|CONSOLE' | cut -c1-400 | tail -c 7000; echo; echo ==JPG; base64 -w0 s.jpg | head -c 22000; echo; echo ==PICK; base64 -w0 p.jpg | head -c 24000; } > out.txt || true
-          jq -n --rawfile t out.txt --arg s "$GITHUB_SHA" --arg n "diag-q-${{ matrix.api }}-${{ matrix.n }}" '{name:$n,head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' > out.json
+          jq -n --rawfile t out.txt --arg s "$GITHUB_SHA" --arg n "diag-q-${{ matrix.n }}" '{name:$n,head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' > out.json
           gh api "repos/$GITHUB_REPOSITORY/check-runs" --input out.json > /dev/null
 
