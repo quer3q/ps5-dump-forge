@@ -1,0 +1,82 @@
+name: Android build (arm64 + armv7)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "app/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/android.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android APK (arm64-v8a + armeabi-v7a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      NDK_VERSION: 27.2.12479018
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK
+        run: |
+          sdkmanager "ndk;${NDK_VERSION}"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install --no-self-update
+          rustc -Vv
+
+      - name: Install Rust Android targets
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi
+
+      - name: Install frontend dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: Initialize Tauri Android project
+        working-directory: app
+        run: npm run tauri android init -- --ci
+
+      - name: Build APKs for both requested ABIs
+        working-directory: app
+        run: npm run tauri android build -- --apk --target aarch64 --target armv7 --ci
+
+      - name: Verify APK outputs
+        run: |
+          find app/src-tauri/gen/android/app/build/outputs -type f -name '*.apk' -print
+          test -n "$(find app/src-tauri/gen/android/app/build/outputs -type f -name '*.apk' -print -quit)"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ps5-dump-forge-android-apks
+          path: app/src-tauri/gen/android/app/build/outputs/**/*.apk
+          if-no-files-found: error
+          retention-days: 7
