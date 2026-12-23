@@ -384,7 +384,7 @@ impl SourceTree for RuntimeInstalled {
     }
     fn read_range(&mut self, path: &str, offset: u64, len: usize) -> crate::Result<Vec<u8>> {
         if path.eq_ignore_ascii_case(&self.module) {
-            let start = (offset as usize).min(self.runtime.len());
+            let start = offset.min(self.runtime.len() as u64) as usize;
             let end = start.saturating_add(len).min(self.runtime.len());
             return Ok(self.runtime[start..end].to_vec());
         }
@@ -467,8 +467,8 @@ impl SourceTree for Overlay<'_> {
 
     fn read_range(&mut self, path: &str, offset: u64, len: usize) -> Result<Vec<u8>> {
         if let Some(bytes) = self.memory.get(path) {
-            let at = (offset as usize).min(bytes.len());
-            return Ok(bytes[at..(at + len).min(bytes.len())].to_vec());
+            let at = offset.min(bytes.len() as u64) as usize;
+            return Ok(bytes[at..at.saturating_add(len).min(bytes.len())].to_vec());
         }
         if let Some(file) = self.volumes.get(path) {
             if self.open.as_ref().is_none_or(|(p, _)| p != path) {

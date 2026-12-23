@@ -65,6 +65,26 @@ assert.equal(U.offer("x", ps5), null);
 assert.equal(U.offer(rel("v0.1.1", all("0.1.1")), { version: "0.1.1-pre2", asset: "ps5-dump-forge-{v}-ps5.elf" }), "0.1.1");
 console.log("offer: a newer tag whose assets hold this platform's exact file name");
 
+// ---- the Android app: its own repository's releases, prereleases included ----
+const apk = { version: "0.7.2", asset: "ps5-dump-forge-{v}-android-arm64-v8a.apk", android: true, androidBuild: 1 };
+const droid = (tag, v, more) => ({ ...rel(tag, [U.assetName(v, apk.asset)]), ...more });
+const D = (list, t = apk) => U.offerAndroid(list, t);
+assert.equal(D([droid("v0.7.2-android.1", "0.7.2"), droid("v0.7.2", "0.7.2")]), null, "its own release");
+assert.equal(D([droid("v0.7.2-android.2", "0.7.2"), droid("v0.7.2-android.10", "0.7.2")]), "0.7.2-android.10", "builds by number");
+assert.equal(D([droid("v0.7.2-android.2", "0.7.2")], { ...apk, androidBuild: null }), null, "a build of no release");
+assert.equal(D([droid("v0.7.10-android.1", "0.7.10"), droid("v0.7.9", "0.7.9")]), "0.7.10-android.1");
+assert.equal(D([droid("v0.8.0", "0.8.0")], { ...apk, androidBuild: null }), "0.8.0");
+assert.equal(D([droid("v0.8.0", "0.8.0", { draft: true }), rel("v0.8.1", ["x"]), droid("v0.8.0-rc1", "0.8.0"), null]), null);
+assert.equal(D({ message: "rate limited" }), null);
+assert.equal(
+  await U.checkUpdate(apk, async (url) => {
+    assert.equal(url, U.ANDROID_URL);
+    return new Response(JSON.stringify([droid("v0.7.3-android.1", "0.7.3")]));
+  }),
+  "0.7.3-android.1",
+);
+console.log("offerAndroid: the fork's releases, by version, then build");
+
 // ---- checkUpdate: the request, and every failure is null ----
 const reply = (body, status = 200) => async (url, init) => {
   assert.equal(url, "https://api.github.com/repos/quer3q/ps5-dump-forge/releases/latest");

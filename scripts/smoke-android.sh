@@ -11,6 +11,8 @@ set -euo pipefail
 api=$1 apk=$2 out=${3:-smoke}
 pkg=io.github.sarbazipsdel.ps5dumpforge
 mkdir -p "$out"
+# A device that stopped answering ends its command, not the whole run's time.
+adb() { timeout -k 5 180 adb "$@"; }
 # avdmanager honours XDG_CONFIG_HOME (GitHub sets it), the emulator doesn't.
 export ANDROID_AVD_HOME=$HOME/.android/avd
 mkdir -p "$ANDROID_AVD_HOME"
@@ -24,7 +26,8 @@ sdkmanager --install "$image" emulator platform-tools > /dev/null
 echo no | avdmanager create avd -n smoke -k "$image" -d pixel_6 --force > /dev/null
 emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu "${SMOKE_GPU:-swiftshader_indirect}" -memory 4096 -partition-size 4096 > "$out/emulator.txt" 2>&1 &
 emulator=$!
-trap 'adb emu kill > /dev/null 2>&1 || true; echo "== emulator"; tail -n 25 "$out/emulator.txt"' EXIT
+logs() { adb logcat -d -b main,system,crash,events > "$out/logcat.txt" 2> /dev/null || true; }
+trap 'logs; adb emu kill > /dev/null 2>&1 || true; echo "== emulator"; tail -n 25 "$out/emulator.txt"' EXIT
 for _ in {1..60}; do
   kill -0 $emulator 2> /dev/null || { echo "the emulator stopped"; exit 1; }
   [[ $(adb get-state 2> /dev/null) == device ]] && break
@@ -76,6 +79,7 @@ for try in 1 2 3 4; do
 done
 fail() {
   echo "FAILED: $*"
+  adb logcat -d -b crash | grep -E "Cmdline|signal|Abort|FATAL|Process:" | tail -n 12 | cut -c1-250 || true
   shot failed
   dump && texts
   adb shell pidof "$pkg" || echo "the app stopped"
@@ -84,7 +88,6 @@ fail() {
   logs
   exit 1
 }
-logs() { adb logcat -d -b main,system,crash,events > "$out/logcat.txt" || true; }
 shot() { adb exec-out screencap -p > "$out/$1.png" || true; }
 # The page's texts and where they are; the WebView builds its tree only once something asks for it.
 dump() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb exec-out cat /sdcard/ui.xml > "$out/ui.xml"; }
@@ -138,7 +141,7 @@ adb shell input keyevent KEYCODE_HOME
 adb shell input keyevent KEYCODE_SLEEP
 done=
 for _ in {1..100}; do
-  files=$(adb shell ls /sdcard/Dumps)
+  files=$(adb shell ls /sdcard/Dumps 2>&1) || echo "ls: $files"
   if grep -q 'PPSA01234.*\.' <<< "$files" && ! grep -q '\.part' <<< "$files"; then done=1; break; fi
   adb shell pidof "$pkg" > /dev/null || fail "the app stopped during the job"
   sleep 3

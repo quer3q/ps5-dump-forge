@@ -123,7 +123,7 @@
 - در اولین اجرا مجوز **دسترسی به همهٔ فایل‌ها** (<span dir="ltr">All files access</span>) را بدهید: برنامه دامپ‌ها را در هر جای حافظهٔ مشترک، کارت <span dir="ltr">SD</span> یا درایو <span dir="ltr">USB</span> می‌خواند و می‌نویسد. در <span dir="ltr">Android 17</span> مجوز **دستگاه‌های اطراف** (<span dir="ltr">Nearby devices</span>) را هم بدهید؛ بدون آن <span dir="ltr">Connect</span>، <span dir="ltr">NAS</span> و <span dir="ltr">PS5</span> در دسترس نیستند.
 - کار با صفحهٔ خاموش هم ادامه پیدا می‌کند و یک اعلان نشان می‌دهد. اگر برنامه را از فهرست برنامه‌های اخیر کنار بزنید، برنامه و کارِ در حال اجرا متوقف می‌شوند.
 - یک بازی کامل به همان اندازهٔ رایانه فضای خالی نیاز دارد. کارت <span dir="ltr">SD</span> با فرمت <span dir="ltr">FAT32</span> فایل بزرگ‌تر از <span dir="ltr">4 GiB</span> را نگه نمی‌دارد؛ از <span dir="ltr">exFAT</span> استفاده کنید.
-- به‌روزرسانی از داخل برنامه وجود ندارد. اگر <span dir="ltr">Android</span> فایل <span dir="ltr">`.apk`</span> جدیدتر را به‌دلیل تفاوت امضا نپذیرفت، ابتدا نسخهٔ قبلی را حذف کنید (دامپ‌های شما باقی می‌مانند؛ دستگاه‌های جفت‌شده و <span dir="ltr">NAS</span>های ذخیره‌شده پاک می‌شوند).
+- برنامه انتشار نسخهٔ جدید را خبر می‌دهد و فایل <span dir="ltr">`.apk`</span> آن را در مرورگر باز می‌کند. اگر <span dir="ltr">Android</span> فایل <span dir="ltr">`.apk`</span> جدیدتر را به‌دلیل تفاوت امضا نپذیرفت، ابتدا نسخهٔ قبلی را حذف کنید (دامپ‌های شما باقی می‌مانند؛ دستگاه‌های جفت‌شده و <span dir="ltr">NAS</span>های ذخیره‌شده پاک می‌شوند).
 
 ### <span dir="ltr">Linux</span> (<span dir="ltr">x86-64</span> یا <span dir="ltr">arm64</span>، با <span dir="ltr">glibc 2.35</span> یا بالاتر، مثلاً <span dir="ltr">Ubuntu 22.04</span> یا جدیدتر)
 

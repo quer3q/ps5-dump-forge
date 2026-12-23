@@ -71,7 +71,7 @@ export const transport: Transport = {
   notifications: () => Promise.resolve(null),
   setNotifications: () => Promise.resolve(null),
   updateTarget: async () => {
-    const t = await invoke<{ version: string; asset: string; selfUpdate?: boolean }>("update_target");
+    const t = await invoke<{ version: string; asset: string; selfUpdate?: boolean; android?: boolean; androidBuild?: number | null }>("update_target");
     selfUpdates = t.selfUpdate === true;
     return t;
   },

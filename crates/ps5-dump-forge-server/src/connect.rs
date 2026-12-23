@@ -432,6 +432,16 @@ impl Connect {
         Connect::start_confined(dir, port, default_share_root(), reach)
     }
 
+    /// Android: paired devices reach the storage volumes mounted now, under `/storage`.
+    pub fn start_volumes(
+        dir: &Path,
+        port: u16,
+        volumes: crate::paths::Volumes,
+    ) -> io::Result<Connect> {
+        let reach = crate::paths::Roots::of_volumes(volumes);
+        Connect::start_confined(dir, port, Some(PathBuf::from("/storage")), Some(reach))
+    }
+
     pub fn start_rooted(dir: &Path, port: u16, share_root: Option<PathBuf>) -> io::Result<Connect> {
         Connect::start_confined(dir, port, share_root, None)
     }

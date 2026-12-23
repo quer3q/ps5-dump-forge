@@ -312,7 +312,7 @@ pub(crate) fn notes(content_id: &str, tree: &mut dyn source::SourceTree) -> Vec<
         };
         if let Some(need) = png_color_needed(name) {
             let head = tree
-                .read_range(&f.path, 0, 26.min(f.size as usize))
+                .read_range(&f.path, 0, f.size.min(26) as usize)
                 .unwrap_or_default();
             let ok = head.len() == 26 && head[..8] == *b"\x89PNG\r\n\x1a\n" && head[24] == 8;
             if !ok || head[25] != need {

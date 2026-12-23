@@ -453,7 +453,7 @@ impl OuterImage {
 
     /// A directory's entries, without an image around them.
     pub fn parse_dirents(block: &[u8], size: u64) -> Vec<Dirent> {
-        let limit = (size as usize).min(block.len());
+        let limit = size.min(block.len() as u64) as usize;
         let mut out = Vec::new();
         let mut o = 0usize;
         while limit - o >= 16 {

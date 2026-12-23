@@ -136,7 +136,7 @@ pub enum Lz4Runtime {
 
 /// How hard a `.pkg` build compresses its image: the encoder's `kraken::Level`, named the same.
 ///
-/// The default is `Smallest` on a computer and `Fast` on the PS5.
+/// The default is `Smallest` on a computer and `Fast` on the PS5 and Android.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum KrakenLevel {
@@ -153,7 +153,7 @@ pub enum KrakenLevel {
 
 impl Default for KrakenLevel {
     fn default() -> Self {
-        if cfg!(target_os = "freebsd") {
+        if cfg!(any(target_os = "freebsd", target_os = "android")) {
             Self::Fast
         } else {
             Self::Smallest

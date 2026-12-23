@@ -722,7 +722,7 @@ impl Ps4Package {
             }
             dir.extend(outer.block(b)?);
         }
-        let dir_len = (le64(uroot, 8) as usize).min(dir.len());
+        let dir_len = le64(uroot, 8).min(dir.len() as u64) as usize;
         let mut image = None;
         let mut pos = 0;
         while pos + 16 <= dir_len {

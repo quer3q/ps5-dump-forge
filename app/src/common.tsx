@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import { createRoot } from "react-dom/client";
 
 import {
+  android,
   api,
   APP_NAME,
   ARCHIVE_PASSWORD_REQUIRED,
@@ -1229,9 +1230,9 @@ export function usePlatform(): RuntimePlatform | null {
   return p;
 }
 
-/** `level`, else the last one picked, else the device's default (core's `KrakenLevel::default`: Smallest on a computer, Fast on the PS5). */
+/** `level`, else the last one picked, else the device's default (core's `KrakenLevel::default`: Smallest on a computer, Fast on the PS5 and Android). */
 export function useKrakenLevel(level: KrakenLevel | null): KrakenLevel {
   const platform = usePlatform(); // every render: hooks can't sit behind `??`
   const saved = usePrefs().krakenLevel;
-  return level ?? saved ?? (platform === "ps5" ? "fast" : "smallest");
+  return level ?? saved ?? (platform === "ps5" || android ? "fast" : "smallest");
 }

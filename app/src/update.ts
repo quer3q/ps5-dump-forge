@@ -3,6 +3,8 @@
 // is silence. No runtime imports, so a plain `node` can drive it (scripts/check-update.mjs).
 
 export const LATEST_URL = "https://api.github.com/repos/quer3q/ps5-dump-forge/releases/latest";
+/** The Android app's own repository: its releases, prereleases `vX.Y.Z-android.N` among them. */
+export const ANDROID_URL = "https://api.github.com/repos/sarbazips-del/ps5-dump-forge/releases?per_page=30";
 export const CHECK_TIMEOUT_MS = 10000;
 
 /** What this build updates to: its version and the release file's full name, `{v}` standing
@@ -10,6 +12,9 @@ export const CHECK_TIMEOUT_MS = 10000;
 export interface Target {
   version: string;
   asset: string;
+  /** The Android app: from `ANDROID_URL`; `androidBuild` is the `N` it was released as, if it was. */
+  android?: boolean;
+  androidBuild?: number | null;
 }
 
 /** `startUpdate`'s rejection when the new version never answered (the UI words it). */
@@ -43,6 +48,23 @@ export function assetName(version: string, asset: string): string {
 export function offer(release: unknown, target: Target): string | null {
   const v = tagVersion((release as { tag_name?: unknown } | null)?.tag_name);
   return v && isNewer(v, target.version) && carries(release, assetName(v, target.asset)) ? v : null;
+}
+
+/** The newest `X.Y.Z` or `X.Y.Z-android.N` to offer the Android app, from a list of releases: a
+ * newer version, or its own version's later build when it knows which build it is. */
+export function offerAndroid(releases: unknown, target: Target): string | null {
+  if (!Array.isArray(releases)) return null;
+  let best: { v: string; n: number; tag: string } | null = null;
+  for (const r of releases as ({ tag_name?: unknown; draft?: unknown } | null)[]) {
+    const m = typeof r?.tag_name === "string" && r.draft !== true ? /^(v[\d.]+?)(?:-android\.(\d{1,9}))?$/.exec(r.tag_name) : null;
+    const v = m && tagVersion(m[1]);
+    if (!m || !v || !carries(r, assetName(v, target.asset))) continue;
+    const n = m[2] === undefined ? 0 : +m[2];
+    const own = target.androidBuild ?? null;
+    if (!isNewer(v, target.version) && !(v === target.version && own !== null && n > own)) continue;
+    if (!best || isNewer(v, best.v) || (v === best.v && n > best.n)) best = { v, n, tag: (r as { tag_name: string }).tag_name.slice(1) };
+  }
+  return best && best.tag;
 }
 
 /** Whether a release body lists the file `name`, uploaded and not empty. */
@@ -88,5 +110,5 @@ export async function ps5Release(current: string, f: typeof fetch = (i, o) => fe
 /** Ask GitHub (no cookies, no cache, `CHECK_TIMEOUT_MS` for the whole answer): the version to
  * offer, or null on anything else. Never rejects. */
 export async function checkUpdate(target: Target, f: typeof fetch = (i, o) => fetch(i, o)): Promise<string | null> {
-  return offer(await ask(LATEST_URL, f), target);
+  return target.android ? offerAndroid(await ask(ANDROID_URL, f), target) : offer(await ask(LATEST_URL, f), target);
 }

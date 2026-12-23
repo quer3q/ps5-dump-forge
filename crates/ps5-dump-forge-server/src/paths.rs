@@ -1,10 +1,11 @@
 //! The roots: where the file browser starts. On a computer they confine nothing; on the PS5
 //! listings and paired devices reach only `/data` and each drive while it is mounted; listings
-//! (not paired devices) also `/user/app`, the installed games, read only.
+//! (not paired devices) also `/user/app`, the installed games, read only. On Android a paired
+//! device reaches the storage volumes mounted now.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::Platform;
@@ -16,10 +17,16 @@ const APP: &str = "/user/app";
 /// Each root with the path it was named by (`/data` may resolve elsewhere).
 type Named = Vec<(PathBuf, PathBuf)>;
 
+/// The storage volumes mounted now, asked on each use.
+pub type Volumes = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
+
 pub(crate) struct Roots {
     list: Vec<Candidate>,
+    /// Android: the roots instead of `list`.
+    volumes: Option<Volumes>,
     /// PS5: [`APP`], in [`Self::current`] and [`Self::confine`] only.
     app: Option<Candidate>,
+    /// The PS5's confinement, Android's too.
     ps5: bool,
     statfs: fn(&Path) -> Option<Mount>,
     /// [`Self::now`] cached for a paired device's calls: a transfer asks for every file.
@@ -82,6 +89,7 @@ impl Roots {
         (
             Self {
                 list,
+                volumes: None,
                 app,
                 ps5,
                 statfs,
@@ -90,6 +98,24 @@ impl Roots {
             },
             notes,
         )
+    }
+
+    /// A paired device's reach on Android: `volumes` only.
+    pub fn of_volumes(volumes: Volumes) -> Self {
+        Self {
+            list: Vec::new(),
+            volumes: Some(volumes),
+            app: None,
+            ps5: true,
+            statfs,
+            ttl: Duration::from_secs(1),
+            cached: Mutex::new(None),
+        }
+    }
+
+    /// Whether `p`, from [`Self::reach`], is a root itself: a paired device never deletes or moves one.
+    pub fn is_root(&self, p: &Path) -> bool {
+        self.ps5 && self.recent().iter().any(|(_, root)| root == p)
     }
 
     /// Canonical, each once; drives only while mounted; then the read-only `/user/app`.
@@ -129,6 +155,11 @@ impl Roots {
 
     fn now(&self) -> Vec<(PathBuf, PathBuf)> {
         let mut roots: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for path in self.volumes.iter().flat_map(|volumes| volumes()) {
+            if let Ok(root) = pin(&path) {
+                roots.push((path, root));
+            }
+        }
         for c in &self.list {
             if let Some(root) = self.live(c).filter(|r| roots.iter().all(|(_, x)| x != r)) {
                 roots.push((c.path.clone(), root));
@@ -223,6 +254,7 @@ impl Roots {
             .collect();
         Roots {
             list,
+            volumes: None,
             app: None,
             ps5: true,
             statfs,
@@ -248,8 +280,12 @@ pub(crate) fn fake_statfs(p: &Path) -> Option<Mount> {
 }
 
 fn outside(p: &Path) -> String {
+    let device = match cfg!(target_os = "android") {
+        true => "device",
+        false => "console",
+    };
     format!(
-        "{} is not on this console's storage or a plugged-in drive",
+        "{} is not on this {device}'s storage or a plugged-in drive",
         p.display()
     )
 }

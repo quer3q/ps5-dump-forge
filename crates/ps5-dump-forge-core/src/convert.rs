@@ -1798,10 +1798,15 @@ pub(crate) fn preflight_failed(findings: Vec<String>) -> anyhow::Error {
     anyhow::anyhow!("preflight failed:\n  {}", findings.join("\n  "))
 }
 
-/// Compression threads: the request's cap, else every core.
+/// Compression threads: the request's cap, else every core (four in a 32-bit process, whose address
+/// space holds no more encoders and their buffers for sure).
 pub(crate) fn compression_threads(req: &ConvertRequest) -> usize {
+    let most = match cfg!(target_pointer_width = "32") {
+        true => 4,
+        false => usize::MAX,
+    };
     match req.compression_threads.unwrap_or(0) {
-        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        0 => std::thread::available_parallelism().map_or(1, |n| n.get().min(most)),
         n => n,
     }
 }

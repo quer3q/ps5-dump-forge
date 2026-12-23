@@ -547,10 +547,19 @@ async fn reveal(app: AppHandle, id: JobId) -> Result<(), String> {
     .await
 }
 
+/// Where this build's releases are: the Android app has its own repository.
+fn repo() -> &'static str {
+    if cfg!(target_os = "android") {
+        "sarbazips-del/ps5-dump-forge"
+    } else {
+        "quer3q/ps5-dump-forge"
+    }
+}
+
 /// A fixed URL, so the webview can't have anything else opened.
 #[tauri::command]
 async fn open_repo() -> Result<(), String> {
-    open_url("https://github.com/quer3q/ps5-dump-forge")
+    open_url(&format!("https://github.com/{}", repo()))
 }
 
 /// The version, this build's release asset name (`{v}` the version), and whether this build
@@ -561,6 +570,9 @@ fn update_target() -> serde_json::Value {
         "version": env!("CARGO_PKG_VERSION"),
         "asset": release_asset(),
         "selfUpdate": can_self_update(),
+        // The `N` of the release tag `vX.Y.Z-android.N` this APK was built for; null in any other build.
+        "androidBuild": option_env!("FORGE_ANDROID_BUILD").and_then(|n| n.parse::<u32>().ok()),
+        "android": cfg!(target_os = "android"),
     })
 }
 
@@ -579,21 +591,27 @@ fn can_self_update() -> bool {
     }
 }
 
-/// Only a plain `X.Y.Z` makes it into the URL.
+/// Only a plain `X.Y.Z` makes it into the URL, on Android also `X.Y.Z-android.N`.
 #[tauri::command]
 async fn open_update(version: String) -> Result<(), String> {
-    let parts: Vec<&str> = version.split('.').collect();
-    let plain = parts.len() == 3
-        && parts
-            .iter()
-            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-    if !plain {
-        return Err(format!("not a release version: {version}"));
-    }
+    let plain = plain_version(&version, cfg!(target_os = "android"))
+        .ok_or_else(|| format!("not a release version: {version}"))?;
     open_url(&format!(
-        "https://github.com/quer3q/ps5-dump-forge/releases/download/v{version}/{}",
-        release_asset().replace("{v}", &version)
+        "https://github.com/{}/releases/download/v{version}/{}",
+        repo(),
+        release_asset().replace("{v}", plain)
     ))
+}
+
+/// The `X.Y.Z` of a release version, with `android` also of `X.Y.Z-android.N`.
+fn plain_version(version: &str, android: bool) -> Option<&str> {
+    let digits = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    let plain = match version.split_once("-android.") {
+        Some((plain, build)) if android && digits(build) => plain,
+        Some(_) => return None,
+        None => version,
+    };
+    (plain.split('.').count() == 3 && plain.split('.').all(digits)).then_some(plain)
 }
 
 #[tauri::command]
@@ -1306,7 +1324,11 @@ pub(crate) fn run_app() {
                         .ok()
                         .and_then(|p| p.parse().ok())
                         .unwrap_or(connect::PORT);
-                    Connect::start(&dir, port)
+                    #[cfg(target_os = "android")]
+                    let started = Connect::start_volumes(&dir, port, Arc::new(protected_folders));
+                    #[cfg(not(target_os = "android"))]
+                    let started = Connect::start(&dir, port);
+                    started
                         .map(Arc::new)
                         .map_err(|e| format!("Connect couldn't start: {}: {e}", dir.display()))
                 }
@@ -1329,7 +1351,6 @@ pub(crate) fn run_app() {
                 }));
                 // A peer's Delete and Move to here are this device's own, refused while quitting.
                 use ps5_dump_forge_core::DeleteError;
-                let keep = || -> Vec<PathBuf> { std::env::home_dir().into_iter().collect() };
                 let starting = || DeleteError::Refused("PS5 Dump Forge is starting".into());
                 let handle = app.handle().clone();
                 let delete: ps5_dump_forge_server::connect_fs::DeleteHook = Arc::new(move |path| {
@@ -1341,7 +1362,7 @@ pub(crate) fn run_app() {
                     if let Some(why) = folder_refusal(path) {
                         return Err(DeleteError::Refused(why));
                     }
-                    state.jobs(&handle).delete_path(path, &keep())
+                    state.jobs(&handle).delete_path(path, &protected_folders())
                 });
                 let handle = app.handle().clone();
                 let move_: ps5_dump_forge_server::connect_fs::MoveHook =
@@ -1354,7 +1375,8 @@ pub(crate) fn run_app() {
                         if let Some(why) = [from, to].into_iter().find_map(folder_refusal) {
                             return Err(DeleteError::Refused(why));
                         }
-                        state.jobs(&handle).move_path(from, to, replace, &keep())
+                        let keep = protected_folders();
+                        state.jobs(&handle).move_path(from, to, replace, &keep)
                     });
                 connect.set_delete_move(delete, move_);
                 let handle = app.handle().clone();
@@ -1487,6 +1509,21 @@ pub(crate) fn run_app() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_release_versions_reach_an_update_url() {
+        assert_eq!(plain_version("0.7.2", false), Some("0.7.2"));
+        assert_eq!(plain_version("0.7.2-android.3", true), Some("0.7.2"));
+        assert_eq!(plain_version("0.7.2-android.3", false), None);
+        for bad in [
+            "0.7",
+            "0.7.2-pre1",
+            "0.7.2-android.",
+            "0.7.2-android.1/../x",
+        ] {
+            assert_eq!(plain_version(bad, true), None, "{bad}");
+        }
+    }
 
     #[test]
     fn a_peer_using_files_here_holds_a_quit_back() {

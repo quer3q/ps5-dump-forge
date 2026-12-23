@@ -452,7 +452,26 @@ pub(crate) fn fs_stat(dir: &Path) -> io::Result<(u64, io::Result<bool>)> {
         return Err(io::Error::last_os_error());
     }
     let free = (vfs.f_bavail as u64).saturating_mul(vfs.f_frsize as u64);
-    Ok((free, Ok(fs.f_type as i64 == MSDOS_SUPER_MAGIC)))
+    let fat = fs.f_type as i64 == MSDOS_SUPER_MAGIC;
+    // Android serves an SD card or USB drive through FUSE: its own file system is in the mounts.
+    #[cfg(target_os = "android")]
+    let fat = fat
+        || std::fs::read("/proc/self/mounts")
+            .is_ok_and(|mounts| android_fat(dir, &String::from_utf8_lossy(&mounts)));
+    Ok((free, Ok(fat)))
+}
+
+/// Whether `/storage/<volume>/...` is a FAT32 volume, mounted at `/mnt/media_rw/<volume>`.
+#[cfg(any(target_os = "android", test))]
+fn android_fat(dir: &Path, mounts: &str) -> bool {
+    let Some(volume) = (dir.strip_prefix("/storage").ok()).and_then(|p| p.iter().next()) else {
+        return false;
+    };
+    let at = Path::new("/mnt/media_rw").join(volume);
+    mounts.lines().any(|line| {
+        let mut fields = line.split(' ').skip(1);
+        fields.next().is_some_and(|on| Path::new(on) == at) && fields.next() == Some("vfat")
+    })
 }
 
 /// FAT12/16/32 report `FAT` or `FAT32`; exFAT has no 4 GiB limit.
@@ -502,6 +521,18 @@ mod tests {
             "{found:?}"
         );
         assert!(found[2].ends_with("data/\u{fc}"), "{found:?}");
+    }
+
+    #[test]
+    fn android_names_a_fat32_card() {
+        let mounts = "/dev/fuse /storage/emulated fuse rw 0 0\n\
+            /dev/block/vold/public:179,1 /mnt/media_rw/1A2B-3C4D vfat rw,uid=1023 0 0\n\
+            /dev/fuse /storage/1A2B-3C4D fuse rw 0 0\n\
+            /dev/block/vold/public:8,1 /mnt/media_rw/5E6F-7A8B exfat rw 0 0\n";
+        let fat = |p: &str| android_fat(Path::new(p), mounts);
+        assert!(fat("/storage/1A2B-3C4D") && fat("/storage/1A2B-3C4D/Dumps/out"));
+        assert!(!fat("/storage/5E6F-7A8B/Dumps") && !fat("/storage/emulated/0/Dumps"));
+        assert!(!fat("/storage") && !fat("/data"));
     }
 
     /// CI's temp folder is on NTFS; the canonical form is a `\\?\` path.

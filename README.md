@@ -157,7 +157,7 @@ file manager.
   and the job.
 - A full game needs as much free space as on a computer. An SD card formatted FAT32 holds no file over 4 GiB:
   use exFAT.
-- There is no in-app update. If Android refuses a newer `.apk` because its signature differs, uninstall the
+- The app tells you about a newer release and opens its `.apk` in the browser. If Android refuses a newer `.apk` because its signature differs, uninstall the
   old one first (your dumps stay; paired devices and saved NAS are forgotten).
 
 ### Linux (x86-64 or arm64, glibc 2.35 or later, e.g. Ubuntu 22.04 or newer)

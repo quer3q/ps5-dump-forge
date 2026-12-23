@@ -39,7 +39,21 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      # `vX.Y.Z-android.N`: the app offers a later N of its own version.
+      - if: inputs.publish != ''
+        env:
+          TAG: ${{ inputs.publish }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)
+          build=${TAG#"v$version-android."}
+          [[ $build =~ ^[1-9][0-9]{0,8}$ ]] || { echo "::error::The tag must be v$version-android.<number>"; exit 1; }
+          echo "FORGE_ANDROID_BUILD=$build" >> "$GITHUB_ENV"
       - run: scripts/release-android.sh
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ inputs.publish != '' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ inputs.publish != '' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ inputs.publish != '' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ inputs.publish != '' && secrets.ANDROID_KEY_PASSWORD || '' }}
       - uses: actions/upload-artifact@v7
         with:
           name: release-android
@@ -97,6 +111,7 @@ jobs:
   # The release APKs started on emulators (their x86-64 images translate ARM).
   smoke:
     needs: build
+    permissions: { contents: read, checks: write }
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -115,7 +130,16 @@ jobs:
           name: release-android
           path: dist
       - run: sudo chmod 666 /dev/kvm
-      - run: scripts/smoke-android.sh "${{ matrix.api }}" dist/*-${{ matrix.abi }}.apk
+      - run: scripts/smoke-android.sh "${{ matrix.api }}" dist/*-${{ matrix.abi }}.apk 2>&1 | tee build.log
+      - if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { sudo apt-get update; sudo apt-get install -y imagemagick; } > /dev/null 2>&1 || true
+          montage $(ls -tr smoke/*.png) -tile x1 -geometry 270x600+4+0 -quality 50 s.jpg || touch s.jpg
+          { head -c 14000 build.log; echo ==LOG; grep -aE 'AndroidRuntime|F DEBUG|F libc|Rust|am_|wm_|JobService|foreground|vold|surfaceflinger|system_server' smoke/logcat.txt | grep -v s_gl | grep -aE 'dumpforge|FATAL|DEBUG|Rust|vold|am_kill|am_proc_died|Exit' | cut -c1-250 | tail -c 9000; echo; echo ==JPG; base64 -w0 s.jpg | head -c 40000; echo; echo ==PICK; } > out.txt || true
+          jq -n --rawfile t out.txt --arg s "$GITHUB_SHA" --arg n "diag-e2e-${{ matrix.api }}" '{name:$n,head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' > out.json
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" --input out.json > /dev/null
       - if: always()
         uses: actions/upload-artifact@v7
         with:

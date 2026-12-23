@@ -103,7 +103,8 @@ fn describe(m: &fs::Metadata) -> Option<FsStat> {
     })
 }
 
-/// The share root (canonical), and on the PS5 within it only `/data` and the drives plugged in.
+/// The share root (canonical), and within it only `/data` and the drives plugged in (PS5), or the
+/// storage volumes (Android).
 pub struct Share {
     pub root: PathBuf,
     reach: Option<crate::paths::Roots>,
@@ -196,23 +197,30 @@ pub fn local_file(root: Option<&Share>, rel: &str) -> Result<PathBuf, String> {
 /// A folder's entries by name; special files and non-UTF-8 names marked, never left out.
 pub fn list(root: Option<&Share>, rel: &str) -> Result<Vec<FsEntry>, String> {
     let dir = locate_as(root, rel, true)?;
-    if !lstat(&dir)?.1.dir {
+    // Above the PS5's or Android's roots: only the way to them, a linked `/data` as the folder it
+    // is. Never read: Android lets no app list `/storage`.
+    let keep = root.and_then(|s| s.above(&dir));
+    if keep.is_none() && !lstat(&dir)?.1.dir {
         return Err(format!("{} is not a folder", dir.display()));
     }
-    // Above the PS5's roots: only the way to them, a linked `/data` as the folder it is.
-    let keep = root.and_then(|s| s.above(&dir));
     let at = |e: io::Error| format!("{}: {e}", dir.display());
+    let names = match &keep {
+        Some(keep) => keep.clone(),
+        None => (fs::read_dir(&dir).map_err(at)?)
+            .map(|e| e.map(|e| e.file_name()))
+            .collect::<io::Result<_>>()
+            .map_err(at)?,
+    };
     let (mut entries, mut bytes) = (Vec::new(), 0);
-    for e in fs::read_dir(&dir).map_err(at)? {
-        let e = e.map_err(at)?;
-        let (name, bad_name) = match e.file_name().into_string() {
+    for name in names {
+        let path = dir.join(&name);
+        let (name, bad_name) = match name.into_string() {
             Ok(name) => (name, false),
             Err(raw) => (raw.to_string_lossy().into_owned(), true),
         };
-        let m = match &keep {
-            Some(keep) if !keep.iter().any(|k| *k == e.file_name()) => continue,
-            Some(_) => fs::metadata(e.path()),
-            None => fs::symlink_metadata(e.path()),
+        let m = match keep {
+            Some(_) => fs::metadata(&path),
+            None => fs::symlink_metadata(&path),
         };
         // Gone since `read_dir` listed it: left out; any other failure fails the listing.
         let m = match m {
@@ -869,10 +877,18 @@ impl Writes {
                 "{REFUSED}the shared folder itself is not deleted or moved"
             ));
         }
-        locate(root, rel).map_err(|e| match e.starts_with(NOT_FOUND) {
+        let p = locate(root, rel).map_err(|e| match e.starts_with(NOT_FOUND) {
             true => e,
             false => format!("{REFUSED}{e}"),
-        })
+        })?;
+        let reach = root.and_then(|s| s.reach.as_ref());
+        if reach.is_some_and(|r| r.is_root(&p)) {
+            return Err(format!(
+                "{REFUSED}{} is a storage itself, never deleted or moved",
+                p.display()
+            ));
+        }
+        Ok(p)
     }
 
     /// Whether a peer has a file here it created and hasn't renamed yet: one being written, or
@@ -3322,6 +3338,47 @@ mod tests {
         for d in dirs.iter().chain([&share]) {
             let _ = fs::remove_dir_all(d);
         }
+    }
+
+    /// Android: the volumes under a root no app can list, each only while mounted, none deleted or
+    /// moved itself (the SD card's root too).
+    #[test]
+    fn an_android_share_is_its_volumes() {
+        let share = temp_dir("volumes");
+        for d in ["emulated/0/Dumps", "1A2B-3C4D/Dumps", "self"] {
+            fs::create_dir_all(share.join(d)).unwrap();
+        }
+        let share = dunce::canonicalize(&share).unwrap();
+        let (phone, card) = (share.join("emulated/0"), share.join("1A2B-3C4D"));
+        let mounted = Arc::new(Mutex::new(vec![phone.clone(), card.clone()]));
+        let now = mounted.clone();
+        let reach = crate::paths::Roots::of_volumes(Arc::new(move || lock(&now).clone()));
+        let at = Share::new(share.clone(), Some(reach));
+        let names = |at: &Share, rel: &str| -> Vec<String> {
+            let found = list(Some(at), rel).unwrap();
+            found.into_iter().map(|e| e.name).collect()
+        };
+        assert_eq!(names(&at, ""), ["1A2B-3C4D", "emulated"]);
+        assert_eq!(names(&at, "emulated"), ["0"]);
+        assert_eq!(names(&at, "emulated/0"), ["Dumps"]);
+        assert!(list(Some(&at), "self").is_err());
+        for root in ["emulated/0", "1A2B-3C4D"] {
+            let refused = Writes::own(Some(&at), root).unwrap_err();
+            assert!(refused.contains("never deleted or moved"), "{refused}");
+        }
+        assert!(Writes::own(Some(&at), "emulated").is_err());
+        assert_eq!(
+            Writes::own(Some(&at), "1A2B-3C4D/Dumps"),
+            Ok(card.join("Dumps"))
+        );
+
+        // The card pulled out.
+        *lock(&mounted) = vec![phone];
+        std::thread::sleep(Duration::from_millis(1100));
+        assert_eq!(names(&at, ""), ["emulated"]);
+        assert!(list(Some(&at), "1A2B-3C4D").is_err());
+        assert!(locate(Some(&at), "1A2B-3C4D/x").is_err());
+        let _ = fs::remove_dir_all(&share);
     }
 
     /// `rename` with `replace`: over a regular file only, never a folder, link or a job's path.

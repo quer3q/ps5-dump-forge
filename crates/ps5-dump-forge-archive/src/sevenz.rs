@@ -54,8 +54,13 @@ fn entry(e: &ArchiveEntry) -> Result<Entry, ArchiveError> {
 }
 // ponytail: 64 MiB caps the next header, its sizes and coder memory.
 const HEADER_LIMIT: u64 = 64 << 20;
-// ponytail: 1 GiB of coder memory per block (7-Zip -mx9 uses 64 MiB).
-const DATA_DICT_LIMIT: u64 = 1 << 30;
+// ponytail: 1 GiB of coder memory per block (7-Zip -mx9 uses 64 MiB); 256 MiB in a 32-bit process,
+// where a larger allocation can fail and end it.
+const DATA_DICT_LIMIT: u64 = if cfg!(target_pointer_width = "32") {
+    256 << 20
+} else {
+    1 << 30
+};
 // ponytail: coders per block (7-Zip writes ~7); a crafted chain would overflow the stack.
 const MAX_CODERS: u64 = 16;
 
@@ -235,7 +240,11 @@ fn dictionary(id: &[u8], props: &[u8]) -> Option<u64> {
     }
 }
 /// What one block's LZMA2 decode workers may hold together, so a job stays inside 512 MiB.
-const DECODE_BUDGET: u64 = 256 << 20;
+const DECODE_BUDGET: u64 = if cfg!(target_pointer_width = "32") {
+    96 << 20
+} else {
+    256 << 20
+};
 // ponytail: past this a solid block decodes on one thread (the walk is an extra read).
 const WALK_MAX: u64 = 1 << 30;
 
@@ -367,8 +376,9 @@ fn open(
         }
         if memory > DATA_DICT_LIMIT {
             return Err(ArchiveError::Unsupported(format!(
-                "The archive needs a {} MiB decompression dictionary (over 1 GiB); re-pack it with a smaller one.",
-                memory.div_ceil(1 << 20)
+                "The archive needs a {} MiB decompression dictionary (over {} MiB); re-pack it with a smaller one.",
+                memory.div_ceil(1 << 20),
+                DATA_DICT_LIMIT >> 20
             )));
         }
     }

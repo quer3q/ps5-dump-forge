@@ -305,7 +305,12 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   = handled) and kills the process with its window. `ForgePlugin.kt`: storage volumes, links, folders,
   `JobService` (`specialUse` foreground service, wake locks) from core's `set_awake_hook`. Rust sees
   `target_os = "android"`, never `"linux"`: add it to each Linux `cfg` that should apply; no raw syscalls
-  outside bionic's own (seccomp kills the process). armeabi-v7a is the only 32-bit target.
+  outside bionic's own (seccomp kills the process). armeabi-v7a is the only 32-bit target: at most four
+  compression threads, 7z dictionaries up to 256 MiB. Connect shares `/storage` confined to the volumes mounted
+  now (`Roots::of_volumes`; no app can list `/` or `/storage`), a volume itself never deleted or moved. FAT32 on a
+  card is read from `/proc/self/mounts` (`statfs` says FUSE). Updates come from this fork's releases
+  (`offerAndroid`): `vX.Y.Z` or the prereleases `vX.Y.Z-android.N`, whose `N` `android.yml`'s publish run bakes in
+  (`FORGE_ANDROID_BUILD`).
 
 ## Key decisions
 - Every reader/writer meets at `ps5upload_fpkg::source::SourceTree` (sizes up front, `read_range`,
@@ -1649,7 +1654,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   (`lastSourceDir`), the last FPKG Kraken level picked (`krakenLevel`, the default next time in Build, Edit's `.pkg` rebuild and Apply patch); unreadable storage is the defaults) and the PS5 Settings notification switch (kept by the server on the console as `notifications.off`; by
   user decision). Defaults: Build's None + fpkg (`.pkg`) for every source (D8: a packed game is decoded unless its
   own kind is picked; picker order Folder, fpkg, then under More exfat, ffpkg, ffpfsc, ffpfs), exfat inside a `.ffpfsc` in the UI (by user decision; core and CLI keep ffpkg; Build's Advanced fold), at zlib
-  level 6, all cores for compression (`serve`: cores − 1; PS5: its 5 CPUs − 2), `.pkg` Kraken level `smallest` on a computer, `fast` on the PS5 (core `KrakenLevel::default` by `cfg(target_os = "freebsd")`, the UI by platform until a level is picked, then the last one picked; `smallest` is the closest to Sony's level 7, Oodle Optimal3; also `balanced`, `fast`, and `stored`: every block raw, the fallback for a console that won't start a compressed
+  level 6, all cores for compression (`serve`: cores − 1; PS5: its 5 CPUs − 2), `.pkg` Kraken level `smallest` on a computer, `fast` on the PS5 and Android (core `KrakenLevel::default` by `cfg(target_os)`, the UI by platform until a level is picked, then the last one picked; `smallest` is the closest to Sony's level 7, Oodle Optimal3; also `balanced`, `fast`, and `stored`: every block raw, the fallback for a console that won't start a compressed
   package; tests use `fast` only), no extra free space beyond each format's built-in spare, output next
   to the source unless Settings sets a default output folder (an empty output `dir` is the source's folder, never the process's working directory).
 - Progress is one bar per job: `Event::Progress` `done`/`total` span every pass (write, verify,

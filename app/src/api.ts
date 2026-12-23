@@ -406,6 +406,8 @@ export interface JobsRestore {
 }
 
 export const web = transport.web;
+/** The Android app (not a page an Android browser opened). */
+export const android = !web && /Android/.test(navigator.userAgent);
 
 /** The PS5 web UI drops "PS5"; the desktop app keeps it. */
 export const APP_NAME = web ? "Dump Forge" : "PS5 Dump Forge";
