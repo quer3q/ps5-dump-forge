@@ -56,6 +56,18 @@
             </intent-filter>
         </activity>
 
+        <!-- emoji2 loads its font from Play Services' provider, and Android kills a provider's clients with it:
+             the app stopped, its job too, each time Play Services restarted or updated. The WebView has its own. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+                tools:node="remove" />
+        </provider>
+
         <!-- specialUse: dataSync is stopped after 6 hours a day since Android 15. -->
         <service
             android:name=".JobService"

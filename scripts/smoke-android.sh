@@ -83,6 +83,17 @@ for try in 1 2 3 4; do
 done
 fail() {
   echo "FAILED: $*"
+  if ! kill -0 $emulator 2> /dev/null || [[ $(adb get-state 2> /dev/null) != device ]]; then
+    # Nothing an app can do: the emulator itself is gone.
+    kill $emulator 2> /dev/null || true
+    local code=0
+    wait $emulator || code=$?
+    echo "the emulator ended: $code"
+    sudo -n dmesg 2> /dev/null | tail -n 5 || true
+    command adb kill-server || true
+    [[ ${SMOKE_TRY:-1} -lt 3 ]] && SMOKE_TRY=$((${SMOKE_TRY:-1} + 1)) exec bash "$0" "$api" "$apk" "$out"
+    exit 1
+  fi
   adb logcat -d -b crash | grep -E "Cmdline|signal|Abort|FATAL|Process:" | tail -n 12 | cut -c1-250 || true
   shot failed
   dump && texts
@@ -128,6 +139,11 @@ service() { adb shell dumpsys activity services "$pkg" | grep -c 'isForeground=t
 
 sleep 15
 shot start
+# Play Services update and restart at any time; Android kills what depends on their providers with them.
+pid=$(adb shell pidof "$pkg") || fail "the app stopped"
+adb shell 'su 0 kill -9 $(pidof com.google.android.gms.persistent com.google.android.gms)' || true
+sleep 5
+[[ $(adb shell pidof "$pkg") == "$pid" ]] || fail "the app died with Play Services"
 tap 'Pick'
 tap '/storage/emulated/0.*'
 tap 'Dumps'
