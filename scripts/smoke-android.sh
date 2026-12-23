@@ -30,7 +30,17 @@ for _ in {1..60}; do
 done
 df -h / | tail -n1
 timeout 420 bash -c 'until [[ $(adb shell getprop sys.boot_completed 2> /dev/null | tr -d "\r") == 1 ]]; do sleep 3; done'
-sleep 15
+# Android 17's image restarts its system server once after its first boot: wait for a minute of calm.
+calm=0
+for _ in {1..60}; do
+  if adb shell pm path android 2> /dev/null | grep -q ^package: && adb shell settings get global device_name > /dev/null 2>&1; then
+    calm=$((calm + 1))
+  else
+    calm=0
+  fi
+  [[ $calm -ge 12 ]] && break
+  sleep 5
+done
 echo "ABIs: $(adb shell getprop ro.product.cpu.abilist)"
 adb install -r "$apk"
 adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow || true
@@ -48,9 +58,11 @@ done
 sleep 40
 adb exec-out screencap -p > "$out/screen.png" || true
 adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb exec-out cat /sdcard/ui.xml > "$out/ui.xml" || true
-adb logcat -d > "$out/logcat.txt"
+adb logcat -d -b main,system,crash,events > "$out/logcat.txt"
 adb shell dumpsys package com.google.android.webview | grep -m1 versionName || true
 if ! adb shell pidof "$pkg" > /dev/null || grep -qE "FATAL EXCEPTION|Fatal signal.*(dumpforge|ps5)" "$out/logcat.txt"; then
-  echo "the app crashed"; exit 1
+  echo "the app stopped"
+  adb shell "dumpsys activity exit-info $pkg" | head -n 40 || true
+  exit 1
 fi
 echo "running after 40 s"

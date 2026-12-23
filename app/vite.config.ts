@@ -56,7 +56,8 @@ export default defineConfig(({ mode }) => {
       outDir: http ? "dist-http" : "dist",
       emptyOutDir: true,
       // WKWebView on macOS 11 (Safari 14); the PS5's WebKit is older than current Safari too.
-      target: "safari14",
+      // Android's WebView can be far behind on a device without Play updates (Tauri sets the variable).
+      target: process.env.TAURI_ENV_PLATFORM === "android" ? "chrome80" : "safari14",
     },
   };
 });
