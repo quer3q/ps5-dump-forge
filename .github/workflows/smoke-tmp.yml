@@ -32,17 +32,11 @@ jobs:
               if 'FontsProvider' in r[:200] or 'gms' in r[:200] and 'dumpforge' in r: print(r[:60], [l.strip() for l in r.split('\n') if 'dumpforge' in l])
           PY
           }
-          adb shell am trace-ipc start; adb shell am start -W -n $P/.MainActivity; sleep 12; conn started
-          adb shell am trace-ipc stop --dump-file /data/local/tmp/ipc.txt; sleep 5; adb pull /data/local/tmp/ipc.txt .
-          python3 - <<'PY'
-          import re
-          t=open('ipc.txt',errors='replace').read(); n=0
-          for b in re.split(r'(?=Count: )|\n\n',t):
-              if re.search(r'(?i)font|chromium',b) and re.search(r'(?i)provider|resolver|openTyped|openFile',b) and n<6: n+=1; print('--',b[:2600])
-          print('sections',n)
-          PY
-          pid=$(adb shell pidof $P); adb shell su 0 kill -10 $pid; sleep 3; conn "after a GC"; adb shell su 0 kill -10 $pid; sleep 3; conn "after two"
+          adb shell am start -W -n $P/.MainActivity; sleep 12; conn started
+          pid=$(adb shell pidof $P); adb shell su 0 kill -10 $pid; sleep 3; conn "after a GC"; adb shell su 0 kill -10 $pid; sleep 3; conn "after two"; adb logcat -d | grep -E " $pid .*(GC freed|CloseGuard|A resource failed)" | tail -5 | cut -c1-200
+          sleep 20; conn "20 s later"
           adb shell 'su 0 kill -9 $(pidof com.google.android.gms.persistent)'; sleep 4; echo "app: $pid -> $(adb shell pidof $P)"
+          echo "== a WebView app of the system's"; adb shell am start -W -n org.chromium.webview_shell/.WebViewBrowserActivity; sleep 8; adb shell dumpsys activity providers | grep -c "webview_shell"; adb shell dumpsys package com.google.android.webview | grep -m1 versionName
       - if: always()
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
