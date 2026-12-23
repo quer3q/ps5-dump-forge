@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_title">ファイルへのアクセス</string>
+    <string name="storage_message">PS5 Dump Forge は、この端末のストレージ内のどこにあるゲームダンプでも読み書きするため、Android の「すべてのファイルへのアクセス」が必要です。アップロードは一切行いません。</string>
+    <string name="storage_allow">許可</string>
+    <string name="storage_later">後で</string>
+    <string name="job_channel">ジョブ</string>
+    <string name="job_running">ジョブを実行中です</string>
+</resources>

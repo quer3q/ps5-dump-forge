@@ -10,11 +10,15 @@ import type { DropEvent, Transport, Unlisten } from "./transport";
 
 /** This device's roots in the picker: the home folder and the volume folders there are (Windows:
  * each drive A: to Z:; Linux: also every mounted disk), checked for existence only by
- * `local_roots`; a root lists when opened. */
+ * `local_roots`; a root lists when opened. Android: its storage volumes, by the names it gives them. */
 async function localRoots(): Promise<Listing> {
-  const [home, vols] = await Promise.all([invoke<string | null>("home_folder"), invoke<string[]>("local_roots")]);
+  const [home, vols, names] = await Promise.all([
+    invoke<string | null>("home_folder"),
+    invoke<string[]>("local_roots"),
+    invoke<Record<string, string>>("root_names"),
+  ]);
   const paths = home === null ? vols : [home, ...vols];
-  return { path: null, parent: null, entries: paths.map((p) => ({ name: basename(p) || p, path: p, dir: true, size: null })) };
+  return { path: null, parent: null, entries: paths.map((p) => ({ name: names[p] || basename(p) || p, path: p, dir: true, size: null })) };
 }
 
 /** Forge's picker: this device's folders and, while another device is online, a tab for each. */

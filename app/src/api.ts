@@ -664,10 +664,14 @@ export const api = {
   /** Null: the server's browse roots; in the app, the home folder and the drives (`local_roots`). */
   listDir: (path: string | null) =>
     path === null && !web
-      ? Promise.all([invoke<string | null>("home_folder", {}), invoke<string[]>("local_roots", {})]).then(([home, vols]): DirListing => ({
+      ? Promise.all([
+          invoke<string | null>("home_folder", {}),
+          invoke<string[]>("local_roots", {}),
+          invoke<Record<string, string>>("root_names", {}),
+        ]).then(([home, vols, names]): DirListing => ({
           path: null,
           parent: null,
-          entries: (home === null ? vols : [home, ...vols]).map((p) => ({ name: basename(p) || p, path: p, dir: true, size: null })),
+          entries: (home === null ? vols : [home, ...vols]).map((p) => ({ name: names[p] || basename(p) || p, path: p, dir: true, size: null })),
         }))
       : invoke<DirListing>("list_dir", { path, explorer: true }).then(async (l) => (path === null ? shownRoots(l, await runtimePlatform().catch(() => "ps5")) : l)),
   /** http build on the PS5: `/data` in bytes; null when unknown. */

@@ -22,7 +22,8 @@ pub(crate) const CHUNK: u64 = 4 * 1024 * 1024;
 /// macOS and Windows folders fold case by default (APFS also Unicode normalization).
 // ponytail: assumed per OS, not probed; a folding Linux destination still loses nothing
 // (creation is exclusive, so a collision fails the job).
-pub(crate) const CASE_INSENSITIVE: bool = cfg!(any(target_os = "macos", windows));
+pub(crate) const CASE_INSENSITIVE: bool =
+    cfg!(any(target_os = "macos", target_os = "android", windows));
 
 /// Why `name` (one path component) cannot be created safely on any desktop OS.
 fn bad_component(name: &str) -> Option<&'static str> {

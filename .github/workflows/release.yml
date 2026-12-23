@@ -1,9 +1,9 @@
 name: Release
 
-# A `v*` tag builds the macOS, Windows, Linux and PS5 releases and creates a *draft* GitHub Release
+# A `v*` tag builds the macOS, Windows, Linux, Android and PS5 releases and creates a *draft* GitHub Release
 # of single files, no archives: per desktop platform and arch (macOS, Windows and Linux; arm64 and
 # x86-64) the app (a .dmg, an .exe, an .AppImage) and the bare ps5-dump-forge CLI (on Linux static,
-# musl), the PS5 payload (one plain .elf), SHA256SUMS, payloads.json (the payload's catalog for
+# musl), an Android .apk per ABI (arm64-v8a, armeabi-v7a), the PS5 payload (one plain .elf), SHA256SUMS, payloads.json (the payload's catalog for
 # ps5-payload-manager); the licences are in the source (GitHub's own archive of the tag); publishing the draft is a manual step on GitHub, after checking its assets.
 # `workflow_dispatch` is a dry run, even on a tag: same build, artifact kept on the run,
 # nothing published.
@@ -172,6 +172,38 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  android:
+    # One .apk per ABI, signed with the ANDROID_* secrets when they are set, else with a key of this
+    # run alone (scripts/release-android.sh).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check the versions agree (and match the tag)
+        run: scripts/check-versions.sh
+      - run: rustup toolchain install --no-self-update
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: scripts/release-android.sh
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-android
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 3
+
   ps5:
     # The CLI as a PS5 payload with the web UI embedded, one plain .elf, unsigned. Cross-built in
     # the ps5/ Docker image (Rust build-std + the ps5-payload-dev SDK); the web UI on the runner.
@@ -198,7 +230,7 @@ jobs:
 
   publish:
     # One array entry per platform job (the windows and linux matrix legs all upload release-* artifacts).
-    needs: [macos, windows, linux, linux-musl, ps5]
+    needs: [macos, windows, linux, linux-musl, android, ps5]
     # Only a real tag push creates the draft; a workflow_dispatch run stays a dry run.
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
@@ -221,7 +253,7 @@ jobs:
           cd dist
           rm -f SHA256SUMS
           # merge-multiple lets a mislabelled leg overwrite another's file, or a leg go missing:
-          # require exactly the thirteen binaries of this tag before checksumming.
+          # require exactly the fifteen binaries of this tag before checksumming.
           ver=${GITHUB_REF_NAME#v}
           {
             for a in arm64 x86-64; do
@@ -232,6 +264,8 @@ jobs:
               echo "ps5-dump-forge-$ver-linux-$a.AppImage"
               echo "ps5-dump-forge-cli-$ver-linux-$a"
             done
+            echo "ps5-dump-forge-$ver-android-arm64-v8a.apk"
+            echo "ps5-dump-forge-$ver-android-armeabi-v7a.apk"
             echo "ps5-dump-forge-$ver-ps5.elf"
           } | LC_ALL=C sort > ../expected.txt
           printf '%s\n' * | LC_ALL=C sort | diff ../expected.txt - || { echo "::error::dist/ does not hold exactly the expected files"; exit 1; }
@@ -257,13 +291,15 @@ jobs:
             echo
             echo "Linux (glibc 2.35 or later, e.g. Ubuntu 22.04 or newer): chmod +x the .AppImage and run it (no install; it keeps its WebView data in data/ beside it). Without FUSE 2 (libfuse2), run it with --appimage-extract-and-run. The Linux CLI is static (musl): a NAS, Alpine or an older glibc too; chmod +x it first."
             echo
+            echo "Android 8.0 to 17: install the android-arm64-v8a .apk (nearly every phone and tablet since 2017), or android-armeabi-v7a on a 32-bit one, and allow \"All files access\" when the app asks."
+            echo
             echo "Update the CLI in place with \`ps5-dump-forge update --install\` (checked against SHA256SUMS); the app tells you when a release is out."
             echo
             echo "PS5 (jailbroken, with an ELF loader): load ps5-dump-forge-$ver-ps5.elf, e.g. send it to elfldr's port 9021 or list it in the webkit autoloader's autoload.txt, then open http://<ps5-ip>:8095 in a browser."
             echo "The web UI has no access control: use it on a trusted network."
             echo "ps5-payload-manager: add https://github.com/$GITHUB_REPOSITORY/releases/latest/download/payloads.json as a custom repository to install and update the payload there (payloads.json carries the .elf's SHA-256)."
             echo
-            echo "SHA256SUMS lists every app, CLI and .elf. README, LICENSE (GPL-3.0), the UnRAR license and THIRD-PARTY-NOTICES.md are in the source archives below, the complete corresponding source of this release."
+            echo "SHA256SUMS lists every app, CLI, .apk and .elf. README, LICENSE (GPL-3.0), the UnRAR license and THIRD-PARTY-NOTICES.md are in the source archives below, the complete corresponding source of this release."
             case "$GITHUB_REF_NAME" in *-*)
               echo
               echo "Test release: not every format has been tested on a console yet. Keep the original dump." ;;

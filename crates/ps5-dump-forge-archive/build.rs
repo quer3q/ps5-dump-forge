@@ -14,6 +14,11 @@ fn main() {
     } else {
         4
     };
+    // A pointer's size, and LPARAM's: 8, 4 on Android's armeabi-v7a.
+    let p = match var("CARGO_CFG_TARGET_POINTER_WIDTH").as_str() {
+        "32" => 4,
+        _ => 8,
+    };
     // RARHeaderDataEx: `Flags` follows ArcName, ArcNameW, FileName, FileNameW.
     let h = 2048 + 2048 * w;
     let header = [
@@ -23,27 +28,28 @@ fn main() {
         ("UnpSizeHigh", h + 16),
         ("HostOS", h + 20),
         ("FileAttr", h + 40),
-        ("RedirType", h + 104),
-        ("RedirName", h + 108),
-        ("FileNameEx", h + 160),
+        ("RedirType", h + 96 + p),
+        ("RedirName", h + 100 + p),
+        ("FileNameEx", h + 136 + 3 * p),
     ];
     let open = [
         ("ArcName", 0),
-        ("ArcNameW", 8),
-        ("OpenMode", 16),
-        ("OpenResult", 20),
-        ("Flags", 44),
-        ("Callback", 48),
-        ("UserData", 56),
-        ("OpFlags", 64),
-        ("CmtBufW", 68),
+        ("ArcNameW", p),
+        ("OpenMode", 2 * p),
+        ("OpenResult", 2 * p + 4),
+        ("Flags", 3 * p + 20),
+        ("Callback", 3 * p + 24),
+        ("UserData", 4 * p + 24),
+        ("OpFlags", 5 * p + 24),
+        ("CmtBufW", 5 * p + 28),
     ];
     let mut asserts = format!(
         "static_assert(sizeof(wchar_t) == {w}, \"wchar_t\");\n\
-         static_assert(sizeof(void *) == 8 && sizeof(LPARAM) == 8, \"64-bit\");\n\
+         static_assert(sizeof(void *) == {p} && sizeof(LPARAM) == {p}, \"pointer\");\n\
          static_assert(sizeof(RARHeaderDataEx) == {}, \"RARHeaderDataEx\");\n\
-         static_assert(sizeof(RAROpenArchiveDataEx) == 176, \"RAROpenArchiveDataEx\");\n",
-        h + 4100
+         static_assert(sizeof(RAROpenArchiveDataEx) == {}, \"RAROpenArchiveDataEx\");\n",
+        h + 4068 + 4 * p,
+        6 * p + 128
     );
     for (s, fields) in [
         ("RARHeaderDataEx", &header[..]),

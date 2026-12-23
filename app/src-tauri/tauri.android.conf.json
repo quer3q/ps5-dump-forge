@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "io.github.sarbazipsdel.ps5dumpforge",
+  "bundle": {
+    "android": {
+      "minSdkVersion": 26
+    }
+  }
+}

@@ -103,31 +103,32 @@ struct OpenArchiveDataEx {
     cmt_buf_w: *mut WChar,
     reserved: [c_uint; 25],
 }
-// Packed layouts on our 64-bit targets; build.rs asserts the same numbers (keep them in step).
+// Packed layouts, by pointer size (8; 4 on Android's armeabi-v7a); build.rs asserts the same numbers (keep them in step).
 const H: usize = 2048 + 2048 * size_of::<WChar>();
+const P: usize = size_of::<*const c_void>();
 const _: () = {
     use std::mem::offset_of;
-    assert!(size_of::<*const c_void>() == 8 && size_of::<LParam>() == 8);
+    assert!(size_of::<LParam>() == P);
     assert!(offset_of!(HeaderDataEx, file_name_w) == 2048 + 1024 * size_of::<WChar>());
     assert!(offset_of!(HeaderDataEx, flags) == H);
     assert!(offset_of!(HeaderDataEx, unp_size) == H + 12);
     assert!(offset_of!(HeaderDataEx, unp_size_high) == H + 16);
     assert!(offset_of!(HeaderDataEx, host_os) == H + 20);
     assert!(offset_of!(HeaderDataEx, file_attr) == H + 40);
-    assert!(offset_of!(HeaderDataEx, redir_type) == H + 104);
-    assert!(offset_of!(HeaderDataEx, redir_name) == H + 108);
-    assert!(offset_of!(HeaderDataEx, file_name_ex) == H + 160);
-    assert!(size_of::<HeaderDataEx>() == H + 4100);
+    assert!(offset_of!(HeaderDataEx, redir_type) == H + 96 + P);
+    assert!(offset_of!(HeaderDataEx, redir_name) == H + 100 + P);
+    assert!(offset_of!(HeaderDataEx, file_name_ex) == H + 136 + 3 * P);
+    assert!(size_of::<HeaderDataEx>() == H + 4068 + 4 * P);
     assert!(offset_of!(OpenArchiveDataEx, arc_name) == 0);
-    assert!(offset_of!(OpenArchiveDataEx, arc_name_w) == 8);
-    assert!(offset_of!(OpenArchiveDataEx, open_mode) == 16);
-    assert!(offset_of!(OpenArchiveDataEx, open_result) == 20);
-    assert!(offset_of!(OpenArchiveDataEx, flags) == 44);
-    assert!(offset_of!(OpenArchiveDataEx, callback) == 48);
-    assert!(offset_of!(OpenArchiveDataEx, user_data) == 56);
-    assert!(offset_of!(OpenArchiveDataEx, op_flags) == 64);
-    assert!(offset_of!(OpenArchiveDataEx, cmt_buf_w) == 68);
-    assert!(size_of::<OpenArchiveDataEx>() == 176);
+    assert!(offset_of!(OpenArchiveDataEx, arc_name_w) == P);
+    assert!(offset_of!(OpenArchiveDataEx, open_mode) == 2 * P);
+    assert!(offset_of!(OpenArchiveDataEx, open_result) == 2 * P + 4);
+    assert!(offset_of!(OpenArchiveDataEx, flags) == 3 * P + 20);
+    assert!(offset_of!(OpenArchiveDataEx, callback) == 3 * P + 24);
+    assert!(offset_of!(OpenArchiveDataEx, user_data) == 4 * P + 24);
+    assert!(offset_of!(OpenArchiveDataEx, op_flags) == 5 * P + 24);
+    assert!(offset_of!(OpenArchiveDataEx, cmt_buf_w) == 5 * P + 28);
+    assert!(size_of::<OpenArchiveDataEx>() == 6 * P + 128);
 };
 unsafe extern "C" {
     fn RAROpenArchiveEx(data: *mut OpenArchiveDataEx) -> *mut c_void;

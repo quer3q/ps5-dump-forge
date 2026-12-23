@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.ps5_dump_forge_gui" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+    </style>
+</resources>

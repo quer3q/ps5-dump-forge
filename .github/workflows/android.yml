@@ -1,98 +1,87 @@
-name: Android build (arm64-v8a)
+name: Android
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - main
-    paths:
-      - "app/**"
-      - "crates/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/android.yml"
-  pull_request:
-    paths:
-      - "app/**"
-      - "crates/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/android.yml"
+    branches: ["**"]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-arm64-${{ github.ref }}
+  group: android-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: never
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  android:
-    name: Android APK + AAB (arm64-v8a)
-    runs-on: ubuntu-latest
+  build:
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
-    env:
-      CARGO_TERM_COLOR: always
-      NDK_VERSION: 27.2.12479018
+    permissions:
+      contents: read
+      checks: write
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-          cache: gradle
-
+      - run: rustup toolchain install --no-self-update
       - uses: actions/setup-node@v7
         with:
           node-version: lts/*
-
-      - uses: android-actions/setup-android@v3
-
-      - name: Install Android NDK
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: scripts/release-android.sh 2>&1 | tee build.log
+      - if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          sdkmanager "ndk;${NDK_VERSION}"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
-
-      - name: Install the pinned Rust toolchain
-        run: |
-          rustup toolchain install --no-self-update
-          rustc -Vv
-
-      - name: Install Rust Android target
-        run: rustup target add aarch64-linux-android
-
-      - name: Install frontend dependencies
-        working-directory: app
-        run: npm ci
-
-      - name: Initialize Tauri Android project
-        working-directory: app
-        run: npm run tauri android init -- --ci
-
-      - name: Build arm64-v8a APK
-        working-directory: app
-        run: npm run tauri android build -- --apk --target aarch64 --ci
-
-      - name: Build arm64-v8a Android App Bundle
-        working-directory: app
-        run: npm run tauri android build -- --aab --target aarch64 --ci
-
-      - name: Verify Android outputs
-        run: |
-          find app/src-tauri/gen/android/app/build/outputs -type f \( -name '*.apk' -o -name '*.aab' \) -print
-          test -n "$(find app/src-tauri/gen/android/app/build/outputs -type f -name '*.apk' -print -quit)"
-          test -n "$(find app/src-tauri/gen/android/app/build/outputs -type f -name '*.aab' -print -quit)"
-
+          { grep -nE -A14 '^error|FAILURE|What went wrong|^e: |::error' build.log | head -c 40000; echo ======; tail -c 18000 build.log; } > out.txt || true
+          jq -n --rawfile t out.txt --arg s "$GITHUB_SHA" '{name:"diag-build",head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' |
+            gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - > /dev/null
       - uses: actions/upload-artifact@v7
         with:
-          name: ps5-dump-forge-android-arm64
-          path: |
-            app/src-tauri/gen/android/app/build/outputs/**/*.apk
-            app/src-tauri/gen/android/app/build/outputs/**/*.aab
+          name: release-android
+          path: dist/*.apk
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
+
+  arm32:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      checks: write
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER: arm-linux-gnueabihf-gcc
+      CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_RUNNER: qemu-arm -L /usr/arm-linux-gnueabihf
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install --no-self-update
+          rustup target add armv7-unknown-linux-gnueabihf
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-arm-linux-gnueabihf qemu-user
+      - run: |
+          cargo test --release --locked --no-fail-fast --target armv7-unknown-linux-gnueabihf \
+            -p ps5upload-pkg -p ps5upload-fpkg -p ps5-dump-forge-exfat -p ps5-dump-forge-ufs2 -p ps5-dump-forge-pfs \
+            -p ps5-dump-forge-patch -p ps5-dump-forge-archive -p ps5-dump-forge-fpkg -p ps5-dump-forge-flink \
+            -p ps5-dump-forge-lz4 -p ps5-dump-forge-zstd -p ps5-dump-forge-core 2>&1 | tee build.log
+      - if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { grep -nE -A14 '^error|panicked|FAILED|test result' build.log | head -c 40000; echo ======; tail -c 18000 build.log; } > out.txt || true
+          jq -n --rawfile t out.txt --arg s "$GITHUB_SHA" '{name:"diag-arm32",head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' |
+            gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - > /dev/null

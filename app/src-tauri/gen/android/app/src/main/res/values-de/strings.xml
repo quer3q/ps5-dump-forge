@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_title">Zugriff auf deine Dateien</string>
+    <string name="storage_message">PS5 Dump Forge liest und schreibt Spiele-Dumps überall im Speicher dieses Geräts und braucht dafür Androids „Zugriff auf alle Dateien“. Es wird nichts hochgeladen.</string>
+    <string name="storage_allow">Erlauben</string>
+    <string name="storage_later">Nicht jetzt</string>
+    <string name="job_channel">Aufträge</string>
+    <string name="job_running">Ein Auftrag läuft</string>
+</resources>

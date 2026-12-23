@@ -10,6 +10,12 @@ rust-version.workspace = true
 name = "Forge"
 path = "src/main.rs"
 
+# Android's library (Tauri loads it from the activity): `src/lib.rs` holds the same app there and nothing
+# elsewhere. Only a cdylib: an rlib beside it would keep fat LTO off it.
+[lib]
+name = "ps5_dump_forge_gui"
+crate-type = ["cdylib"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -25,6 +31,7 @@ ps5-dump-forge-lz4.workspace = true
 ps5-dump-forge-server.workspace = true
 # Install on PS5 and Send a payload: an ELF streamed to the console's elfldr.
 ps5-dump-forge-updater.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }
 

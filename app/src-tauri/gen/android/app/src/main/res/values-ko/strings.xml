@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_title">파일 접근 권한</string>
+    <string name="storage_message">PS5 Dump Forge는 이 기기 저장소의 어디에서나 게임 덤프를 읽고 쓰므로 Android의 \'모든 파일에 대한 액세스\' 권한이 필요합니다. 아무것도 업로드되지 않습니다.</string>
+    <string name="storage_allow">허용</string>
+    <string name="storage_later">나중에</string>
+    <string name="job_channel">작업</string>
+    <string name="job_running">작업이 실행 중입니다</string>
+</resources>
