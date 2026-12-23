@@ -1857,6 +1857,15 @@ FORGE_DEBUG_API=1 ps5/build.sh                 # bring-up build with POST /api/d
 
 ## Preferences
 - Do not commit, push or stage unless asked.
+- The README is bilingual (by user decision): `README.md` (English, the source) and `README.fa.md` (Persian), both
+  complete, same sections in the same order. A change to one goes into the other in the same change: features,
+  steps, tables, warnings, examples, versions. Code blocks are byte-identical in both. The language selector stays
+  at the top (under the logo) and the bottom of both. The stated number of UI languages is `LANGUAGES` in `i18n.ts`.
+- `README.fa.md`: everything sits in one `<div dir="rtl" align="right">`, tables align right (`|---:|`), a code
+  block sits in its own `<div dir="ltr" align="left">`. Every Latin run in the Persian text (names, abbreviations, inline code,
+  links) stays untranslated inside `<span dir="ltr">`: GitHub strips `<bdi>` and puts `dir="auto"` on each
+  paragraph and list, which takes its direction from the first strong letter outside an element with a `dir`. UI labels follow
+  `locales/fa.tsx`, with the English label beside them. Check it rendered by GitHub (`gh api markdown`).
 - Rust 2024 edition, one pinned release everywhere (by user decision, after 1.100 broke CI): `rust-toolchain.toml`'s
   channel (1.100.0), `rust-version`, `ps5/Dockerfile`'s image and `RUSTUP_TOOLCHAIN`, `scripts/test-freebsd.sh`; bumped
   together. Every CI and release job that builds Rust on a runner installs exactly it (no `rustup update`), fuzz too
