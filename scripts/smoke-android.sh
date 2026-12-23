@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Start the release APK on an emulator (x86-64 with KVM; its image translates ARM) and check that it
-# stays up without a crash:
+# Use the release APK on an emulator (x86-64 with KVM; its image translates ARM) as a person would:
+# start it, pick a game folder, build it, go Home with the screen off while the job runs, and come back.
 #
 #   scripts/smoke-android.sh <API, e.g. 34 or 37.0> <apk> [out-dir]
 #
 # SMOKE_GPU and SMOKE_IMAGE (google_apis_ps16k: 16 KB pages) pick the emulator's renderer and image.
-# Leaves screen.png, picker.png (after a tap on Pick), ui.xml and logcat.txt in the out-dir (default smoke/). Needs ANDROID_HOME.
+# Leaves its screenshots, ui.xml and logcat.txt in the out-dir (default smoke/). Needs ANDROID_HOME and
+# python3.
 set -euo pipefail
 api=$1 apk=$2 out=${3:-smoke}
 pkg=io.github.sarbazipsdel.ps5dumpforge
@@ -55,6 +56,14 @@ echo "ABIs: $(adb shell getprop ro.product.cpu.abilist)"
 adb install -r "$apk"
 adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow || true
 for p in POST_NOTIFICATIONS ACCESS_LOCAL_NETWORK; do adb shell pm grant "$pkg" "android.permission.$p" 2> /dev/null || true; done
+# A game with ${SMOKE_MIB:-600} MiB that don't compress, so its job outlives the way Home.
+game=$(mktemp -d)/PPSA01234-app
+mkdir -p "$game/sce_sys" "$game/data"
+printf '\177ELF fake eboot' > "$game/eboot.bin"
+echo '{"titleId":"PPSA01234","contentId":"UP0000-PPSA01234_00-TESTTESTTESTTEST"}' > "$game/sce_sys/param.json"
+head -c $((${SMOKE_MIB:-600} << 20)) /dev/urandom > "$game/data/big.bin"
+adb shell mkdir -p /sdcard/Dumps
+adb push "$game" /sdcard/Dumps/ | tail -n1
 adb logcat -c || true
 start() { adb shell am start -W -n "$pkg/.MainActivity" | tee "$out/start.txt"; ! grep -q "^Error" "$out/start.txt"; }
 for try in 1 2 3 4; do
@@ -65,19 +74,98 @@ for try in 1 2 3 4; do
   [[ $try == 4 ]] && exit 1
   sleep 20
 done
-sleep 40
-adb exec-out screencap -p > "$out/screen.png" || true
-file "$out/screen.png"
-adb shell mkdir -p /sdcard/Dumps/PPSA01234-app || true
-adb shell input tap 540 670
-sleep 8
-adb exec-out screencap -p > "$out/picker.png" || true
-adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb exec-out cat /sdcard/ui.xml > "$out/ui.xml" || true
-adb logcat -d -b main,system,crash,events > "$out/logcat.txt"
-adb shell dumpsys package com.google.android.webview | grep -m1 versionName || true
-if ! adb shell pidof "$pkg" > /dev/null || grep -qE "FATAL EXCEPTION|Fatal signal.*(dumpforge|ps5)" "$out/logcat.txt"; then
-  echo "the app stopped"
+fail() {
+  echo "FAILED: $*"
+  shot failed
+  dump && texts
+  adb shell pidof "$pkg" || echo "the app stopped"
   adb shell "dumpsys activity exit-info $pkg" | head -n 40 || true
+  adb shell ls -lR /sdcard/Dumps | head -n 30 || true
+  logs
   exit 1
-fi
-echo "running after 40 s"
+}
+logs() { adb logcat -d -b main,system,crash,events > "$out/logcat.txt" || true; }
+shot() { adb exec-out screencap -p > "$out/$1.png" || true; }
+# The page's texts and where they are; the WebView builds its tree only once something asks for it.
+dump() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb exec-out cat /sdcard/ui.xml > "$out/ui.xml"; }
+texts() { python3 - "$out/ui.xml" << 'EOF'
+import re, sys
+print("on screen:", re.findall(r'(?:text|content-desc)="([^"]+)"', open(sys.argv[1], encoding="utf-8").read()))
+EOF
+}
+# find <regex>: the centre of the last enabled node whose whole text or label matches.
+find_text() { python3 - "$out/ui.xml" "$1" << 'EOF'
+import re, sys, xml.etree.ElementTree as E
+hit = None
+for n in E.parse(sys.argv[1]).iter("node"):
+    if n.get("enabled") == "true" and any(re.fullmatch(sys.argv[2], (n.get(k) or "").strip()) for k in ("text", "content-desc")):
+        x, y, r, b = map(int, re.findall(r"-?\d+", n.get("bounds")))
+        if r > x and b > y:
+            hit = f"{(x + r) // 2} {(y + b) // 2}"
+print(hit or "")
+EOF
+}
+tap() {
+  local at=
+  for _ in {1..15}; do
+    dump && at=$(find_text "$1") && [[ -n $at ]] && break
+    sleep 2
+  done
+  [[ -n $at ]] || fail "no \"$1\" to tap"
+  echo "tap $1 ($at)"
+  # shellcheck disable=SC2086
+  adb shell input tap $at
+  sleep 2
+}
+service() { adb shell dumpsys activity services "$pkg" | grep -c 'isForeground=true' || true; }
+
+sleep 15
+shot start
+tap 'Pick'
+tap '/storage/emulated/0.*'
+tap 'Dumps'
+tap 'PPSA01234-app'
+shot picker
+tap 'Choose this folder'
+sleep 4
+shot source
+dump && texts
+tap 'Build'
+sleep 3
+shot job
+[[ $(service) -ge 1 ]] || fail "no foreground service while the job runs"
+adb shell input keyevent KEYCODE_HOME
+adb shell input keyevent KEYCODE_SLEEP
+done=
+for _ in {1..100}; do
+  files=$(adb shell ls /sdcard/Dumps)
+  if grep -q 'PPSA01234.*\.' <<< "$files" && ! grep -q '\.part' <<< "$files"; then done=1; break; fi
+  adb shell pidof "$pkg" > /dev/null || fail "the app stopped during the job"
+  sleep 3
+done
+[[ -n $done ]] || fail "the job didn't finish with the screen off"
+sleep 8
+[[ $(service) == 0 ]] || fail "the foreground service outlived the job"
+adb shell ls -l /sdcard/Dumps
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard || true
+sleep 2
+start
+sleep 4
+shot done
+dump && texts
+# Android may destroy a hidden activity and make it again.
+pid=$(adb shell pidof "$pkg")
+adb shell settings put global always_finish_activities 1
+adb shell input keyevent KEYCODE_HOME
+sleep 4
+start
+sleep 8
+shot again
+dump && texts
+echo "process: $pid, then $(adb shell pidof "$pkg" || echo none)"
+[[ -n $(find_text 'Pick|Build|Convert.*') ]] || fail "blank after Android destroyed the hidden activity"
+logs
+adb shell dumpsys package com.google.android.webview | grep -m1 versionName || true
+if grep -qE "FATAL EXCEPTION|Fatal signal.*(dumpforge|ps5)" "$out/logcat.txt"; then fail "a crash in the log"; fi
+echo "passed"
