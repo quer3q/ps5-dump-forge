@@ -512,7 +512,8 @@ pub(crate) fn fsync_dir(_: &Path) -> io::Result<()> {
 }
 
 /// Renames `from` to `to`, `AlreadyExists` if `to` exists (files and folders, one volume).
-/// Atomic except where no exclusive rename exists (macOS exFAT, Linux NFS/FUSE, FreeBSD).
+/// Atomic except where no exclusive rename exists (macOS exFAT, Linux NFS/FUSE, Android before 11
+/// and its shared storage, FreeBSD).
 pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     imp::rename_no_replace(from, to)
 }
@@ -520,7 +521,12 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
 /// Nothing at `to` (in the volume's case rules), then rename; a crash leaves only the `.part`.
 // ponytail: an entry created at `to` between the check and the rename is replaced (microseconds,
 // accepted); macOS exFAT supports neither link(), RENAME_EXCL nor clonefile.
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd"
+))]
 fn checked_rename(from: &Path, to: &Path) -> io::Result<()> {
     match to.symlink_metadata() {
         Ok(_) => return Err(io::Error::from_raw_os_error(libc::EEXIST)),
@@ -530,7 +536,7 @@ fn checked_rename(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::rename(from, to)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
 fn missing(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::NotFound
 }
@@ -596,6 +602,58 @@ mod imp {
 
     fn c_path(path: &Path) -> io::Result<std::ffi::CString> {
         use std::os::unix::ffi::OsStrExt;
+        std::ffi::CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path holds a NUL byte"))
+    }
+}
+
+/// bionic's `renameat2` (Android 11 and later), looked up at run time: before that the app's seccomp
+/// filter kills the process on the raw call instead of failing it.
+#[cfg(target_os = "android")]
+mod imp {
+    use super::*;
+    use std::os::unix::ffi::OsStrExt;
+
+    type RenameAt2 = unsafe extern "C" fn(
+        libc::c_int,
+        *const libc::c_char,
+        libc::c_int,
+        *const libc::c_char,
+        libc::c_uint,
+    ) -> libc::c_int;
+
+    pub(super) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+        // SAFETY: a constant NUL-terminated name, looked up in the libraries already loaded.
+        let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"renameat2".as_ptr()) };
+        if symbol.is_null() {
+            return checked_rename(from, to);
+        }
+        // SAFETY: bionic declares it with exactly this signature (<stdio.h>).
+        let rename = unsafe { std::mem::transmute::<*mut libc::c_void, RenameAt2>(symbol) };
+        let (c_from, c_to) = (c_path(from)?, c_path(to)?);
+        const NOREPLACE: libc::c_uint = 1;
+        // SAFETY: both are valid NUL-terminated paths; the flags are a plain integer.
+        let rc = unsafe {
+            rename(
+                libc::AT_FDCWD,
+                c_from.as_ptr(),
+                libc::AT_FDCWD,
+                c_to.as_ptr(),
+                NOREPLACE,
+            )
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = io::Error::last_os_error();
+        // Shared storage is FUSE, which may refuse the flag.
+        if matches!(err.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS)) {
+            return checked_rename(from, to);
+        }
+        Err(err)
+    }
+
+    fn c_path(path: &Path) -> io::Result<std::ffi::CString> {
         std::ffi::CString::new(path.as_os_str().as_bytes())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path holds a NUL byte"))
     }
@@ -673,6 +731,7 @@ mod imp {
 #[cfg(not(any(
     target_os = "macos",
     target_os = "linux",
+    target_os = "android",
     windows,
     target_os = "freebsd"
 )))]

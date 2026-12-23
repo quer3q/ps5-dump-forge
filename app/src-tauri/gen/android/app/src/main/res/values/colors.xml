@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- index.html's theme-color -->
+    <color name="background">#FF0E0E15</color>
+    <color name="icon_background">#FF171B30</color>
+</resources>

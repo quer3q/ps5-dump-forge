@@ -29,7 +29,7 @@ export function connectError(e: unknown): string {
 }
 
 export function platformName(p: string): string {
-  const names: Record<string, string> = { ps5: "PS5", macos: "Mac", windows: "Windows", linux: "Linux", freebsd: "FreeBSD" };
+  const names: Record<string, string> = { ps5: "PS5", macos: "Mac", windows: "Windows", linux: "Linux", android: "Android", freebsd: "FreeBSD" };
   return names[p] ?? msg().connect.computer;
 }
 

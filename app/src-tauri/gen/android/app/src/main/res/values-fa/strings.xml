@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_title">دسترسی به فایل‌ها</string>
+    <string name="storage_message">PS5 Dump Forge دامپ بازی‌ها را در هر جای حافظهٔ این دستگاه می‌خواند و می‌نویسد؛ برای همین به مجوز «دسترسی به همهٔ فایل‌ها» در اندروید نیاز دارد. هیچ فایلی آپلود نمی‌شود.</string>
+    <string name="storage_allow">اجازه دادن</string>
+    <string name="storage_later">بعداً</string>
+    <string name="job_channel">کارها</string>
+    <string name="job_running">یک کار در حال اجرا است</string>
+</resources>

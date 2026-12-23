@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_title">Доступ к файлам</string>
+    <string name="storage_message">PS5 Dump Forge читает и записывает дампы игр в любом месте памяти этого устройства, поэтому ему нужен «Доступ ко всем файлам» Android. Ничего не загружается в сеть.</string>
+    <string name="storage_allow">Разрешить</string>
+    <string name="storage_later">Не сейчас</string>
+    <string name="job_channel">Задания</string>
+    <string name="job_running">Выполняется задание</string>
+</resources>

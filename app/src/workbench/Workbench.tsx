@@ -77,6 +77,7 @@ export function Workbench(props: {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
       if (e.target instanceof Element && e.target.closest("input, textarea, select, details, [role=menu]")) return;
+      e.preventDefault(); // Android's Back is an Escape: handled here, so the app stays open
       setTool(null);
     };
     window.addEventListener("keydown", onKey);

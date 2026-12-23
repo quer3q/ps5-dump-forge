@@ -21,6 +21,7 @@ const COMMANDS: &[&str] = &[
     "list_dir",
     "free_space",
     "home_folder",
+    "root_names",
     "bundled_ng_version",
     "local_roots",
     "reveal",
@@ -47,7 +48,28 @@ const COMMANDS: &[&str] = &[
     "connect_speed_test_cancel",
 ];
 
+/// What the Android library needs from the linker: 16 KB pages (arm64 devices since Android 15), libc++
+/// inside it (UnRAR is C++, and nothing else ships the shared one), and an empty libpthread, which
+/// unrar_sys asks for and bionic has inside libc.
+fn android_link() {
+    println!("cargo:rerun-if-changed=build.rs");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("android") {
+        return;
+    }
+    let out = std::env::var("OUT_DIR").expect("OUT_DIR");
+    std::fs::write(format!("{out}/libpthread.a"), "!<arch>\n").expect("write libpthread.a");
+    println!("cargo:rustc-link-search=native={out}");
+    for arg in [
+        "-Wl,-z,max-page-size=16384",
+        "-lc++_static",
+        "-lc++abi",
+    ] {
+        println!("cargo:rustc-link-arg={arg}");
+    }
+}
+
 fn main() {
+    android_link();
     tauri_build::try_build(Attributes::new().app_manifest(AppManifest::new().commands(COMMANDS)))
         .expect("tauri build script failed");
 }

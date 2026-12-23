@@ -24,6 +24,7 @@
     "allow-list-dir",
     "allow-free-space",
     "allow-home-folder",
+    "allow-root-names",
     "allow-bundled-ng-version",
     "allow-local-roots",
     "allow-reveal",

@@ -1,0 +1,3 @@
+# Android's 32-bit ABI: every armeabi-v7a device since Android 8 has NEON, which Rust's target leaves off.
+[target.armv7-linux-androideabi]
+rustflags = ["-Ctarget-feature=+neon"]

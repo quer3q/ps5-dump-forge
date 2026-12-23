@@ -196,13 +196,21 @@ impl Peers {
     }
 }
 
-/// The PS5's console name, else the host name, else "PS5" / "PC"; at most 32 characters.
+/// The PS5's console name, else the host name (Android: the name the app read, its host name is
+/// always "localhost"), else "PS5" / "PC"; at most 32 characters.
 pub fn device_name() -> String {
     #[cfg(target_env = "ps5")]
     if let Some(name) = console_nickname() {
         return name.chars().take(32).collect();
     }
-    #[cfg(unix)]
+    #[cfg(target_os = "android")]
+    if let Some(name) = std::env::var("FORGE_DEVICE_NAME")
+        .ok()
+        .filter(|n| !n.trim().is_empty())
+    {
+        return name.chars().take(32).collect();
+    }
+    #[cfg(all(unix, not(target_os = "android")))]
     {
         let mut bytes = [0u8; 256];
         // SAFETY: gethostname writes at most the supplied buffer; termination is found below.
@@ -222,6 +230,8 @@ pub fn device_name() -> String {
         .unwrap_or_else(|| {
             if cfg!(target_env = "ps5") {
                 "PS5"
+            } else if cfg!(target_os = "android") {
+                "Android"
             } else {
                 "PC"
             }

@@ -1,5 +1,5 @@
 //! PS5 Dump Forge: the Tauri shell over `ps5-dump-forge-core`; all file access stays in these commands (`build.rs`, `capabilities/default.json`).
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -15,6 +15,8 @@ use ps5_dump_forge_server::connect::{self, Connect};
 use ps5_dump_forge_server::payload;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(any(windows, target_os = "linux", test))]
 mod file_updater;
 #[cfg(target_os = "macos")]
@@ -80,7 +82,7 @@ impl AppState {
                 jobs.set_external_busy(connect.writing_hook());
             }
             // A confirmed replace never takes the home folder, as Delete and Move keep it.
-            jobs.set_protected(Arc::new(|| std::env::home_dir().into_iter().collect()));
+            jobs.set_protected(Arc::new(|| protected_folders()));
             jobs
         })
     }
@@ -269,7 +271,7 @@ async fn delete_path(app: AppHandle, path: PathBuf) -> Result<(), String> {
         if *quitting {
             return Err("PS5 Dump Forge is quitting".to_string());
         }
-        let keep: Vec<PathBuf> = std::env::home_dir().into_iter().collect();
+        let keep = protected_folders();
         let done = state.jobs(app).delete_path(&path, &keep);
         drop(quitting);
         done.map_err(|e| e.to_string())
@@ -298,7 +300,7 @@ async fn move_path(
         if *quitting {
             return Err("PS5 Dump Forge is quitting".to_string());
         }
-        let keep: Vec<PathBuf> = std::env::home_dir().into_iter().collect();
+        let keep = protected_folders();
         let done = state.jobs(app).move_path(&from, &to, replace, &keep);
         drop(quitting);
         done.map_err(|e| e.to_string())
@@ -332,6 +334,30 @@ fn bundled_ng_version() -> &'static str {
     ps5_dump_forge_lz4::runtime::NG_VERSION
 }
 
+/// The folders a delete, a move or a confirmed replace never takes: the home folder, on Android every
+/// storage volume.
+fn protected_folders() -> Vec<PathBuf> {
+    #[cfg(target_os = "android")]
+    return android::volumes().into_iter().map(|v| v.path).collect();
+    #[cfg(not(target_os = "android"))]
+    std::env::home_dir().into_iter().collect()
+}
+
+/// Names for roots whose path says nothing (Android's `/storage/emulated/0`), by path; empty elsewhere.
+#[tauri::command]
+async fn root_names(app: AppHandle) -> Result<HashMap<String, String>, String> {
+    blocking(app, |_, _| {
+        #[cfg(target_os = "android")]
+        return Ok(android::volumes()
+            .into_iter()
+            .map(|v| (v.path.display().to_string(), v.name))
+            .collect());
+        #[cfg(not(target_os = "android"))]
+        Ok(HashMap::new())
+    })
+    .await
+}
+
 #[tauri::command]
 fn home_folder() -> Option<PathBuf> {
     std::env::home_dir().map(|h| dunce::simplified(&h).to_path_buf())
@@ -346,6 +372,9 @@ async fn local_roots(app: AppHandle) -> Result<Vec<PathBuf>, String> {
             ('A'..='Z')
                 .map(|d| PathBuf::from(format!("{d}:\\")))
                 .collect()
+        } else if cfg!(target_os = "android") {
+            // The volumes themselves; an app can't list `/` or `/storage`.
+            protected_folders()
         } else {
             ["/Volumes", "/media", "/run/media", "/mnt"]
                 .map(PathBuf::from)
@@ -356,7 +385,7 @@ async fn local_roots(app: AppHandle) -> Result<Vec<PathBuf>, String> {
         if let Ok(info) = std::fs::read("/proc/self/mountinfo") {
             candidates.extend(disk_mounts(&String::from_utf8_lossy(&info)));
         }
-        if !cfg!(windows) {
+        if !cfg!(any(windows, target_os = "android")) {
             candidates.push(PathBuf::from("/"));
         }
         let (tx, rx) = std::sync::mpsc::channel();
@@ -599,6 +628,10 @@ fn release_asset() -> &'static str {
         "ps5-dump-forge-{v}-windows-x86-64.exe"
     } else if cfg!(windows) {
         "ps5-dump-forge-{v}-windows-arm64.exe"
+    } else if cfg!(all(target_os = "android", target_arch = "aarch64")) {
+        "ps5-dump-forge-{v}-android-arm64-v8a.apk"
+    } else if cfg!(target_os = "android") {
+        "ps5-dump-forge-{v}-android-armeabi-v7a.apk"
     } else if cfg!(target_arch = "aarch64") {
         "ps5-dump-forge-{v}-linux-arm64.AppImage"
     } else {
@@ -606,6 +639,12 @@ fn release_asset() -> &'static str {
     }
 }
 
+#[cfg(target_os = "android")]
+fn open_url(url: &str) -> Result<(), String> {
+    android::open_url(url).map_err(|e| format!("could not open {url}: {e}"))
+}
+
+#[cfg(not(target_os = "android"))]
 fn open_url(url: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let mut cmd = std::process::Command::new("/usr/bin/open");
@@ -620,7 +659,13 @@ fn open_url(url: &str) -> Result<(), String> {
     run(cmd.arg(url)).map_err(|e| format!("could not open {url}: {e}"))
 }
 
+#[cfg(target_os = "android")]
+fn reveal_path(path: &Path) -> std::io::Result<()> {
+    android::open_folder(path.parent().unwrap_or(path)).map_err(std::io::Error::other)
+}
+
 // Linux has no portable way to select the file, so `xdg-open` opens its folder.
+#[cfg(not(target_os = "android"))]
 fn reveal_path(path: &Path) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     let mut cmd = {
@@ -645,6 +690,7 @@ fn reveal_path(path: &Path) -> std::io::Result<()> {
     run(&mut cmd)
 }
 
+#[cfg(not(target_os = "android"))]
 fn run(cmd: &mut std::process::Command) -> std::io::Result<()> {
     let status = cmd.status()?;
     // Explorer exits non-zero even when it worked.
@@ -655,7 +701,7 @@ fn run(cmd: &mut std::process::Command) -> std::io::Result<()> {
 }
 
 /// AppImage (`APPDIR` set): `cmd` gets every variable with an entry under `APPDIR` without those entries, and the ones `appimage_start` saved in `FORGE_HOST_VARS` / `FORGE_HOST_<name>` set back (tauri-apps/tauri#10617).
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "android")))]
 fn host_env(cmd: &mut std::process::Command) {
     let Some(appdir) = std::env::var_os("APPDIR") else {
         return;
@@ -1218,7 +1264,13 @@ async fn connect_nas_forget(app: AppHandle, id: String) -> Result<bool, String> 
     connect_call(app, move |c| c.nas_forget(&id)).await
 }
 
+// Android has no `main`: `lib.rs` starts `run_app` (cargo still builds this for the bin).
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn main() {
+    run_app();
+}
+
+pub(crate) fn run_app() {
     #[cfg(target_os = "linux")]
     appimage_start();
     #[cfg(windows)]
@@ -1237,10 +1289,12 @@ fn main() {
             app.exit(0);
         }
     });
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(android::init());
     let app = builder
         .setup(|app| {
             // No exe path (or a panic in core) leaves WebView data in the OS default place.
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", target_os = "android")))]
             let webview_dir = std::env::current_exe()
                 .ok()
                 .and_then(|exe| catch_unwind(|| ps5_dump_forge_core::DataDirs::resolve(&exe)).ok())
@@ -1327,12 +1381,15 @@ fn main() {
             });
 
             // Tauri 2's drag and drop handler stays on: Edit hears host files through `onDragDropEvent`.
-            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default());
+            #[cfg(not(target_os = "android"))]
+            let window = window
                 .title(concat!("PS5 Dump Forge v", env!("CARGO_PKG_VERSION")))
                 .inner_size(1200.0, 820.0)
                 .min_inner_size(900.0, 620.0);
-            // WebView data goes to `<app dir>/data/webview`, except on macOS (WebKit's own per-app store).
-            #[cfg(not(target_os = "macos"))]
+            // WebView data goes to `<app dir>/data/webview`, except on macOS and Android (the system's own
+            // per-app store).
+            #[cfg(not(any(target_os = "macos", target_os = "android")))]
             let window = match webview_dir {
                 Some(dir) => window.data_directory(dir),
                 None => window,
@@ -1372,6 +1429,7 @@ fn main() {
             list_dir,
             free_space,
             home_folder,
+            root_names,
             bundled_ng_version,
             local_roots,
             reveal,

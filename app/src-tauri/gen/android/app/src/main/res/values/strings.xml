@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">PS5 Dump Forge</string>
+    <string name="main_activity_title" translatable="false">PS5 Dump Forge</string>
+    <string name="storage_title">Access to your files</string>
+    <string name="storage_message">PS5 Dump Forge reads and writes game dumps anywhere in this device\'s storage, so it needs Android\'s \"All files access\". Nothing is uploaded.</string>
+    <string name="storage_allow">Allow</string>
+    <string name="storage_later">Not now</string>
+    <string name="job_channel">Jobs</string>
+    <string name="job_running">A job is running</string>
+</resources>

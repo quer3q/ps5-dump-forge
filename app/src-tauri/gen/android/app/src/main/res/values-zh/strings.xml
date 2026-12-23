@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_title">访问你的文件</string>
+    <string name="storage_message">PS5 Dump Forge 会在此设备存储空间的任意位置读写游戏转储，因此需要 Android 的“所有文件访问权限”。不会上传任何内容。</string>
+    <string name="storage_allow">允许</string>
+    <string name="storage_later">以后再说</string>
+    <string name="job_channel">任务</string>
+    <string name="job_running">有任务正在运行</string>
+</resources>

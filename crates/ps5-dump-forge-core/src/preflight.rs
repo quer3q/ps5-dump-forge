@@ -411,7 +411,7 @@ pub(crate) fn folder_names(
     findings
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
 fn c_path(path: &Path) -> io::Result<std::ffi::CString> {
     use std::os::unix::ffi::OsStrExt;
     std::ffi::CString::new(path.as_os_str().as_bytes())
@@ -437,7 +437,7 @@ pub(crate) fn fs_stat(dir: &Path) -> io::Result<(u64, io::Result<bool>)> {
     Ok((free, Ok(name == b"msdos")))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 #[allow(clippy::unnecessary_cast)] // field widths differ between Linux targets
 pub(crate) fn fs_stat(dir: &Path) -> io::Result<(u64, io::Result<bool>)> {
     const MSDOS_SUPER_MAGIC: i64 = 0x4d44;
@@ -467,6 +467,7 @@ pub(crate) fn fs_stat(dir: &Path) -> io::Result<(u64, io::Result<bool>)> {
 #[cfg(not(any(
     target_os = "macos",
     target_os = "linux",
+    target_os = "android",
     windows,
     target_os = "freebsd"
 )))]

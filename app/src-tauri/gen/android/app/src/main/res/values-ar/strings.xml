@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_title">الوصول إلى ملفاتك</string>
+    <string name="storage_message">يقرأ PS5 Dump Forge نسخ الألعاب ويكتبها في أي مكان في ذاكرة هذا الجهاز، لذلك يحتاج إلى إذن «الوصول إلى كل الملفات» في Android. لا يُرفع أي شيء.</string>
+    <string name="storage_allow">سماح</string>
+    <string name="storage_later">ليس الآن</string>
+    <string name="job_channel">المهام</string>
+    <string name="job_running">هناك مهمة قيد التشغيل</string>
+</resources>

@@ -32,7 +32,7 @@ mod install;
 mod jobs;
 mod languages;
 mod zstd_pack;
-pub use awake::{Awake, awake};
+pub use awake::{Awake, awake, set_awake_hook};
 mod awake;
 mod fself;
 mod library;
