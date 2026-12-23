@@ -12,10 +12,11 @@ jobs:
       - uses: actions/download-artifact@v8
         with: { name: release-android, path: dist, run-id: 51400165421, github-token: "${{ github.token }}" }
       - run: |
+          set +e; exec > b.log 2>&1
           sudo chmod 666 /dev/kvm
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$(ls -d $ANDROID_HOME/cmdline-tools/*/bin | tail -n1):$(ls -d $ANDROID_HOME/build-tools/* | tail -n1):$PATH" ANDROID_AVD_HOME=$HOME/.android/avd
           mkdir -p $ANDROID_AVD_HOME; A=$(ls dist/*arm64*)
-          { echo "== manifest"; aapt2 dump xmltree --file AndroidManifest.xml $A | grep -A14 -i "startup" | grep -E "Raw|name" | cut -c1-200; } > b.log 2>&1 || true
+          { echo "== manifest"; aapt2 dump xmltree --file AndroidManifest.xml $A | grep -A14 -i "startup" | grep -E "Raw|name" | cut -c1-200; }
           i="system-images;android-34;google_apis;x86_64"
           { yes 2>/dev/null || true; } | sdkmanager --install "$i" emulator platform-tools > /dev/null
           echo no | avdmanager create avd -n s -k "$i" -d pixel_6 --force > /dev/null
@@ -24,7 +25,7 @@ jobs:
           adb install -r $A; P=io.github.sarbazipsdel.ps5dumpforge
           adb shell appops set $P MANAGE_EXTERNAL_STORAGE allow
           adb logcat -G 8M; adb logcat -c
-          adb shell am trace-ipc start; adb shell am start -W -n $P/.MainActivity; sleep 20
+          adb shell am trace-ipc start; adb shell am start -W -n $P/.MainActivity; sleep 20; adb shell dumpsys activity providers | grep -B12 -A3 'ps5dumpforge' | grep -iE 'font|proc|conn|->' | head -20
           adb shell am trace-ipc stop --dump-file /data/local/tmp/ipc.txt; sleep 8; adb pull /data/local/tmp/ipc.txt . || adb exec-out su 0 cat /data/local/tmp/ipc.txt > ipc.txt
           { echo "== ipc"; ls -l ipc.txt; python3 - <<'PY'
           t=open('ipc.txt',errors='replace').read()
@@ -37,10 +38,10 @@ jobs:
                   if re.search(r'(?i)font|acquireProvider|ContentProvider',b): print('--',b[:1800])
           PY
           echo "== providers"; adb shell dumpsys activity providers com.google.android.gms/.fonts.provider.FontsProvider | grep -vi "authority" | head -40
-          echo "== log"; adb logcat -d | grep -iE "font" | cut -c1-250 | head -40; } >> b.log 2>&1 || true
+          echo "== log"; adb logcat -d | grep -iE "font" | cut -c1-250 | head -40; }
       - if: always()
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          head -c 60000 b.log > o.txt
+          sed -n '/Success/,$p' b.log | head -c 60000 > o.txt
           jq -n --rawfile t o.txt --arg s "$GITHUB_SHA" '{name:"diag-ipc",head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' > o.json
           gh api "repos/$GITHUB_REPOSITORY/check-runs" --input o.json > /dev/null
