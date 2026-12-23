@@ -528,7 +528,7 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
     convert(req, ctx)
 }
 
-/// `source` with unsigned PS5 executables served as fake-signed SELFs, `ampr_emu.index` resized to them.
+/// `source` with unsigned executables served as fake-signed SELFs, `ampr_emu.index` resized to them.
 fn sign_executables(source: Box<dyn SourceTree>, ctx: &Ctx) -> Box<dyn SourceTree> {
     let (tree, signed, refused) = crate::fself::Signed::new(source);
     for (path, why) in refused {
@@ -1165,6 +1165,12 @@ pub(crate) fn build(
         if !edit_findings.is_empty() {
             return Err(preflight_failed(edit_findings));
         }
+        // A plain ELF doesn't start on the console (CE-100008-9, #131).
+        let source = if rebuild {
+            source
+        } else {
+            sign_executables(source, ctx)
+        };
         return crate::ps4::package(req, ctx, source, &out, &stamp, in_place);
     }
     // The PS4 game gets the param.json it lacks, so the title id, the names and the image plans work as for a PS5 game.
@@ -1198,7 +1204,7 @@ pub(crate) fn build(
     // Before anything sizes or writes the source, so every target and verify see it without them.
     let source = leave_out_backport(req, source, &info, &packs, ctx, &mut findings);
     // Unsigned executables fake-signed before the AMPR index sees their sizes (not in a rebuild).
-    let source = if rebuild || ps4.is_some() {
+    let source = if rebuild {
         source
     } else {
         sign_executables(source, ctx)

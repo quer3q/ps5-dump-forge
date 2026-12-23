@@ -277,7 +277,7 @@ pub(crate) fn inspect(path: &Path, password: Option<&str>) -> anyhow::Result<Ins
         lz4_facts(tree.as_mut(), &mut findings)
     };
     let zstd_packed = crate::zstd_pack::packed(tree.as_mut());
-    let unsigned = if patch || ps4.is_some() {
+    let unsigned = if patch {
         Vec::new()
     } else {
         crate::fself::unsigned(tree.as_mut())
