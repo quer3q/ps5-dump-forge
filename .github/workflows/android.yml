@@ -180,7 +180,16 @@ jobs:
         working-directory: dist
         run: |
           sha256sum -- *.apk | tee SHA256SUMS.txt
+          cat > notes.md <<'EOF'
+          Android 8.0 to 17, one APK per processor:
+
+          - `arm64-v8a`: nearly every current phone, tablet and TV box
+          - `armeabi-v7a`: older 32-bit devices
+
+          Started on emulators (Android 11, 14 and 17) before publishing; not yet tried on a physical device.
+          Unless the repository has its own signing key, each build is signed with a new one: uninstall the earlier version before installing a later one.
+          EOF
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "PS5 Dump Forge for Android ($TAG)" \
-            --notes "Android 8.0 to 17. Most devices: arm64-v8a; older 32-bit ones: armeabi-v7a. See the README for installing it." \
+            --notes-file notes.md \
             -- *.apk SHA256SUMS.txt
