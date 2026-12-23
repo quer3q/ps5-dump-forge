@@ -36,7 +36,15 @@ adb install -r "$apk"
 adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow || true
 for p in POST_NOTIFICATIONS ACCESS_LOCAL_NETWORK; do adb shell pm grant "$pkg" "android.permission.$p" 2> /dev/null || true; done
 adb logcat -c || true
-adb shell am start -W -n "$pkg/.MainActivity"
+start() { adb shell am start -W -n "$pkg/.MainActivity" | tee "$out/start.txt"; ! grep -q "^Error" "$out/start.txt"; }
+for try in 1 2 3 4; do
+  start && break
+  # A fresh emulator can still be scanning packages.
+  adb shell "am get-current-user; pm list users; pm path $pkg; cmd package query-activities --brief -p $pkg; dumpsys package $pkg | grep -E 'User [0-9]+:|MainActivity' | head" || true
+  adb logcat -d | grep -iE "PackageManager|PackageInstaller|ps5dumpforge" | tail -n 15 | cut -c1-250 || true
+  [[ $try == 4 ]] && exit 1
+  sleep 20
+done
 sleep 40
 adb exec-out screencap -p > "$out/screen.png" || true
 adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb exec-out cat /sdcard/ui.xml > "$out/ui.xml" || true

@@ -154,9 +154,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p smoke; touch smoke/logcat.txt smoke/ui.xml
-          convert smoke/screen.png -resize 360x -quality 55 s.jpg || (sudo apt-get install -y -q imagemagick > /dev/null; convert smoke/screen.png -resize 360x -quality 55 s.jpg) || touch s.jpg
-          { tail -c 5000 build.log; echo ==UI; grep -oE 'text="[^"]+"' smoke/ui.xml | head -c 4000
-            echo ==LOG; grep -E 'AndroidRuntime|DEBUG  |libc    :|RustStd|chromium|Tauri|dumpforge' smoke/logcat.txt | head -c 14000; echo; echo ==JPG; base64 -w0 s.jpg | head -c 40000; } > out.txt || true
+          { sudo apt-get update; sudo apt-get install -y imagemagick; } > /dev/null 2>&1 || true
+          convert smoke/screen.png -resize 400x -quality 60 s.jpg || touch s.jpg
+          { tail -c 7000 build.log; echo ==UI; grep -oE 'text="[^"]+"' smoke/ui.xml | head -c 4000
+            echo ==LOG; grep -E ' E AndroidRuntime|F DEBUG|F libc|RustStd|chromium|Tauri' smoke/logcat.txt | head -c 9000; echo; echo ==JPG; base64 -w0 s.jpg | head -c 40000; } > out.txt || true
           jq -n --rawfile t out.txt --arg s "$GITHUB_SHA" --arg n "diag-smoke-${{ matrix.api }}" '{name:$n,head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' > out.json
           gh api "repos/$GITHUB_REPOSITORY/check-runs" --input out.json > /dev/null
 
