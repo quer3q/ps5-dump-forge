@@ -9,18 +9,27 @@ set -euo pipefail
 api=$1 apk=$2 out=${3:-smoke}
 pkg=io.github.sarbazipsdel.ps5dumpforge
 mkdir -p "$out"
+# avdmanager honours XDG_CONFIG_HOME (GitHub sets it), the emulator doesn't.
+export ANDROID_AVD_HOME=$HOME/.android/avd
+mkdir -p "$ANDROID_AVD_HOME"
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$(printf '%s\n' "$ANDROID_HOME"/cmdline-tools/*/bin | sort -V | tail -n1):$PATH"
-{ yes || true; } | sdkmanager --licenses > /dev/null 2>&1 || true
+{ yes 2> /dev/null || true; } | sdkmanager --licenses > /dev/null 2>&1 || true
 images=$(sdkmanager --list 2> /dev/null | grep -oE "system-images;android-$api;google_apis[a-z0-9_]*;x86_64" | grep -v playstore | sort -u)
 echo "images: $images"
 image=$(head -n1 <<< "$images")
 [[ -n $image ]] || { echo "no image for $api"; exit 1; }
 sdkmanager --install "$image" emulator platform-tools > /dev/null
 echo no | avdmanager create avd -n smoke -k "$image" -d pixel_6 --force > /dev/null
-emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$out/emulator.txt" 2>&1 &
-trap 'adb emu kill > /dev/null 2>&1 || true' EXIT
-timeout 600 adb wait-for-device
-timeout 600 bash -c 'until [[ $(adb shell getprop sys.boot_completed 2> /dev/null | tr -d "\r") == 1 ]]; do sleep 3; done'
+emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -partition-size 4096 > "$out/emulator.txt" 2>&1 &
+emulator=$!
+trap 'adb emu kill > /dev/null 2>&1 || true; echo "== emulator"; tail -n 25 "$out/emulator.txt"' EXIT
+for _ in {1..60}; do
+  kill -0 $emulator 2> /dev/null || { echo "the emulator stopped"; exit 1; }
+  [[ $(adb get-state 2> /dev/null) == device ]] && break
+  sleep 3
+done
+df -h / | tail -n1
+timeout 420 bash -c 'until [[ $(adb shell getprop sys.boot_completed 2> /dev/null | tr -d "\r") == 1 ]]; do sleep 3; done'
 sleep 15
 echo "ABIs: $(adb shell getprop ro.product.cpu.abilist)"
 adb install -r "$apk"
