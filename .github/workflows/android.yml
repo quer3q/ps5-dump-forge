@@ -4,6 +4,10 @@ on:
   push:
     branches: ["**"]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the APKs as a prerelease under this tag (empty: build only)"
+        default: ""
 
 permissions:
   contents: read
@@ -85,3 +89,60 @@ jobs:
           { grep -nE -A14 '^error|panicked|FAILED|test result' build.log | head -c 40000; echo ======; tail -c 18000 build.log; } > out.txt || true
           jq -n --rawfile t out.txt --arg s "$GITHUB_SHA" '{name:"diag-arm32",head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' |
             gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - > /dev/null
+
+  lint:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      checks: write
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --no-self-update
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev \
+            librsvg2-dev libayatana-appindicator3-dev patchelf file
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - working-directory: app
+        run: npm ci && npm run build
+      - run: cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings 2>&1 | tee build.log
+      - if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { grep -nE -A25 '^(error|warning)' build.log | head -c 45000; echo ======; tail -c 9000 build.log; } > out.txt || true
+          jq -n --rawfile t out.txt --arg s "$GITHUB_SHA" --arg n "diag-lint-$RUNNER_OS" '{name:$n,head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' > out.json
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" --input out.json > /dev/null
+
+  # Only when started by hand with a tag. A prerelease: the desktop builds' own release stays Latest.
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish != ''
+    needs: [build, arm32, lint]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-android
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.publish }}
+        working-directory: dist
+        run: |
+          sha256sum -- *.apk | tee SHA256SUMS.txt
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "PS5 Dump Forge for Android ($TAG)" \
+            --notes "Android 8.0 to 17. Most devices: arm64-v8a; older 32-bit ones: armeabi-v7a. See the README for installing it." \
+            -- *.apk SHA256SUMS.txt
