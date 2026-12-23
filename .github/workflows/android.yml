@@ -27,9 +27,6 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    permissions:
-      contents: read
-      checks: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -42,14 +39,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - run: scripts/release-android.sh 2>&1 | tee build.log
-      - if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          { grep -nE -A14 '^error|FAILURE|What went wrong|^e: |::error' build.log | head -c 40000; echo ======; tail -c 18000 build.log; } > out.txt || true
-          jq -n --rawfile t out.txt --arg s "$GITHUB_SHA" '{name:"diag-build",head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' |
-            gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - > /dev/null
+      - run: scripts/release-android.sh
       - uses: actions/upload-artifact@v7
         with:
           name: release-android
@@ -60,9 +50,6 @@ jobs:
   arm32:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    permissions:
-      contents: read
-      checks: write
     env:
       CARGO_PROFILE_RELEASE_LTO: "false"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
@@ -81,21 +68,11 @@ jobs:
           cargo test --release --locked --no-fail-fast --target armv7-unknown-linux-gnueabihf \
             -p ps5upload-pkg -p ps5upload-fpkg -p ps5-dump-forge-exfat -p ps5-dump-forge-ufs2 -p ps5-dump-forge-pfs \
             -p ps5-dump-forge-patch -p ps5-dump-forge-archive -p ps5-dump-forge-fpkg -p ps5-dump-forge-flink \
-            -p ps5-dump-forge-lz4 -p ps5-dump-forge-zstd -p ps5-dump-forge-core 2>&1 | tee build.log
-      - if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          { grep -nE -A14 '^error|panicked|FAILED|test result' build.log | head -c 40000; echo ======; tail -c 18000 build.log; } > out.txt || true
-          jq -n --rawfile t out.txt --arg s "$GITHUB_SHA" '{name:"diag-arm32",head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' |
-            gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - > /dev/null
+            -p ps5-dump-forge-lz4 -p ps5-dump-forge-zstd -p ps5-dump-forge-core
 
   lint:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    permissions:
-      contents: read
-      checks: write
     strategy:
       fail-fast: false
       matrix:
@@ -115,23 +92,13 @@ jobs:
           node-version: lts/*
       - working-directory: app
         run: npm ci && npm run build
-      - run: cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings 2>&1 | tee build.log
-      - if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          { grep -nE -A25 '^(error|warning)' build.log | head -c 45000; echo ======; tail -c 9000 build.log; } > out.txt || true
-          jq -n --rawfile t out.txt --arg s "$GITHUB_SHA" --arg n "diag-lint-$RUNNER_OS" '{name:$n,head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' > out.json
-          gh api "repos/$GITHUB_REPOSITORY/check-runs" --input out.json > /dev/null
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   # The release APKs started on emulators (their x86-64 images translate ARM).
   smoke:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    permissions:
-      contents: read
-      checks: write
     strategy:
       fail-fast: false
       matrix:
@@ -148,19 +115,13 @@ jobs:
           name: release-android
           path: dist
       - run: sudo chmod 666 /dev/kvm
-      - run: scripts/smoke-android.sh "${{ matrix.api }}" dist/*-${{ matrix.abi }}.apk 2>&1 | tee build.log
+      - run: scripts/smoke-android.sh "${{ matrix.api }}" dist/*-${{ matrix.abi }}.apk
       - if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p smoke; touch smoke/logcat.txt smoke/ui.xml
-          { sudo apt-get update; sudo apt-get install -y imagemagick; } > /dev/null 2>&1 || true
-          convert smoke/screen.png -resize 400x -quality 55 s.jpg || touch s.jpg
-          convert smoke/picker.png -resize 400x -quality 50 p.jpg || touch p.jpg
-          { tail -c 7000 build.log; echo ==UI; grep -oE 'text="[^"]+"' smoke/ui.xml | head -c 4000
-            echo ==LOG; grep -E 'AndroidRuntime|F DEBUG|F libc|Rust|am_(kill|proc_died|crash|proc_start|anr)|wm_(finish|destroy|on_destroy)|Killing|has died|Force stop|SIG|CONSOLE' smoke/logcat.txt | grep -v s_gl | grep -E 'dumpforge|AndroidRuntime|DEBUG|libc|Rust|CONSOLE' | cut -c1-400 | tail -c 7000; echo; echo ==JPG; base64 -w0 s.jpg | head -c 22000; echo; echo ==PICK; base64 -w0 p.jpg | head -c 24000; } > out.txt || true
-          jq -n --rawfile t out.txt --arg s "$GITHUB_SHA" --arg n "diag-smoke-${{ matrix.api }}" '{name:$n,head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' > out.json
-          gh api "repos/$GITHUB_REPOSITORY/check-runs" --input out.json > /dev/null
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-${{ matrix.api }}
+          path: smoke
+          retention-days: 3
 
   # Only when started by hand with a tag. A prerelease: the desktop builds' own release stays Latest.
   publish:
