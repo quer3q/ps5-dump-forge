@@ -297,7 +297,8 @@ pub struct ConvertRequest {
     #[serde(default)]
     pub leave_out: Vec<String>,
     /// With a LIH patch `.pkg` as the source: the package it was made from, so the whole
-    /// updated game is converted. With a folder as the source and `format: Pkg`: the Forge-built
+    /// updated game is converted. With a PS4 update (`.pkg` or folder) as the source: its PS4 game
+    /// `.pkg`, merged. With any other folder as the source and `format: Pkg`: the Forge-built
     /// base `.pkg` the folder's files are an update of (an update package, LIH, is made).
     #[serde(default)]
     pub patch_base: Option<PathBuf>,

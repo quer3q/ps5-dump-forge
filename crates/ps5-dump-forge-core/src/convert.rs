@@ -729,11 +729,12 @@ fn patch_base_refusal(req: &ConvertRequest, make_patch: bool) -> Option<&'static
     if crate::net::is_network(base) || crate::net::is_network(&req.source) {
         return Some("a patch and its base must be on this device: copy them here first");
     }
-    if !(Kind::of(&req.source).is_ok_and(|k| k == Kind::Pkg)
-        && (ps5_dump_forge_fpkg::is_patch(&req.source) || crate::ps4::is_ps4_pkg(&req.source)))
-    {
+    let lih_or_ps4 = Kind::of(&req.source).is_ok_and(|k| k == Kind::Pkg)
+        && (ps5_dump_forge_fpkg::is_patch(&req.source) || crate::ps4::is_ps4_pkg(&req.source));
+    if !(lih_or_ps4 || crate::ps4::is_update(&req.source)) {
         return Some(
-            "a base package goes only with a patch package (LIH) or a PS4 update as the source",
+            "a base package goes only with a patch package (LIH) or a PS4 update (.pkg or folder) \
+             as the source",
         );
     }
     let other = other_modes(req) || !req.leave_out.is_empty() || req.delete_source;
@@ -789,8 +790,10 @@ fn strip_dlc(source: Box<dyn SourceTree>, ctx: &Ctx) -> anyhow::Result<Box<dyn S
 }
 
 pub(crate) fn convert(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> {
-    let make_patch =
-        req.patch_base.is_some() && Kind::of(&req.source).is_ok_and(|k| k == Kind::Folder);
+    // A PS4 update folder is merged into its game, not made into a patch.
+    let make_patch = req.patch_base.is_some()
+        && Kind::of(&req.source).is_ok_and(|k| k == Kind::Folder)
+        && !crate::ps4::is_update(&req.source);
     if let Some(why) = mode_refusal(req)
         .or_else(|| crate::patch_build::refusal(req, make_patch))
         .or_else(|| patch_base_refusal(req, make_patch))
@@ -920,10 +923,13 @@ pub(crate) fn build(
         return Err(preflight_failed(vec![crate::ps4::UPDATE_ALONE.to_string()]));
     }
     // A PS4 update over its game: the merged game is a PS4 game.
-    let merged = kind == Kind::Pkg
-        && !rebuild
+    let merged = !rebuild
         && req.patch_base.is_some()
-        && crate::ps4::is_ps4_pkg(&req.source);
+        && match kind {
+            Kind::Pkg => crate::ps4::is_ps4_pkg(&req.source),
+            Kind::Folder => crate::ps4::is_update(&req.source),
+            _ => false,
+        };
     // A rebuilt `.ffpfsc` keeps its inner image's format.
     let mut inner = req.inner;
     let (source, stamp) = if rebuild {
@@ -945,7 +951,7 @@ pub(crate) fn build(
                 *ctx.read.borrow_mut() = Some(read);
                 (tree, stamp)
             }
-            Kind::Pkg if merged => {
+            _ if merged => {
                 crate::ps4::open_merged(&req.source, req.patch_base.as_deref().unwrap(), ctx)?
             }
             Kind::Pkg if req.patch_base.is_some() => {

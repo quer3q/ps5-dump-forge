@@ -297,7 +297,7 @@ const JobCard = memo(function JobCard(props: {
         {transfer && <span className="tag transfer">{t.transfer}</span>}
         {install && <span className="tag install">{installTag}</span>}
         {!!job.request?.dlc?.length && <span className="tag violet">{t.dlc(job.request.dlc.length)}</span>}
-        {!!job.request?.patch_base && <span className="tag violet">{makesPatch(job.request) ? msg().workbench.makePatchTag : msg().workbench.patchTag}</span>}
+        {!!job.request?.patch_base && <span className="tag violet">{makesPatch(job) ? msg().workbench.makePatchTag : msg().workbench.patchTag}</span>}
         {remote && (
           <span className="tag green" title={t.remoteTitle(remote.name)}>
             {remote.name}
@@ -493,10 +493,11 @@ function outputType(r: ConvertRequest | undefined, output: string): string {
   return R.kinds[kind] ?? kindLabel(kind);
 }
 
-/** As label + text (the card and the copied summary alike). */
-/** A Make patch job: a base and a folder source; an Apply patch job's source is the patch `.pkg`. */
-const makesPatch = (r: ConvertRequest) => !!r.patch_base && !/\.pkg$/i.test(r.source);
+/** A Make patch job: a base, a folder source and a `.pkg` output; a PS4 update folder's merge is told apart by core's log. */
+const makesPatch = ({ request: r, log }: Job) =>
+  !!r?.patch_base && r.format === "pkg" && !/\.pkg$/i.test(r.source) && !log.some((l) => l.startsWith("PS4 merge:"));
 
+/** As label + text (the card and the copied summary alike). */
 function resultFacts(job: Job, report: JobReport, shown: (p: string) => string): [Fact, string][] {
   const R = msg().result;
   // A check, compare or preview wrote nothing: no output, type or size.
@@ -506,13 +507,13 @@ function resultFacts(job: Job, report: JobReport, shown: (p: string) => string):
   }
   const facts: [Fact, string][] = [
     ["file", shown(report.output)],
-    ["type", job.request && makesPatch(job.request) ? msg().workbench.makePatchType : outputType(job.request, report.output)],
+    ["type", makesPatch(job) ? msg().workbench.makePatchType : outputType(job.request, report.output)],
   ];
   const after = report.bytes;
   const before = report.source_bytes || report.verify?.total_bytes;
   // A ratio only when they differ (packs, compression, image metadata), never for a copy or an edit.
   const copy = !!job.request?.transfer?.length || !!job.request?.extract?.length || !!job.request?.edits?.length;
-  if (before && after && !copy && !(job.request && makesPatch(job.request)) && Math.abs(after - before) / before >= 0.01)
+  if (before && after && !copy && !makesPatch(job) && Math.abs(after - before) / before >= 0.01)
     facts.push(["size", `${prettyBytes(before)} -> ${prettyBytes(after)} (${R.ofSource((100 * after) / before)})`]);
   else facts.push(["size", prettyBytes(after)]);
   if (report.files > 0) facts.push(["files", num(report.files)]);
