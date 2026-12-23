@@ -124,15 +124,51 @@ jobs:
           jq -n --rawfile t out.txt --arg s "$GITHUB_SHA" --arg n "diag-lint-$RUNNER_OS" '{name:$n,head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' > out.json
           gh api "repos/$GITHUB_REPOSITORY/check-runs" --input out.json > /dev/null
 
+  # The release APKs started on emulators (their x86-64 images translate ARM).
+  smoke:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      checks: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: "30", abi: armeabi-v7a }
+          - { api: "34", abi: arm64-v8a }
+          - { api: "37.0", abi: arm64-v8a }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-android
+          path: dist
+      - run: sudo chmod 666 /dev/kvm
+      - run: scripts/smoke-android.sh "${{ matrix.api }}" dist/*-${{ matrix.abi }}.apk 2>&1 | tee build.log
+      - if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p smoke; touch smoke/logcat.txt smoke/ui.xml
+          convert smoke/screen.png -resize 360x -quality 55 s.jpg || (sudo apt-get install -y -q imagemagick > /dev/null; convert smoke/screen.png -resize 360x -quality 55 s.jpg) || touch s.jpg
+          { tail -c 5000 build.log; echo ==UI; grep -oE 'text="[^"]+"' smoke/ui.xml | head -c 4000
+            echo ==LOG; grep -E 'AndroidRuntime|DEBUG  |libc    :|RustStd|chromium|Tauri|dumpforge' smoke/logcat.txt | head -c 14000; echo; echo ==JPG; base64 -w0 s.jpg | head -c 40000; } > out.txt || true
+          jq -n --rawfile t out.txt --arg s "$GITHUB_SHA" --arg n "diag-smoke-${{ matrix.api }}" '{name:$n,head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' > out.json
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" --input out.json > /dev/null
+
   # Only when started by hand with a tag. A prerelease: the desktop builds' own release stays Latest.
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish != ''
-    needs: [build, arm32, lint]
+    needs: [build, arm32, lint, smoke]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: release-android
           path: dist

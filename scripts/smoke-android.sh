@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Start the release APK on an emulator (x86-64 with KVM; its image translates ARM) and check that it
+# stays up without a crash:
+#
+#   scripts/smoke-android.sh <API, e.g. 34 or 37.0> <apk> [out-dir]
+#
+# Leaves screen.png, ui.xml and logcat.txt in the out-dir (default smoke/). Needs ANDROID_HOME.
+set -euo pipefail
+api=$1 apk=$2 out=${3:-smoke}
+pkg=io.github.sarbazipsdel.ps5dumpforge
+mkdir -p "$out"
+export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$(printf '%s\n' "$ANDROID_HOME"/cmdline-tools/*/bin | sort -V | tail -n1):$PATH"
+{ yes || true; } | sdkmanager --licenses > /dev/null 2>&1 || true
+images=$(sdkmanager --list 2> /dev/null | grep -oE "system-images;android-$api;google_apis[a-z0-9_]*;x86_64" | grep -v playstore | sort -u)
+echo "images: $images"
+image=$(head -n1 <<< "$images")
+[[ -n $image ]] || { echo "no image for $api"; exit 1; }
+sdkmanager --install "$image" emulator platform-tools > /dev/null
+echo no | avdmanager create avd -n smoke -k "$image" -d pixel_6 --force > /dev/null
+emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$out/emulator.txt" 2>&1 &
+trap 'adb emu kill > /dev/null 2>&1 || true' EXIT
+timeout 600 adb wait-for-device
+timeout 600 bash -c 'until [[ $(adb shell getprop sys.boot_completed 2> /dev/null | tr -d "\r") == 1 ]]; do sleep 3; done'
+sleep 15
+echo "ABIs: $(adb shell getprop ro.product.cpu.abilist)"
+adb install -r "$apk"
+adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow || true
+for p in POST_NOTIFICATIONS ACCESS_LOCAL_NETWORK; do adb shell pm grant "$pkg" "android.permission.$p" 2> /dev/null || true; done
+adb logcat -c || true
+adb shell am start -W -n "$pkg/.MainActivity"
+sleep 40
+adb exec-out screencap -p > "$out/screen.png" || true
+adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb exec-out cat /sdcard/ui.xml > "$out/ui.xml" || true
+adb logcat -d > "$out/logcat.txt"
+adb shell dumpsys package com.google.android.webview | grep -m1 versionName || true
+if ! adb shell pidof "$pkg" > /dev/null || grep -qE "FATAL EXCEPTION|Fatal signal.*(dumpforge|ps5)" "$out/logcat.txt"; then
+  echo "the app crashed"; exit 1
+fi
+echo "running after 40 s"
