@@ -1,9 +1,11 @@
 <p align="center"><img src="app/src-tauri/icons/128x128@2x.png" width="128" alt="PS5 Dump Forge"></p>
 
+<p align="center" dir="ltr">🇬🇧 <a href="README.md">English</a> | 🇮🇷 <a href="README.fa.md">فارسی</a></p>
+
 Runs on PS5, Windows, macOS and Linux, and converts and edits every format: game `folders`, `exfat`, `ffpkg`, `ffpfs`,
 `ffpfsc` and `FPKG (pkg)` packages, straight from `zip`, `7z` and `rar` too, and packs games into `zstd` and `LZ4` asset packs.
 
-It also transfers files and converts on the fly between devices on every platform, and its interface is translated into 11 languages.
+It also transfers files and converts on the fly between devices on every platform, and its interface is translated into 12 languages.
 
 | Platform | Runs on | You get |
 |---|---|---|
@@ -213,3 +215,5 @@ Credits for other references are in `THIRD-PARTY-NOTICES.md`.
 ## License
 
 GPL-3.0-or-later. See `LICENSE`.
+
+<p align="center" dir="ltr">🇬🇧 <a href="README.md">English</a> | 🇮🇷 <a href="README.fa.md">فارسی</a></p>
