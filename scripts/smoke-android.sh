@@ -4,7 +4,8 @@
 #
 #   scripts/smoke-android.sh <API, e.g. 34 or 37.0> <apk> [out-dir]
 #
-# Leaves screen.png, ui.xml and logcat.txt in the out-dir (default smoke/). Needs ANDROID_HOME.
+# SMOKE_GPU and SMOKE_IMAGE (google_apis_ps16k: 16 KB pages) pick the emulator's renderer and image.
+# Leaves screen.png, picker.png (after a tap on Pick), ui.xml and logcat.txt in the out-dir (default smoke/). Needs ANDROID_HOME.
 set -euo pipefail
 api=$1 apk=$2 out=${3:-smoke}
 pkg=io.github.sarbazipsdel.ps5dumpforge
@@ -16,11 +17,11 @@ export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$(printf '%s\n'
 { yes 2> /dev/null || true; } | sdkmanager --licenses > /dev/null 2>&1 || true
 images=$(sdkmanager --list 2> /dev/null | grep -oE "system-images;android-$api;google_apis[a-z0-9_]*;x86_64" | grep -v playstore | sort -u)
 echo "images: $images"
-image=$(head -n1 <<< "$images")
+image=$(grep -m1 "${SMOKE_IMAGE:-google_apis};" <<< "$images")
 [[ -n $image ]] || { echo "no image for $api"; exit 1; }
 sdkmanager --install "$image" emulator platform-tools > /dev/null
 echo no | avdmanager create avd -n smoke -k "$image" -d pixel_6 --force > /dev/null
-emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -partition-size 4096 > "$out/emulator.txt" 2>&1 &
+emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu "${SMOKE_GPU:-swiftshader_indirect}" -memory 4096 -partition-size 4096 > "$out/emulator.txt" 2>&1 &
 emulator=$!
 trap 'adb emu kill > /dev/null 2>&1 || true; echo "== emulator"; tail -n 25 "$out/emulator.txt"' EXIT
 for _ in {1..60}; do
@@ -57,6 +58,10 @@ for try in 1 2 3 4; do
 done
 sleep 40
 adb exec-out screencap -p > "$out/screen.png" || true
+adb shell mkdir -p /sdcard/Dumps/PPSA01234-app || true
+adb shell input tap 540 670
+sleep 8
+adb exec-out screencap -p > "$out/picker.png" || true
 adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb exec-out cat /sdcard/ui.xml > "$out/ui.xml" || true
 adb logcat -d -b main,system,crash,events > "$out/logcat.txt"
 adb shell dumpsys package com.google.android.webview | grep -m1 versionName || true

@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
 import { version } from "./package.json";
@@ -57,7 +57,7 @@ export default defineConfig(({ mode }) => {
       emptyOutDir: true,
       // WKWebView on macOS 11 (Safari 14); the PS5's WebKit is older than current Safari too.
       // Android's WebView can be far behind on a device without Play updates (Tauri sets the variable).
-      target: process.env.TAURI_ENV_PLATFORM === "android" ? "chrome80" : "safari14",
+      target: loadEnv(mode, ".", "TAURI_").TAURI_ENV_PLATFORM === "android" ? "chrome80" : "safari14",
     },
   };
 });
