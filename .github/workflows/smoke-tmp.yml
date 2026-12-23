@@ -1,0 +1,46 @@
+name: smoke-tmp
+on: push
+defaults: { run: { shell: bash } }
+jobs:
+  t:
+    permissions: { contents: read, actions: read, checks: write }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v8
+        with: { name: release-android, path: dist, run-id: 51400165421, github-token: "${{ github.token }}" }
+      - run: |
+          sudo chmod 666 /dev/kvm
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$(ls -d $ANDROID_HOME/cmdline-tools/*/bin | tail -n1):$(ls -d $ANDROID_HOME/build-tools/* | tail -n1):$PATH" ANDROID_AVD_HOME=$HOME/.android/avd
+          mkdir -p $ANDROID_AVD_HOME; A=$(ls dist/*arm64*)
+          { echo "== manifest"; aapt2 dump xmltree --file AndroidManifest.xml $A | grep -A14 -i "startup" | grep -E "Raw|name" | cut -c1-200; } > b.log 2>&1 || true
+          i="system-images;android-34;google_apis;x86_64"
+          { yes 2>/dev/null || true; } | sdkmanager --install "$i" emulator platform-tools > /dev/null
+          echo no | avdmanager create avd -n s -k "$i" -d pixel_6 --force > /dev/null
+          emulator -avd s -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > /dev/null 2>&1 &
+          timeout 400 bash -c 'until [[ $(adb shell getprop sys.boot_completed 2>/dev/null) == 1 ]]; do sleep 3; done'; sleep 60
+          adb install -r $A; P=io.github.sarbazipsdel.ps5dumpforge
+          adb shell appops set $P MANAGE_EXTERNAL_STORAGE allow
+          adb logcat -G 8M; adb logcat -c
+          adb shell am trace-ipc start; adb shell am start -W -n $P/.MainActivity; sleep 20
+          adb shell am trace-ipc stop --dump-file /data/local/tmp/ipc.txt; sleep 8; adb pull /data/local/tmp/ipc.txt . || adb exec-out su 0 cat /data/local/tmp/ipc.txt > ipc.txt
+          { echo "== ipc"; ls -l ipc.txt; python3 - <<'PY'
+          t=open('ipc.txt',errors='replace').read()
+          import re
+          i=t.find('ps5dumpforge'); print(i, len(t))
+          secs=re.split(r'(?=Traces for process: )',t)
+          for s in secs:
+              if 'ps5dumpforge' not in s[:200]: continue
+              for b in re.split(r'\n\s*\n|(?=Count: )',s):
+                  if re.search(r'(?i)font|acquireProvider|ContentProvider',b): print('--',b[:1800])
+          PY
+          echo "== providers"; adb shell dumpsys activity providers com.google.android.gms/.fonts.provider.FontsProvider | grep -vi "authority" | head -40
+          echo "== log"; adb logcat -d | grep -iE "font" | cut -c1-250 | head -40; } >> b.log 2>&1 || true
+      - if: always()
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          head -c 60000 b.log > o.txt
+          jq -n --rawfile t o.txt --arg s "$GITHUB_SHA" '{name:"diag-ipc",head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' > o.json
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" --input o.json > /dev/null
