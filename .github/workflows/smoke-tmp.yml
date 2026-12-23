@@ -32,7 +32,9 @@ jobs:
               if 'FontsProvider' in r[:200] or 'gms' in r[:200] and 'dumpforge' in r: print(r[:60], [l.strip() for l in r.split('\n') if 'dumpforge' in l])
           PY
           }
-          adb shell am start -W -n $P/.MainActivity; sleep 12; conn started
+          adb shell am start -W -n $P/.MainActivity; sleep 10
+          for k in 1 2 3 4 5 6 7 8; do [[ -n $(adb shell pidof $P) ]] && break; echo "dead, again"; sleep 20; adb shell am start -W -n $P/.MainActivity > /dev/null; sleep 8; done
+          conn started
           pid=$(adb shell pidof $P); adb shell su 0 kill -10 $pid; sleep 3; conn "after a GC"; adb shell su 0 kill -10 $pid; sleep 3; conn "after two"; adb logcat -d | grep -E " $pid .*(GC freed|CloseGuard|A resource failed)" | tail -5 | cut -c1-200
           sleep 20; conn "20 s later"
           adb shell 'su 0 kill -9 $(pidof com.google.android.gms.persistent)'; sleep 4; echo "app: $pid -> $(adb shell pidof $P)"
