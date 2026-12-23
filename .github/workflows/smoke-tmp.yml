@@ -25,20 +25,24 @@ jobs:
           adb install -r $A; P=io.github.sarbazipsdel.ps5dumpforge
           adb shell appops set $P MANAGE_EXTERNAL_STORAGE allow
           adb logcat -G 8M; adb logcat -c
-          adb shell am trace-ipc start; adb shell am start -W -n $P/.MainActivity; sleep 20; adb shell dumpsys activity providers | grep -B12 -A3 'ps5dumpforge' | grep -iE 'font|proc|conn|->' | head -20
-          adb shell am trace-ipc stop --dump-file /data/local/tmp/ipc.txt; sleep 8; adb pull /data/local/tmp/ipc.txt . || adb exec-out su 0 cat /data/local/tmp/ipc.txt > ipc.txt
-          { echo "== ipc"; ls -l ipc.txt; python3 - <<'PY'
-          t=open('ipc.txt',errors='replace').read()
+          for x in POST_NOTIFICATIONS ACCESS_LOCAL_NETWORK; do adb shell pm grant $P android.permission.$x 2>/dev/null; done
+          conn() { echo "== connections: $1"; adb shell dumpsys activity providers > pr.txt; python3 - <<'PY'
           import re
-          i=t.find('ps5dumpforge'); print(i, len(t))
-          secs=re.split(r'(?=Traces for process: )',t)
-          for s in secs:
-              if 'ps5dumpforge' not in s[:200]: continue
-              for b in re.split(r'\n\s*\n|(?=Count: )',s):
-                  if re.search(r'(?i)font|acquireProvider|ContentProvider',b): print('--',b[:1800])
+          for r in re.split(r'(?=  \* ContentProviderRecord)',open('pr.txt',errors='replace').read()):
+              if 'FontsProvider' in r[:200] or 'gms' in r[:200] and 'dumpforge' in r: print(r[:60], [l.strip() for l in r.split('\n') if 'dumpforge' in l])
           PY
-          echo "== providers"; adb shell dumpsys activity providers com.google.android.gms/.fonts.provider.FontsProvider | grep -vi "authority" | head -40
-          echo "== log"; adb logcat -d | grep -iE "font" | cut -c1-250 | head -40; }
+          }
+          adb shell am trace-ipc start; adb shell am start -W -n $P/.MainActivity; sleep 12; conn started
+          adb shell am trace-ipc stop --dump-file /data/local/tmp/ipc.txt; sleep 5; adb pull /data/local/tmp/ipc.txt .
+          python3 - <<'PY'
+          import re
+          t=open('ipc.txt',errors='replace').read(); n=0
+          for b in re.split(r'(?=Count: )|\n\n',t):
+              if re.search(r'(?i)font|chromium',b) and re.search(r'(?i)provider|resolver|openTyped|openFile',b) and n<6: n+=1; print('--',b[:2600])
+          print('sections',n)
+          PY
+          pid=$(adb shell pidof $P); adb shell su 0 kill -10 $pid; sleep 3; conn "after a GC"; adb shell su 0 kill -10 $pid; sleep 3; conn "after two"
+          adb shell 'su 0 kill -9 $(pidof com.google.android.gms.persistent)'; sleep 4; echo "app: $pid -> $(adb shell pidof $P)"
       - if: always()
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
