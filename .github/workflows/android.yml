@@ -108,10 +108,9 @@ jobs:
         run: npm ci && npm run build
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-  # The release APKs started on emulators (their x86-64 images translate ARM).
+  # The release APKs build a package on emulators, the app in the background (their x86-64 images translate ARM).
   smoke:
     needs: build
-    permissions: { contents: read, checks: write }
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -130,16 +129,7 @@ jobs:
           name: release-android
           path: dist
       - run: sudo chmod 666 /dev/kvm
-      - run: scripts/smoke-android.sh "${{ matrix.api }}" dist/*-${{ matrix.abi }}.apk 2>&1 | tee build.log
-      - if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          { sudo apt-get update; sudo apt-get install -y imagemagick; } > /dev/null 2>&1 || true
-          montage $(ls -tr smoke/*.png) -tile x1 -geometry 270x600+4+0 -quality 50 s.jpg || touch s.jpg
-          { head -c 14000 build.log; echo ==LOG; grep -aE 'AndroidRuntime|F DEBUG|F libc|Rust|am_|wm_|JobService|foreground|vold|surfaceflinger|system_server' smoke/logcat.txt | grep -v s_gl | grep -aE 'dumpforge|FATAL|DEBUG|Rust|vold|am_kill|am_proc_died|Exit' | cut -c1-250 | tail -c 9000; echo; echo ==JPG; base64 -w0 s.jpg | head -c 40000; echo; echo ==PICK; } > out.txt || true
-          jq -n --rawfile t out.txt --arg s "$GITHUB_SHA" --arg n "diag-e2e-${{ matrix.api }}" '{name:$n,head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"log",summary:"log",text:$t}}' > out.json
-          gh api "repos/$GITHUB_REPOSITORY/check-runs" --input out.json > /dev/null
+      - run: scripts/smoke-android.sh "${{ matrix.api }}" dist/*-${{ matrix.abi }}.apk
       - if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -171,7 +161,7 @@ jobs:
           - `arm64-v8a`: nearly every current phone, tablet and TV box
           - `armeabi-v7a`: older 32-bit devices
 
-          Started on emulators (Android 11, 14 and 17) before publishing; not yet tried on a physical device.
+          Before publishing, each built a game package on emulators (Android 11, 14 and 17) with the screen off; not yet tried on a physical device.
           Unless the repository has its own signing key, each build is signed with a new one: uninstall the earlier version before installing a later one.
           EOF
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \

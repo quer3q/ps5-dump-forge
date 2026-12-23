@@ -691,13 +691,13 @@ const en = {
   // target.tsx
   target: {
     ps4Kraken: {
-      fast: { label: "Fast", note: { text: "zlib level 1: the quickest build. Default on the PS5." } },
+      fast: { label: "Fast", note: { text: "zlib level 1: the quickest build. Default on the PS5 / Android." } },
       balanced: { label: "Balanced", note: { text: "zlib level 6." } },
       smallest: { label: "Smallest", note: { text: "zlib level 9: the smallest package. Default on a computer." } },
       stored: { label: "Stored", note: { text: "No compression, as LibOrbisPkg writes it. For a package that installs but won't start." } },
     },
     kraken: {
-      fast: { label: "Fast", note: { text: "Quickest build. Default on the PS5." } },
+      fast: { label: "Fast", note: { text: "Quickest build. Default on the PS5 / Android." } },
       balanced: {
         label: "Balanced",
         note: { text: "About 2.6% smaller, about 6× slower." },

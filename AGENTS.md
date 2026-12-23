@@ -1858,6 +1858,7 @@ scripts/release-macos.sh                       # arm64 + x86-64: .dmg (PS5 Dump 
 scripts/release-windows.sh                     # Git Bash on Windows: the app .exe + the CLI .exe, for the host's arch
 scripts/release-linux.sh                       # Linux: the .AppImage, for the host's arch
 scripts/release-android.sh                     # Android: an .apk per ABI (JDK, SDK, NDK r29)
+scripts/smoke-android.sh 34 dist/<apk>          # Android: builds a package on an emulator, screen off (ANDROID_HOME, KVM)
 scripts/release-linux-musl.sh                  # the static Linux CLI (Docker, Alpine), for the host's arch
 cargo run -p ps5-dump-forge-cli -- serve --root <dir>   # the web UI on this computer (cd app && npm run build:http first)
 ps5/build.sh                                   # PS5 payload in Docker: target/ps5/ps5-dump-forge.elf

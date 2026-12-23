@@ -801,13 +801,13 @@ const ar: Messages = {
   // target.tsx
   target: {
     ps4Kraken: {
-      fast: { label: "سريع", note: { text: `المستوى 1 في ${iso("zlib")}: أسرع بناء. الافتراضي على ${iso("PS5")}.` } },
+      fast: { label: "سريع", note: { text: `المستوى 1 في ${iso("zlib")}: أسرع بناء. الافتراضي على ${iso("PS5 / Android")}.` } },
       balanced: { label: "متوازن", note: { text: `المستوى 6 في ${iso("zlib")}.` } },
       smallest: { label: "الأصغر", note: { text: `المستوى 9 في ${iso("zlib")}: أصغر حزمة. الافتراضي على الحاسوب.` } },
       stored: { label: "دون ضغط", note: { text: `دون ضغط، كما يكتبها ${iso("LibOrbisPkg")}. لحزمة تُثبَّت لكنها لا تبدأ.` } },
     },
     kraken: {
-      fast: { label: "سريع", note: { text: `أسرع بناء. الافتراضي على ${iso("PS5")}.` } },
+      fast: { label: "سريع", note: { text: `أسرع بناء. الافتراضي على ${iso("PS5 / Android")}.` } },
       balanced: { label: "متوازن", note: { text: "أصغر بنحو 2.6%، وأبطأ بنحو 6 أضعاف." } },
       smallest: { label: "الأصغر", note: { text: `أصغر بنحو 2.7%، وأبطأ بنحو 9 أضعاف. الأقرب إلى المستوى 7 في ${iso("Sony")}. الافتراضي على الحاسوب.` } },
       stored: { label: "دون ضغط", note: { text: "دون ضغط. لحزمة تُثبَّت لكنها لا تبدأ." } },

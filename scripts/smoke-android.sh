@@ -4,9 +4,6 @@
 #
 #   scripts/smoke-android.sh <API, e.g. 34 or 37.0> <apk> [out-dir]
 #
-# SMOKE_STAY=1 keeps the app in front instead: Android 17's x86-64 image aborts whenever the system takes a
-# picture of the screen (mapper.ranchu, hasReadColorBufferDma), as it does on the way Home and to sleep.
-#
 # SMOKE_GPU and SMOKE_IMAGE (google_apis_ps16k: 16 KB pages) pick the emulator's renderer and image.
 # Leaves its screenshots, ui.xml and logcat.txt in the out-dir (default smoke/). Needs ANDROID_HOME and
 # python3.
@@ -27,7 +24,11 @@ image=$(grep -m1 "${SMOKE_IMAGE:-google_apis};" <<< "$images")
 [[ -n $image ]] || { echo "no image for $api"; exit 1; }
 sdkmanager --install "$image" emulator platform-tools > /dev/null
 echo no | avdmanager create avd -n smoke -k "$image" -d pixel_6 --force > /dev/null
-emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu "${SMOKE_GPU:-swiftshader_indirect}" -memory 4096 -partition-size 4096 ${SMOKE_FEATURES:+-feature "$SMOKE_FEATURES"} > "$out/emulator.txt" 2>&1 &
+# Android 17's x86-64 image aborts (mapper.ranchu, hasReadColorBufferDma) each time the system takes a picture
+# of the screen, as on the way Home, unless the emulator offers these two.
+features=()
+[[ $api == 3[0-6]* ]] || features=(-feature GLDirectMem,HasSharedSlotsHostMemoryAllocator)
+emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu "${SMOKE_GPU:-swiftshader_indirect}" -memory 4096 -partition-size 4096 "${features[@]}" > "$out/emulator.txt" 2>&1 &
 emulator=$!
 logs() { adb logcat -d -b main,system,crash,events > "$out/logcat.txt" 2> /dev/null || true; }
 trap 'logs; adb emu kill > /dev/null 2>&1 || true; echo "== emulator"; tail -n 25 "$out/emulator.txt"' EXIT
@@ -91,7 +92,7 @@ fail() {
   logs
   exit 1
 }
-shot() { [[ -n ${SMOKE_STAY:-} ]] || adb exec-out screencap -p > "$out/$1.png" || true; }
+shot() { adb exec-out screencap -p > "$out/$1.png" || true; }
 # The page's texts and where they are; the WebView builds its tree only once something asks for it.
 dump() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb exec-out cat /sdcard/ui.xml > "$out/ui.xml"; }
 texts() { python3 - "$out/ui.xml" << 'EOF'
@@ -140,10 +141,8 @@ tap 'Build'
 sleep 3
 shot job
 [[ $(service) -ge 1 ]] || fail "no foreground service while the job runs"
-if [[ -z ${SMOKE_STAY:-} ]]; then
-  adb shell input keyevent KEYCODE_HOME
-  adb shell input keyevent KEYCODE_SLEEP
-fi
+adb shell input keyevent KEYCODE_HOME
+adb shell input keyevent KEYCODE_SLEEP
 done=
 for _ in {1..100}; do
   files=$(adb shell ls /sdcard/Dumps 2>&1) || echo "ls: $files"
@@ -155,29 +154,25 @@ done
 sleep 8
 [[ $(service) == 0 ]] || fail "the foreground service outlived the job"
 adb shell ls -l /sdcard/Dumps
-if [[ -z ${SMOKE_STAY:-} ]]; then
-  adb shell input keyevent KEYCODE_WAKEUP
-  adb shell wm dismiss-keyguard || true
-  sleep 2
-  start
-  sleep 4
-fi
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard || true
+sleep 2
+start
+sleep 4
 shot done
 dump && texts
-[[ -n $(find_text '.*is done') ]] || fail "the page doesn't say the job is done"
-if [[ -z ${SMOKE_STAY:-} ]]; then
-  # Android may destroy a hidden activity and make it again.
-  pid=$(adb shell pidof "$pkg")
-  adb shell settings put global always_finish_activities 1
-  adb shell input keyevent KEYCODE_HOME
-  sleep 4
-  start
-  sleep 8
-  shot again
-  dump && texts
-  echo "process: $pid, then $(adb shell pidof "$pkg" || echo none)"
-  [[ -n $(find_text 'Pick|Build|Convert.*') ]] || fail "blank after Android destroyed the hidden activity"
-fi
+grep -q '\.pkg is done' "$out/ui.xml" || fail "the page doesn't say the job is done"
+# Android may destroy a hidden activity and make it again.
+pid=$(adb shell pidof "$pkg")
+adb shell settings put global always_finish_activities 1
+adb shell input keyevent KEYCODE_HOME
+sleep 4
+start
+sleep 8
+shot again
+dump && texts
+echo "process: $pid, then $(adb shell pidof "$pkg" || echo none)"
+[[ -n $(find_text 'Pick|Build|Convert.*') ]] || fail "blank after Android destroyed the hidden activity"
 logs
 adb shell dumpsys package com.google.android.webview | grep -m1 versionName || true
 if grep -qE "FATAL EXCEPTION|Fatal signal.*(dumpforge|ps5)" "$out/logcat.txt"; then fail "a crash in the log"; fi
