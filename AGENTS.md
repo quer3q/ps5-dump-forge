@@ -311,7 +311,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   card is read from `/proc/self/mounts` (`statfs` says FUSE). Updates come from this fork's releases
   (`offerAndroid`): `vX.Y.Z` or the prereleases `vX.Y.Z-android.N`, whose `N` `android.yml`'s publish run bakes in
   (`FORGE_ANDROID_BUILD`). No emoji2 initializer (manifest): Android kills a client of Play Services' font
-  provider whenever Play Services restart.
+  provider whenever Play Services restart; the WebView's own connection to it goes with `releaseFontProvider`.
 
 ## Key decisions
 - Every reader/writer meets at `ps5upload_fpkg::source::SourceTree` (sizes up front, `read_range`,

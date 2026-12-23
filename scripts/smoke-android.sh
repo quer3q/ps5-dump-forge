@@ -140,6 +140,8 @@ service() { adb shell dumpsys activity services "$pkg" | grep -c 'isForeground=t
 sleep 15
 shot start
 # Play Services update and restart at any time; Android kills what depends on their providers with them.
+# A new emulator's Play Services update themselves, perhaps before the app let go of them (MainActivity).
+adb shell pidof "$pkg" > /dev/null || { echo "stopped in its first seconds; again"; start; sleep 15; }
 pid=$(adb shell pidof "$pkg") || fail "the app stopped"
 adb shell 'su 0 kill -9 $(pidof com.google.android.gms.persistent com.google.android.gms)' || true
 sleep 5

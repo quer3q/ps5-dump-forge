@@ -13,6 +13,21 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import kotlin.concurrent.thread
+
+/**
+ * The WebView reads its fonts from Play Services and leaves the connection to the garbage collector. Until it is
+ * closed Android kills this process, its job too, whenever Play Services restart or update. Some milliseconds.
+ */
+fun releaseFontProvider() {
+  thread(name = "forge-release") {
+    // The first ends the connection's hold, the second the client's.
+    repeat(2) {
+      Runtime.getRuntime().gc()
+      Runtime.getRuntime().runFinalization()
+    }
+  }
+}
 
 /**
  * Runs while a job does, so Android neither stops the app in the background nor lets the CPU or the
@@ -45,6 +60,7 @@ class JobService : Service() {
           .createWifiLock(mode, "PS5DumpForge:job")
           .apply { acquire() }
     }
+    releaseFontProvider()
     return START_NOT_STICKY
   }
 

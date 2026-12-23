@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.provider.Settings
 import android.system.Os
@@ -52,6 +54,11 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     this.webView = webView
     webView.setBackgroundColor(ContextCompat.getColor(this, R.color.background))
+    // The page asks for its fonts within its first seconds, on a slow device later.
+    val main = Handler(Looper.getMainLooper())
+    for (seconds in listOf(2L, 4L, 7L, 12L, 25L, 60L)) {
+      main.postDelayed(::releaseFontProvider, seconds * 1000)
+    }
   }
 
   override fun onResume() {
