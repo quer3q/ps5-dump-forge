@@ -5,7 +5,7 @@ mounts (`.exfat`, `.ffpkg` UFS2, `.ffpfs` PFS, `.ffpfsc` compressed PFS containe
 debug FPKG `.pkg` (create and extract; on the PS5 also install), reads a PS4 fake `.pkg`, folder or image as a source too (FPKG of a PS4 game is a PS4 fake package, an update merged into its game), and edits a game's files in a folder or image (Workbench's Edit files:
 in place or rebuilt; its other tools check, compare, trim languages, package DLC and restore metadata) or copies some out (Extract). Rust core, Tauri 2 GUI (`PS5 Dump Forge.app`/`.exe`/`.AppDir`), a
 CLI (`ps5-dump-forge`), and a PS5 ELF payload (the CLI's `serve`: the same UI as a web page on port 8095).
-Releases: single files, no archives (by user decision): per OS and arch (arm64, x86-64) the app (macOS `.dmg`, Windows `.exe`, Linux `.AppImage`) and the bare CLI `ps5-dump-forge-cli-<v>-<os>-<arch>[.exe]` (the web UI embedded, `FORGE_REQUIRE_WEB=1`; Linux's static musl, `release.yml`'s `linux-musl` job, built natively in the pinned Rust Alpine image), the PS5 `.elf` (and `payloads.json`, its ps5-payload-manager catalog), SHA256SUMS (the binaries); the licences ship in the source archives only.
+Releases: single files, no archives (by user decision): per OS and arch (arm64, x86-64) the app (macOS `.dmg`, Windows `.exe`, Linux `.AppImage`, Android an `.apk` per ABI, no CLI) and the bare CLI `ps5-dump-forge-cli-<v>-<os>-<arch>[.exe]` (the web UI embedded, `FORGE_REQUIRE_WEB=1`; Linux's static musl, `release.yml`'s `linux-musl` job, built natively in the pinned Rust Alpine image), the PS5 `.elf` (and `payloads.json`, its ps5-payload-manager catalog), SHA256SUMS (the binaries); the licences ship in the source archives only.
 `ps5/README.md` holds the payload's details (harness, HTTP routes, tile/self copy/launch on open, U1–U10
 write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zstd.md` the zstd pack format; `docs/packing.md` the TOML profiles of the packing strategy (`docs/packing-sample.toml` a sample).
 
@@ -298,6 +298,14 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
 - `DESIGN.md`: the UI design system (tokens, components, colour/contrast rules, the cover glow);
   `app/src/styles.css` holds the values. Read it before changing the UI.
   `app/src/locales/`: the UI text, one file per language (see Key decisions).
+- Android (`app/src-tauri/gen/android`, committed; `src/lib.rs`, `src/android.rs`; `tauri.android.conf.json`):
+  the desktop app as a library its activity loads (`main.rs` as a module of `lib.rs`; a cdylib only, for fat LTO).
+  `MainActivity.kt` sets `HOME` (shared storage), `TMPDIR` and `FORGE_DEVICE_NAME` before Rust loads, asks for the
+  permissions (all files; since 17 `ACCESS_LOCAL_NETWORK`), makes Back an Escape for the page (`preventDefault`
+  = handled) and kills the process with its window. `ForgePlugin.kt`: storage volumes, links, folders,
+  `JobService` (`specialUse` foreground service, wake locks) from core's `set_awake_hook`. Rust sees
+  `target_os = "android"`, never `"linux"`: add it to each Linux `cfg` that should apply; no raw syscalls
+  outside bionic's own (seccomp kills the process). armeabi-v7a is the only 32-bit target.
 
 ## Key decisions
 - Every reader/writer meets at `ps5upload_fpkg::source::SourceTree` (sizes up front, `read_range`,
@@ -1844,6 +1852,7 @@ scripts/check-versions.sh                      # Cargo.toml/tauri.conf.json/pack
 scripts/release-macos.sh                       # arm64 + x86-64: .dmg (PS5 Dump Forge.app only) + bare CLI each, ad-hoc signed
 scripts/release-windows.sh                     # Git Bash on Windows: the app .exe + the CLI .exe, for the host's arch
 scripts/release-linux.sh                       # Linux: the .AppImage, for the host's arch
+scripts/release-android.sh                     # Android: an .apk per ABI (JDK, SDK, NDK r29)
 scripts/release-linux-musl.sh                  # the static Linux CLI (Docker, Alpine), for the host's arch
 cargo run -p ps5-dump-forge-cli -- serve --root <dir>   # the web UI on this computer (cd app && npm run build:http first)
 ps5/build.sh                                   # PS5 payload in Docker: target/ps5/ps5-dump-forge.elf

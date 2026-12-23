@@ -4,7 +4,7 @@
 
 <div dir="rtl" align="right">
 
-روی <span dir="ltr">PS5</span>، <span dir="ltr">Windows</span>، <span dir="ltr">macOS</span> و <span dir="ltr">Linux</span> اجرا می‌شود و همهٔ فرمت‌ها را تبدیل و ویرایش می‌کند: پوشه‌های بازی (<span dir="ltr">`folders`</span>)، <span dir="ltr">`exfat`</span>، <span dir="ltr">`ffpkg`</span>، <span dir="ltr">`ffpfs`</span>، <span dir="ltr">`ffpfsc`</span> و بسته‌های <span dir="ltr">`FPKG (pkg)`</span>.
+روی <span dir="ltr">PS5</span>، <span dir="ltr">Windows</span>، <span dir="ltr">macOS</span>، <span dir="ltr">Linux</span> و <span dir="ltr">Android</span> اجرا می‌شود و همهٔ فرمت‌ها را تبدیل و ویرایش می‌کند: پوشه‌های بازی (<span dir="ltr">`folders`</span>)، <span dir="ltr">`exfat`</span>، <span dir="ltr">`ffpkg`</span>، <span dir="ltr">`ffpfs`</span>، <span dir="ltr">`ffpfsc`</span> و بسته‌های <span dir="ltr">`FPKG (pkg)`</span>.
 منبع می‌تواند مستقیماً یک آرشیو <span dir="ltr">`zip`</span>، <span dir="ltr">`7z`</span> یا <span dir="ltr">`rar`</span> هم باشد. همچنین بازی‌ها را در بسته‌های دارایی (<span dir="ltr">asset pack</span>) از نوع <span dir="ltr">`zstd`</span> و <span dir="ltr">`LZ4`</span> بسته‌بندی می‌کند.
 
 افزون بر این، روی همهٔ پلتفرم‌ها فایل‌ها را بین دستگاه‌ها انتقال می‌دهد و تبدیل را در حین انتقال (<span dir="ltr">on the fly</span>) انجام می‌دهد. رابط کاربری آن نیز به 12 زبان در دسترس است.
@@ -15,6 +15,7 @@
 | **<span dir="ltr">macOS</span>** | نسخهٔ 11 یا بالاتر، <span dir="ltr">Apple Silicon</span> یا <span dir="ltr">Intel</span> (برای هرکدام یک <span dir="ltr">`.dmg`</span>) | برنامه + <span dir="ltr">CLI</span> |
 | **<span dir="ltr">Windows</span>** | نسخهٔ 10 یا 11 روی <span dir="ltr">x86-64</span>، نسخهٔ 11 روی <span dir="ltr">arm64</span> | برنامه + <span dir="ltr">CLI</span> |
 | **<span dir="ltr">Linux</span>** | <span dir="ltr">x86-64</span> یا <span dir="ltr">arm64</span>، با <span dir="ltr">glibc 2.35+</span> (مثلاً <span dir="ltr">Ubuntu 22.04+</span>) | برنامه (<span dir="ltr">`.AppImage`</span>، بدون نیاز به نصب) + <span dir="ltr">CLI</span> با لینک ایستا (<span dir="ltr">static</span>) |
+| **<span dir="ltr">Android</span>** | <span dir="ltr">Android 8.0</span> تا <span dir="ltr">17</span>، <span dir="ltr">`arm64-v8a`</span> یا <span dir="ltr">`armeabi-v7a`</span> | برنامه (<span dir="ltr">`.apk`</span>) |
 
 ## ویژگی‌ها
 
@@ -114,6 +115,15 @@
 آن را در پوشه‌ای نگه دارید که اجازهٔ نوشتن در آن را دارید (نه <span dir="ltr">Program Files</span> و نه یک اشتراک شبکه)، چون داده‌های <span dir="ltr">WebView</span> خود را در پوشهٔ <span dir="ltr">`data/webview`</span> در کنار خودش نگه می‌دارد.
 برنامه امضا نشده است، بنابراین <span dir="ltr">SmartScreen</span> ممکن است جلوی نخستین اجرا را بگیرد: روی **<span dir="ltr">More info</span>** و سپس **<span dir="ltr">Run anyway</span>** کلیک کنید.
 اگر <span dir="ltr">WebView2</span> موجود نباشد یا خراب باشد، برنامه به‌جای نمایش یک پنجرهٔ خالی می‌گوید چه باید کرد.
+
+### <span dir="ltr">Android</span> (<span dir="ltr">8.0</span> تا <span dir="ltr">17</span>، <span dir="ltr">`arm64-v8a`</span> یا <span dir="ltr">`armeabi-v7a`</span>)
+
+فایل <span dir="ltr">`ps5-dump-forge-<version>-android-arm64-v8a.apk`</span> (تقریباً همهٔ گوشی‌ها و تبلت‌ها از سال <span dir="ltr">2017</span> به بعد) یا روی دستگاه ۳۲ بیتی <span dir="ltr">`...-android-armeabi-v7a.apk`</span> را نصب کنید؛ <span dir="ltr">Android</span> از شما می‌خواهد نصب از مرورگر یا برنامهٔ مدیریت فایل را مجاز کنید.
+
+- در اولین اجرا مجوز **دسترسی به همهٔ فایل‌ها** (<span dir="ltr">All files access</span>) را بدهید: برنامه دامپ‌ها را در هر جای حافظهٔ مشترک، کارت <span dir="ltr">SD</span> یا درایو <span dir="ltr">USB</span> می‌خواند و می‌نویسد. در <span dir="ltr">Android 17</span> مجوز **دستگاه‌های اطراف** (<span dir="ltr">Nearby devices</span>) را هم بدهید؛ بدون آن <span dir="ltr">Connect</span>، <span dir="ltr">NAS</span> و <span dir="ltr">PS5</span> در دسترس نیستند.
+- کار با صفحهٔ خاموش هم ادامه پیدا می‌کند و یک اعلان نشان می‌دهد. اگر برنامه را از فهرست برنامه‌های اخیر کنار بزنید، برنامه و کارِ در حال اجرا متوقف می‌شوند.
+- یک بازی کامل به همان اندازهٔ رایانه فضای خالی نیاز دارد. کارت <span dir="ltr">SD</span> با فرمت <span dir="ltr">FAT32</span> فایل بزرگ‌تر از <span dir="ltr">4 GiB</span> را نگه نمی‌دارد؛ از <span dir="ltr">exFAT</span> استفاده کنید.
+- به‌روزرسانی از داخل برنامه وجود ندارد. اگر <span dir="ltr">Android</span> فایل <span dir="ltr">`.apk`</span> جدیدتر را به‌دلیل تفاوت امضا نپذیرفت، ابتدا نسخهٔ قبلی را حذف کنید (دامپ‌های شما باقی می‌مانند؛ دستگاه‌های جفت‌شده و <span dir="ltr">NAS</span>های ذخیره‌شده پاک می‌شوند).
 
 ### <span dir="ltr">Linux</span> (<span dir="ltr">x86-64</span> یا <span dir="ltr">arm64</span>، با <span dir="ltr">glibc 2.35</span> یا بالاتر، مثلاً <span dir="ltr">Ubuntu 22.04</span> یا جدیدتر)
 

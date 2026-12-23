@@ -59,11 +59,7 @@ fn android_link() {
     let out = std::env::var("OUT_DIR").expect("OUT_DIR");
     std::fs::write(format!("{out}/libpthread.a"), "!<arch>\n").expect("write libpthread.a");
     println!("cargo:rustc-link-search=native={out}");
-    for arg in [
-        "-Wl,-z,max-page-size=16384",
-        "-lc++_static",
-        "-lc++abi",
-    ] {
+    for arg in ["-Wl,-z,max-page-size=16384", "-lc++_static", "-lc++abi"] {
         println!("cargo:rustc-link-arg={arg}");
     }
 }

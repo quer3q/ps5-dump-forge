@@ -2,7 +2,7 @@
 
 <p align="center" dir="ltr">🇬🇧 <a href="README.md">English</a> | 🇮🇷 <a href="README.fa.md">فارسی</a></p>
 
-Runs on PS5, Windows, macOS and Linux, and converts and edits every format: game `folders`, `exfat`, `ffpkg`, `ffpfs`,
+Runs on PS5, Windows, macOS, Linux and Android, and converts and edits every format: game `folders`, `exfat`, `ffpkg`, `ffpfs`,
 `ffpfsc` and `FPKG (pkg)` packages, straight from `zip`, `7z` and `rar` too, and packs games into `zstd` and `LZ4` asset packs.
 
 It also transfers files and converts on the fly between devices on every platform, and its interface is translated into 12 languages.
@@ -13,6 +13,7 @@ It also transfers files and converts on the fly between devices on every platfor
 | **macOS** | 11 or later, Apple Silicon or Intel (a `.dmg` for each) | App + CLI |
 | **Windows** | 10 or 11 on x86-64, 11 on arm64 | App + CLI |
 | **Linux** | x86-64 or arm64, glibc 2.35+ (e.g. Ubuntu 22.04+) | App (`.AppImage`, no install) + static CLI |
+| **Android** | Android 8.0 to 17, `arm64-v8a` or `armeabi-v7a` | App (`.apk`) |
 
 ## Features
 
@@ -142,6 +143,22 @@ Runtime, which Windows 11 and most Windows 10 PCs already have. Keep it in a fol
 Program Files, not a network share): it keeps its WebView data in a `data/webview` folder beside itself. The app
 is unsigned, so SmartScreen may block the first launch: click **More info**, then **Run anyway**. If WebView2 is
 missing or broken, the app says what to do instead of showing a blank window.
+
+### Android (8.0 to 17, `arm64-v8a` or `armeabi-v7a`)
+
+Install `ps5-dump-forge-<version>-android-arm64-v8a.apk` (nearly every phone and tablet since 2017), or
+`...-android-armeabi-v7a.apk` on a 32-bit device; Android asks you to allow installs from your browser or
+file manager.
+
+- On the first start allow **All files access**: the app reads and writes dumps anywhere in the shared
+  storage, on an SD card or a USB drive. On Android 17 also allow **Nearby devices**, or Connect, a NAS and
+  the PS5 can't be reached.
+- A job goes on with the screen off and shows a notification. Swiping the app out of the recent apps ends it
+  and the job.
+- A full game needs as much free space as on a computer. An SD card formatted FAT32 holds no file over 4 GiB:
+  use exFAT.
+- There is no in-app update. If Android refuses a newer `.apk` because its signature differs, uninstall the
+  old one first (your dumps stay; paired devices and saved NAS are forgotten).
 
 ### Linux (x86-64 or arm64, glibc 2.35 or later, e.g. Ubuntu 22.04 or newer)
 
