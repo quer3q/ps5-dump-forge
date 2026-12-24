@@ -2,7 +2,7 @@
 //! fake-signed SELFs: the console's loader refuses a plain ELF, so such a game never starts.
 //! Byte for byte ampr-emu-ng's `tools/make_fself.py --ptype fake` (paid `0x3100000000000002`, ptype 1): header, entry pairs per segment, ELF and program headers, ex-info (ELF SHA-256), zero NPDRM, meta, footer, signature, the segments, `PT_SCE_VERSION`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ps5upload_fpkg::source::{SourceFile, SourceTree};
 use sha2::{Digest, Sha256};
@@ -31,13 +31,25 @@ const HEAD: u64 = 0x4000;
 const PAID: u64 = 0x3100_0000_0000_0002;
 const PTYPE_FAKE: u64 = 1;
 
-/// The executables (by extension) that are unsigned ELFs, in `files()` order (`fakelib*/` included).
+/// ps5-app-dumper's `decrypted/<path>` beside the game's `<path>`: the unsigned original of a file it signed in place, loaded by nothing (#131).
+pub(crate) fn dumper_copies(files: &[SourceFile]) -> HashSet<String> {
+    let paths: HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    let copy = |p: &&&str| {
+        p.split_once('/').is_some_and(|(top, rest)| {
+            top.eq_ignore_ascii_case("decrypted") && paths.contains(rest)
+        })
+    };
+    paths.iter().filter(copy).map(|p| p.to_string()).collect()
+}
+
+/// The executables (by extension) that are unsigned ELFs, in `files()` order (`fakelib*/` included, a dumper's copies not).
 /// ponytail: at most `MAX_EXECUTABLES` are found (a game has a few dozen).
 pub(crate) fn unsigned(tree: &mut dyn SourceTree) -> Vec<String> {
+    let copies = dumper_copies(tree.files());
     let paths: Vec<String> = tree
         .files()
         .iter()
-        .filter(|f| f.size >= 0x40 && executable(&f.path))
+        .filter(|f| f.size >= 0x40 && executable(&f.path) && !copies.contains(&f.path))
         .map(|f| f.path.clone())
         .collect();
     let mut found = Vec::new();

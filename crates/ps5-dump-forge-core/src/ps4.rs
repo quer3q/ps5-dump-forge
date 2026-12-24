@@ -622,6 +622,12 @@ mod tests {
             ("data/a.bin", data(5, 90_000)),
         ];
         game(&src, "01.00", "gd", &files);
+        // A dumper's unsigned copy: not listed, kept in a folder, not packaged.
+        let spare = "decrypted/eboot.bin";
+        put(&src, spare, &elf(0xFE00));
+        // The game's own file there has no original beside it: it stays.
+        let own = "decrypted/level.dat";
+        put(&src, own, &data(3, 5000));
         let unsigned = |path: &Path| crate::inspect_with(path, None).unwrap().unsigned;
         assert_eq!(unsigned(&src), ["eboot.bin", "sce_module/libc.prx"]);
 
@@ -631,6 +637,7 @@ mod tests {
         assert!(signed["eboot.bin"].starts_with(&SELF));
         assert!(signed["sce_module/libc.prx"].starts_with(&SELF));
         assert_eq!(signed["data/a.bin"], files[2].1);
+        assert_eq!(signed[spare], elf(0xFE00));
 
         // Through the package the same bytes; an executable signed already stays as it is.
         let pkg = dir.join("game.pkg");
@@ -639,6 +646,8 @@ mod tests {
         let back = dir.join("back");
         run(&request(&pkg, "folder", &back)).unwrap();
         let back = tree(&back);
+        assert!(!back.contains_key(spare));
+        assert_eq!(back[own], data(3, 5000));
         for (path, _) in &files {
             assert_eq!(back[*path], signed[*path], "{path}");
         }

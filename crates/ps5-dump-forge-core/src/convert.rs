@@ -528,6 +528,21 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
     convert(req, ctx)
 }
 
+/// `source` without a dumper's `decrypted/` copies.
+fn leave_out_dumper_copies(source: Box<dyn SourceTree>, ctx: &Ctx) -> Box<dyn SourceTree> {
+    let copies = crate::fself::dumper_copies(source.files());
+    if copies.is_empty() {
+        return source;
+    }
+    ctx.log(format!(
+        "PS4: leaving out decrypted/: {} files, a dumper's unsigned copies",
+        copies.len()
+    ));
+    let mut files = source.files().to_vec();
+    files.retain(|f| !copies.contains(&f.path));
+    crate::lz4::overlay(source, files, Default::default())
+}
+
 /// `source` with unsigned executables served as fake-signed SELFs, `ampr_emu.index` resized to them.
 fn sign_executables(source: Box<dyn SourceTree>, ctx: &Ctx) -> Box<dyn SourceTree> {
     let (tree, signed, refused) = crate::fself::Signed::new(source);
@@ -1169,7 +1184,7 @@ pub(crate) fn build(
         let source = if rebuild {
             source
         } else {
-            sign_executables(source, ctx)
+            sign_executables(leave_out_dumper_copies(source, ctx), ctx)
         };
         return crate::ps4::package(req, ctx, source, &out, &stamp, in_place);
     }

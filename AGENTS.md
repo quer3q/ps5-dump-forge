@@ -409,7 +409,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   threads create, write, sync and close them (at most 13 files in flight; joined before the folder's sync, so the
   macOS F_FULLFSYNC barrier and FreeBSD's per-file `sync_retry` hold); larger files take the old path.
 - Every conversion fake-signs a plain ELF executable (user request, from a Borderlands 4 dump that never started; core `fself.rs`): a file with an
-  executable extension (`sdk::is_executable`; a `.bin` only when named `eboot*` or at the game root (issue #103: `tllr-boot.bin`), so data `.bin` files aren't opened), the ELF magic and `e_type` `0xFE10`/`0xFE18`, or an older PS4 game's `0xFE00` (`fakelib*` included; a PS4 game's too, issue #131: CE-100008-9)
+  executable extension (`sdk::is_executable`; a `.bin` only when named `eboot*` or at the game root (issue #103: `tllr-boot.bin`), so data `.bin` files aren't opened), the ELF magic and `e_type` `0xFE10`/`0xFE18`, or an older PS4 game's `0xFE00` (`fakelib*` included; a PS4 game's too, issue #131: CE-100008-9; not ps5-app-dumper's `decrypted/<path>` beside the game's own `<path>`, unsigned copies nothing loads, `fself::dumper_copies`)
   doesn't launch, so `Inspection.unsigned` lists it (CLI `unsigned:` line; Edit's source card warn note and a
   Build summary line, `common.unsigned`, not for a patch) and a conversion or Pack job (not an edit, Extract, transfer or install)
   serves it through `fself::Signed` right after the backport step, before the AMPR index: byte for byte
@@ -1009,7 +1009,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   gains it. It names no content ID: `ps4::input` takes `CONTENT_ID` from `param.sfo` (Build offers FPKG only with one). Targets: a game (or a merged one) into folder, `.exfat`, `.ffpkg`, `.ffpfs`, `.ffpfsc`, or FPKG = a PS4 fake package
   (`ps4::package`: `ps4_pkg_write::write`, its `pfs_image.dat` PFSC zlib-compressed per 64 KiB block at the Kraken level's
   mapping (`ps4::zlib_level`: smallest 9, balanced 6, fast 1, `stored` every block stored, LibOrbisPkg's bytes; a block kept
-  compressed only when it saves 5% and passes `console_safe`, a block `ffpfsc_block::incompressible` rules out stored untried; blocks compressed on every core in order (as MkPFS; Sony's orbis-pub-cmd, which PSVIETHOA drives, makes the same per-block layout; LibOrbisPkg stores every block); vendor patches 0034, 0036; `stored` is the fallback; Build's and Edit's level chips, hints worded for zlib (`target.ps4Kraken`)), read back and compared, local output only, `.part` + no-replace publish; the free-space
+  compressed only when it saves 5% and passes `console_safe`, a block `ffpfsc_block::incompressible` rules out stored untried; blocks compressed on every core in order (as MkPFS; Sony's orbis-pub-cmd, which PSVIETHOA drives, makes the same per-block layout; LibOrbisPkg stores every block); vendor patches 0034, 0036; `stored` is the fallback; Build's and Edit's level chips, hints worded for zlib (`target.ps4Kraken`)), read back and compared, local output only, `.part` + no-replace publish; a dumper's `decrypted/` copies left out, but not by an Edit rebuild; the free-space
   preflight still asks for every block stored); an add-on only
   into a folder. Skipped for PS4: zstd/LZ4 packs, backport, the AMPR runtime and index, module-case fixes,
   Sony metadata, DLC packages and strip (`OPTIONS`: given any of those it is a finding; the UI hides them). Refusals: an update
@@ -1462,8 +1462,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   HTTP, not FLINK (a browser can't open TCP).
 - Connect UI (by user decision, the "Device hub" redesign): two columns
   from 980px. Left: the This device card (name, platform, the page's 220px QR code in the web build, no
-  caption (hidden under 600px), the IP tile: the session `url`'s host on the
-  web, `ThisDevice.ip` in the app, else "Unknown"; no notes (by user request); a
+  caption (hidden under 600px), the IP tile: the session `url`'s host and port on the
+  web (issue #128), `ThisDevice.ip` in the app, else "Unknown"; no notes (by user request); a
   plain `.small` **How to connect** in its head, as Build's How pack works), then (by user
   request, the desktop app only; not the PS5's page) **Dump Forge on PS5** (a plain card, no pitch): a PS5
   address (a saved PS5's IP prefilled, port 9021 by default) and **Install on PS5**, one click: `update.ts`

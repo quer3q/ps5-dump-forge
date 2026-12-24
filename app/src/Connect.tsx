@@ -59,12 +59,6 @@ function hostPort(host: string, port: number, protocol: NasProtocol): string {
   return host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`;
 }
 
-/** The page's own server address in the web build, else the service's. */
-function deviceIp(fallback: string | null): string | null {
-  const a = serverAddress();
-  return a ? a.replace(/:\d+$/, "").replace(/^\[(.*)\]$/, "$1") : fallback;
-}
-
 function lastSeen(s: number): string {
   if (!s) return msg().connect.never;
   return dateTime(s * 1000);
@@ -247,7 +241,8 @@ export function Connect(props: { onTransfer: (root?: string) => void }) {
   const total = devices.length + nas.length;
   const online = devices.filter((d) => d.online).length + nas.filter((n) => n.online).length;
   const now = useNow();
-  const ip = deviceIp(me?.ip ?? null);
+  // The web build shows its page's host and port; the desktop app, serving none, the service's IP.
+  const ip = serverAddress() ?? me?.ip ?? null;
   const seen = (on: boolean, last: number) => (on ? t.online : [t.offline, seenAgo(last, now)].filter(Boolean).join(" · "));
   const [show, setShow] = useState<Show>("all");
   const view: Show = devices.length > 0 && nas.length > 0 ? show : "all";
