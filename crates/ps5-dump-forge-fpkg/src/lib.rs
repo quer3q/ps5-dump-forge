@@ -16,7 +16,7 @@ mod tree;
 use std::path::Path;
 
 use ps5upload_fpkg::cnt::ids;
-use ps5upload_fpkg::cnt_write::{PRESENTATION, PROTECTED};
+use ps5upload_fpkg::cnt_write::{PROTECTED, presentation};
 use ps5upload_fpkg::crypto::{
     DEFAULT_PASSCODE, derive_ekpfs, derive_pfs_key, derive_xts_keys, sha3,
 };
@@ -91,7 +91,7 @@ fn container_paths() -> impl Iterator<Item = (u32, &'static str)> {
         (ids::PARAM_JSON, "sce_sys/param.json"),
     ]
     .into_iter()
-    .chain(PRESENTATION.iter().map(|(id, path, _)| (*id, *path)))
+    .chain(presentation().map(|(id, path, _)| (*id, *path)))
     .chain(PROTECTED.iter().map(|(id, path, _, _)| (*id, *path)))
 }
 

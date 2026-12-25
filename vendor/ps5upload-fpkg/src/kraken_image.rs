@@ -48,6 +48,10 @@ pub struct StoredBlock {
     /// Per half: literals delta-coded (literal mode 0).
     pub delta: [bool; 2],
     pub owner: Owner,
+    /// Of its logical bytes, taken only with the dump's own PlayGo chunks.
+    /// shortcut: an own layout of one chunk has none, so its `naps_meta_18` keeps the older form;
+    /// pass the own layout to [`compress`] once such a game matters.
+    pub integrity: Option<crate::si_write::Integrity>,
 }
 
 impl StoredBlock {
@@ -423,6 +427,20 @@ pub fn compress(
     let mut done = 0u64;
     // Whether the last block stored was a PlayGo placeholder's.
     let mut in_placeholder = false;
+    // The owner of the last block written, and each chunk's data blocks by SHA-256.
+    let mut written: Option<Owner> = None;
+    #[allow(clippy::type_complexity)]
+    let mut twins: std::collections::HashMap<
+        (u16, [u8; 32]),
+        (u64, Vec<(u32, bool)>, [bool; 2]),
+    > = std::collections::HashMap::new();
+    // The dump's own PlayGo chunks: each chunk, the gap and the metadata start a stored unit.
+    let chunked = plan.files.iter().any(|f| f.chunk != 0);
+    // A stored unit is one chunk's and one kind's: modules or data.
+    let chunk_of = |afid: usize| {
+        let f = &plan.files[plan.afid_order[afid]];
+        (f.chunk, f.module)
+    };
     // Each file's SHA3 runs on a thread of its own, fed its blocks in order, so the thread that
     // reads the source and keeps the pool fed does not also take it (~40% of its time). A panic
     // drops the sender, which ends the hasher too.
@@ -486,21 +504,36 @@ pub fn compress(
             // decoder to decompress. PlayGo's placeholders
             // are always stored raw, as the official layout stores them: 1 MiB on whole 64 KiB
             // units of their own (see `playgo::placeholders`).
-            let halves = if level == kraken::Level::Stored || is_placeholder(&t) {
+            // Publishing Tools 2.79 stores every module raw at any level.
+            let module = matches!(t.owner, Owner::File(afid) if chunked && chunk_of(afid).1);
+            let halves = if level == kraken::Level::Stored || is_placeholder(&t) || module {
                 bytes
                     .chunks(kraken::HALF)
                     .map(|h| Half::Raw(h.to_vec()))
                     .collect()
             } else {
-                kraken::encode_block_at(&bytes, level)
+                let tail = if chunked { kraken::LITERAL_TAIL } else { 0 };
+                kraken::encode_block_tail(&bytes, level, tail)
             };
             // Proof before it is kept: the block decodes back to exactly its source.
             if kraken::decode_block(&halves, bytes.len())? != bytes {
                 return format_err(format!("block at {:#x} does not round-trip", t.logical));
             }
-            Ok((t, bytes, halves))
+            // Publishing Tools 2.79 stores a data block once per chunk; modules are not shared.
+            let twin = match t.owner {
+                Owner::File(afid) if chunked && !chunk_of(afid).1 => {
+                    use sha2::Digest;
+                    Some((
+                        chunk_of(afid).0,
+                        <[u8; 32]>::from(sha2::Sha256::digest(&bytes)),
+                    ))
+                }
+                _ => None,
+            };
+            let integrity = chunked.then(|| crate::si_write::Integrity::of(&bytes));
+            Ok((t, bytes, halves, twin, integrity))
         },
-        |(t, bytes, halves)| {
+        |(t, bytes, halves, twin, integrity)| {
             // Everything is stored back to back, so the stored position never jumps and the only
             // anchors the descriptor needs are the ones that open each 16-record window.
             // Except around PlayGo's placeholders: each starts on a 64 KiB unit of its own, and
@@ -509,7 +542,16 @@ pub fn compress(
             // there, which the descriptor marks with an anchor.
             let placeholder = is_placeholder(&t);
             let opens = matches!(&t.source, Some((_, 0)));
-            if (placeholder && opens) || (in_placeholder && !placeholder) {
+            // A chunk owns whole units, as in Publishing Tools 2.79's packages; the zeros and the
+            // metadata do too (the install records' tail names the range from the zeros' unit).
+            let shared = twin.and_then(|key| twins.get(&key)).cloned();
+            let region_opens = chunked
+                && shared.is_none()
+                && written.is_some_and(|w| match (w, t.owner) {
+                    (Owner::File(a), Owner::File(b)) => chunk_of(a) != chunk_of(b),
+                    (a, b) => std::mem::discriminant(&a) != std::mem::discriminant(&b),
+                });
+            if (placeholder && opens) || (in_placeholder && !placeholder) || region_opens {
                 let pad = cursor.next_multiple_of(crate::BLOCK) - cursor;
                 let pad = vec![0u8; pad as usize];
                 out.write_all(&pad)?;
@@ -522,12 +564,27 @@ pub fn compress(
             if let Owner::File(afid) = t.owner {
                 if last != Some(afid) {
                     last = Some(afid);
-                    file_stored_at[afid] = cursor;
+                    file_stored_at[afid] = shared.as_ref().map_or(cursor, |s| s.0);
                 }
                 to_hash
                     .send((afid, bytes, t.real))
                     .map_err(|_| crate::Error::Format("the file hasher stopped".into()))?;
             }
+            if let Some((stored_at, halves, delta)) = shared {
+                blocks.push(StoredBlock {
+                    logical: t.logical,
+                    len: t.len as u32,
+                    stored_at,
+                    halves,
+                    delta,
+                    owner: t.owner,
+                    integrity,
+                });
+                done += t.len as u64;
+                progress(done, total);
+                return Ok(());
+            }
+            written = Some(t.owner);
             let stored_at = cursor;
             let mut parts = Vec::with_capacity(2);
             let mut delta = [false; 2];
@@ -541,6 +598,9 @@ pub fn compress(
                 parts.push((b.len() as u32, h.is_lz()));
                 delta[k] = h.is_delta();
             }
+            if let Some(key) = twin {
+                twins.insert(key, (stored_at, parts.clone(), delta));
+            }
             blocks.push(StoredBlock {
                 logical: t.logical,
                 len: t.len as u32,
@@ -548,6 +608,7 @@ pub fn compress(
                 halves: parts,
                 delta,
                 owner: t.owner,
+                integrity,
             });
             done += t.len as u64;
             progress(done, total);
@@ -1047,6 +1108,7 @@ pub fn stored_from_described(b: &DescribedBlock) -> Result<StoredBlock> {
         halves,
         delta: [b.mode_bits & 1 != 0, b.mode_bits & 1 << 3 != 0],
         owner: Owner::Gap,
+        integrity: None,
     })
 }
 
@@ -1667,6 +1729,7 @@ mod tests {
             halves: halves.to_vec(),
             delta: [false; 2],
             owner,
+            integrity: None,
         }
     }
 
@@ -2885,5 +2948,101 @@ mod tests {
                 f.path
             );
         }
+    }
+
+    /// With the dump's own chunks, each chunk's first block, the gap's and the metadata's open
+    /// a stored 64 KiB unit, and the descriptor still walks back to the blocks.
+    #[test]
+    fn each_chunk_starts_its_own_stored_unit() {
+        let sizes = [
+            ("eboot.bin", 70_000u64),
+            ("c1/a.bin", 300_000),
+            ("c2/b.bin", 5_000),
+            ("c1/c.bin", 90_000),
+            ("c2/d.bin", 600_000),
+            ("z.bin", 12_345),
+        ];
+        let files: Vec<crate::source::SourceFile> = sizes
+            .iter()
+            .map(|(p, s)| crate::source::SourceFile {
+                path: (*p).to_string(),
+                size: *s,
+            })
+            .collect();
+        let chunk_of = |p: &str| match p.split('/').next() {
+            Some("c1") => 1,
+            Some("c2") => 2,
+            _ => 0,
+        };
+        let plan = plan::build_tree_chunked(&files, &[], true, &chunk_of).unwrap();
+        let noise = |path: &str, off: u64, len: usize| -> Vec<u8> {
+            let salt = path.len() as u64;
+            (off..off + len as u64)
+                .map(|i| {
+                    let x = (i ^ salt << 40).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                    ((x ^ x >> 29).wrapping_mul(0xBF58_476D_1CE4_E5B9) >> 56) as u8
+                })
+                .collect()
+        };
+        let keystone: Vec<u8> = (0..plan::KEYSTONE_LEN).map(|i| i as u8).collect();
+        let metadata = vec![0u8; (plan.ndblock * crate::BLOCK - plan.meta_base) as usize];
+        let mut read =
+            |p: &str, off: u64, len: usize| -> Result<Vec<u8>> { Ok(noise(p, off, len)) };
+        let image = compress(
+            &plan,
+            &metadata,
+            &keystone,
+            &mut read,
+            std::io::Cursor::new(Vec::new()),
+            0,
+            false,
+            3,
+            kraken::Level::Fast,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+        )
+        .unwrap();
+        let chunk = |o: Owner| match o {
+            Owner::File(afid) => Some(plan.files[plan.afid_order[afid]].chunk),
+            _ => None,
+        };
+        let mut opened = Vec::new();
+        for (i, b) in image.blocks.iter().enumerate() {
+            let prev = i.checked_sub(1).map(|i| image.blocks[i].owner);
+            let first = match prev {
+                None => true,
+                Some(p) => {
+                    std::mem::discriminant(&p) != std::mem::discriminant(&b.owner)
+                        || chunk(p) != chunk(b.owner)
+                }
+            };
+            if first {
+                assert_eq!(
+                    b.stored_at % crate::BLOCK,
+                    0,
+                    "{:?} at {:#x}",
+                    b.owner,
+                    b.logical
+                );
+                opened.push((std::mem::discriminant(&b.owner), chunk(b.owner)));
+            }
+        }
+        let file = std::mem::discriminant(&Owner::File(0));
+        let meta = std::mem::discriminant(&Owner::Meta);
+        assert_eq!(
+            opened
+                .iter()
+                .filter(|o| o.0 == file)
+                .map(|o| o.1)
+                .collect::<Vec<_>>(),
+            [Some(0), Some(1), Some(2)]
+        );
+        assert_eq!(opened.last().unwrap().0, meta);
+        let starts: Vec<u64> = plan
+            .afid_order
+            .iter()
+            .map(|&fi| plan.files[fi].logical_offset)
+            .collect();
+        layout(&image, &starts).unwrap();
     }
 }

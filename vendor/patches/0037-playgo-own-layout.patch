@@ -1,0 +1,3683 @@
+diff --git a/ps5upload-fpkg/examples/naps_dump.rs b/ps5upload-fpkg/examples/naps_dump.rs
+index 4a7fcef9bce2dde8ce72bdae4df0f6c58bf60b66..f7b74c1fce1541655f7fb0d838619d19ae1febe6 100644
+--- a/ps5upload-fpkg/examples/naps_dump.rs
++++ b/ps5upload-fpkg/examples/naps_dump.rs
+@@ -10,11 +10,14 @@ use ps5upload_fpkg::{crypto::XtsKeys, keys, xts::Xts};
+ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     let path = std::env::args().nth(1).expect("usage: naps_dump <blob>");
+     let mut blob: Vec<u8> = std::fs::read(&path)?;
+-    Xts::new(&XtsKeys {
+-        tweak: keys::NAPS_META_18_TWEAK_KEY,
+-        data: keys::NAPS_META_18_DATA_KEY,
+-    })
+-    .decrypt(keys::NAPS_META_18_TWEAK_SECTOR, &mut blob);
++    // Publishing Tools 2.79 leaves it in the clear.
++    if !blob.starts_with(b"rdhp") {
++        Xts::new(&XtsKeys {
++            tweak: keys::NAPS_META_18_TWEAK_KEY,
++            data: keys::NAPS_META_18_DATA_KEY,
++        })
++        .decrypt(keys::NAPS_META_18_TWEAK_SECTOR, &mut blob);
++    }
+     println!("{path}: naps_meta_18 {} bytes (decrypted)", blob.len());
+ 
+     let mut at = 0usize;
+diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
+index 2e878e24387f0c48bfee174ac42c0ffff8b073a5..ba24f83f5dccd5968aba44389a66c6944d5507b5 100644
+--- a/ps5upload-fpkg/src/build.rs
++++ b/ps5upload-fpkg/src/build.rs
+@@ -505,6 +505,8 @@ pub struct Prepared {
+     /// The PlayGo placeholders, served as zeros.
+     placeholders: std::collections::HashSet<String>,
+     playgo_chunks: u16,
++    /// The game's own PlayGo layout, kept (see [`crate::playgo::OwnLayout`]).
++    own_layout: Option<crate::playgo::OwnLayout>,
+     param_sizes: package_limit::ParamSizes,
+     required_fw: Option<package_limit::Firmware>,
+     icon_png: Vec<u8>,
+@@ -666,10 +668,54 @@ fn read_whole(path: &str) -> bool {
+     path == PARAM_JSON
+         || path == "sce_sys/icon0.png"
+         || path == "sce_sys/icon0.dds"
+-        || cnt_write::PRESENTATION.iter().any(|(_, p, _)| *p == path)
++        || cnt_write::presentation().any(|(_, p, _)| *p == path)
+         || cnt_write::PROTECTED.iter().any(|(_, p, _, _)| *p == path)
+ }
+ 
++/// The own layout's placement lines. A chunk no file with bytes maps to stays empty, as in Sony's
++/// own package (Uncharted's 27 `*-shared` chunks have no mchunks, #103).
++fn own_placement(
++    own: &crate::playgo::OwnLayout,
++    files: &[SourceFile],
++    progress: &mut dyn FnMut(&str),
++) {
++    let n = own.chunk_count();
++    let mut has_data = vec![false; usize::from(n)];
++    has_data[0] = true;
++    let mut unmapped = Vec::new();
++    for f in files.iter() {
++        match own.chunk_of(&f.path) {
++            Some(k) => has_data[usize::from(k)] |= f.size > 0,
++            None => unmapped.push(f.path.as_str()),
++        }
++    }
++    progress(&format!(
++        "PlayGo: keeping the game's own layout: {n} chunks, {} scenarios; {} of {} files placed from playgo-ficm.dat",
++        own.scenarios.len(),
++        files.len() - unmapped.len(),
++        files.len()
++    ));
++    if !unmapped.is_empty() {
++        let more = if unmapped.len() > 5 { ", ..." } else { "" };
++        progress(&format!(
++            "PlayGo: {} file(s) not in the game's file map went to chunk 0: {}{more}",
++            unmapped.len(),
++            unmapped[..unmapped.len().min(5)].join(", ")
++        ));
++    }
++    let empty: Vec<String> = (1..n)
++        .filter(|&k| !has_data[usize::from(k)])
++        .map(|k| k.to_string())
++        .collect();
++    if !empty.is_empty() {
++        progress(&format!(
++            "PlayGo: {} chunk(s) hold no data in this dump and stay empty: {}",
++            empty.len(),
++            empty.join(", ")
++        ));
++    }
++}
++
+ /// Work out a build from `tree` without writing anything: readiness, the effective
+ /// `param.json` and content id, SELF repairs, generated files, the plan and its size.
+ /// `request`'s `source`, `output_dir` and `file_name` are not used; everything else is.
+@@ -703,9 +749,16 @@ fn prepare_with(
+     }
+     // Everything read whole below is held in memory, so its sizes are checked first: an
+     // image's sizes are whatever its metadata says.
++    // The localized images go into the container only beside the game's own PlayGo tables.
++    let tables = request.delta.is_none()
++        && ["chunk", "hash-table", "ficm"].iter().all(|t| {
++            let path = format!("sce_sys/playgo-{t}.dat");
++            files.iter().any(|f| f.path == path)
++        });
++    let in_image = |path: &str| !tables && cnt_write::LOCALIZED.iter().any(|(_, p, _)| *p == path);
+     let whole: u64 = files
+         .iter()
+-        .filter(|f| read_whole(&f.path))
++        .filter(|f| read_whole(&f.path) && !in_image(&f.path))
+         .fold(0u64, |sum, f| sum.saturating_add(f.size));
+     if whole > MAX_WHOLE_READS {
+         return format_err(format!(
+@@ -1047,11 +1100,13 @@ fn prepare_with(
+     let mut small = |path: &str| source::read_small(&mut *tree, path, source::MAX_ARTWORK_BYTES);
+     let icon_png = small("sce_sys/icon0.png").unwrap_or_default();
+     check_cancel(control)?;
+-    let icon_dds = small("sce_sys/icon0.dds").unwrap_or_default();
++    let icon_dds = sizes_of(&files, "sce_sys/icon0.dds")
++        .and_then(|_| small("sce_sys/icon0.dds").ok())
++        .unwrap_or_default();
+     // Only files still in the package: an excluded one must not reappear in the container.
+     // A stop skips the reads still to come; the check after them reports it.
+     let mut extras = cnt_write::presentation_extras(&mut |path| {
+-        if stopped(control.cancel) {
++        if stopped(control.cancel) || in_image(path) {
+             return None;
+         }
+         sizes_of(&files, path).and_then(|_| small(path).ok())
+@@ -1086,22 +1141,9 @@ fn prepare_with(
+     };
+     let own_scenario = own("sce_sys/playgo-scenario.json");
+     let own_chunks = own("sce_sys/playgo-chunk.dat");
++    let own_hashes = own("sce_sys/playgo-hash-table.dat");
++    let own_ficm = own("sce_sys/playgo-ficm.dat");
+     let game_languages = cnt_write::game_languages(&own_scenario, &own_chunks, &param_json);
+-    progress(&languages_line(
+-        request.language.as_deref(),
+-        &game_languages,
+-    ));
+-    extras.push(cnt_write::playgo_scenario_extra(
+-        request.language.as_deref(),
+-        &game_languages,
+-    ));
+-    // Every PlayGo chunk the game may ask about has to exist (see `playgo::chunks_for_game`), and
+-    // a game declares at least `playgo::GAME_MIN_CHUNKS` (#1122).
+-    let mut playgo_chunks = crate::playgo::chunks_for_request(
+-        request.playgo_chunks,
+-        &own_chunks,
+-        files.iter().map(|f| f.path.as_str()),
+-    );
+     // Games ask PlayGo about the chunk ids their chunkdefs/titlechunks name (#87); one past the
+     // highest is a floor too, in sce_sys/ or at the root, by dump.
+     let mut named_file = |name: &str| {
+@@ -1122,7 +1164,103 @@ fn prepare_with(
+         &named_file("playgo-chunkdefs.xml"),
+         &named_file("titlechunks.json"),
+     );
+-    if let Some(named) = named {
++    // The game's own layout (production's Kraken path only); anything unusable falls back whole.
++    let own_layout =
++        crate::playgo::OwnLayout::read(&own_chunks, &own_hashes, &own_ficm, &own_scenario)
++            .and_then(|own| {
++                let Some(own) = own else {
++                    return Err(
++                        "sce_sys has no playgo-chunk.dat, playgo-hash-table.dat or playgo-ficm.dat"
++                            .to_string(),
++                    );
++                };
++                let n = own.chunk_count();
++                let pak =
++                    crate::playgo::unreal_pak_chunk_max(files.iter().map(|f| f.path.as_str()));
++                // The table's content id is not checked: Sony's EU Uncharted (PPSA05684) carries the
++                // US one's (#103). The file map must place the game's data instead; tables of another
++                // game or build don't. shortcut: 90% is a guess, lower it if a real dump falls short.
++                let (mut mapped, mut total) = (0u64, 0u64);
++                for f in files
++                    .iter()
++                    .filter(|f| !f.path.starts_with("sce_sys/") && !is_fakelib(&f.path))
++                {
++                    total = total.saturating_add(f.size);
++                    if own.chunk_of(&f.path).is_some() {
++                        mapped = mapped.saturating_add(f.size);
++                    }
++                }
++                if !request.kraken {
++                    Err("the build is not Kraken-compressed".to_string())
++                } else if request.delta.is_some() {
++                    Err("an update keeps its base's layout".to_string())
++                } else if mapped == 0 || mapped < total - total / 10 {
++                    Err(format!(
++                        "its file map places {}% of the game's bytes, not 90%",
++                        (u128::from(mapped) * 100 / u128::from(total.max(1))) as u64
++                    ))
++                } else if let Some(k) = pak.filter(|&k| k >= n) {
++                    Err(format!("an Unreal pak names chunk {k} of {n}"))
++                } else if let Some(k) = named.filter(|&k| k > u32::from(n)) {
++                    Err(format!("the game's files name {k} chunks of {n}"))
++                } else {
++                    Ok(Some(own))
++                }
++            })
++            .unwrap_or_else(|why| {
++                progress(&format!(
++                "PlayGo: the game's own layout is not kept ({why}); building the generated layout"
++            ));
++                None
++            });
++    let time = request.time.unwrap_or_else(now);
++    let param_json = match &own_layout {
++        Some(_) => {
++            let snd0 = extras.iter().any(|e| e.id == crate::cnt::ids::SND0_AT9);
++            sdk_rules::pubtools_param(&param_json, time.0, snd0).unwrap_or(param_json)
++        }
++        None => param_json,
++    };
++    if let Some(entry) = files.iter_mut().find(|f| f.path == PARAM_JSON) {
++        entry.size = param_json.len() as u64;
++    }
++    // As Publishing Tools has them only with the own layout; other packages keep them in the image.
++    if own_layout.is_none() {
++        extras.retain(|e| !cnt_write::LOCALIZED.iter().any(|(id, _, _)| *id == e.id));
++    }
++    // A kept own scenario is declared as is: its languages are the chunk table's mask.
++    if own_layout
++        .as_ref()
++        .is_some_and(|o| o.scenario_json.is_some())
++    {
++        let table = cnt_write::game_languages(b"", &own_chunks, &param_json);
++        progress(&languages_line(None, &table));
++    } else {
++        progress(&languages_line(
++            request.language.as_deref(),
++            &game_languages,
++        ));
++    }
++    extras.push(
++        match own_layout.as_ref().and_then(|o| o.scenario_json.clone()) {
++            Some(data) => cnt_write::ExtraEntry {
++                data,
++                ..cnt_write::playgo_scenario_extra(request.language.as_deref(), &game_languages)
++            },
++            None => cnt_write::playgo_scenario_extra(request.language.as_deref(), &game_languages),
++        },
++    );
++    // Every PlayGo chunk the game may ask about has to exist (see `playgo::chunks_for_game`), and
++    // a game declares at least `playgo::GAME_MIN_CHUNKS` (#1122).
++    let mut playgo_chunks = match &own_layout {
++        Some(own) => own.chunk_count(),
++        None => crate::playgo::chunks_for_request(
++            request.playgo_chunks,
++            &own_chunks,
++            files.iter().map(|f| f.path.as_str()),
++        ),
++    };
++    if let (Some(named), None) = (named, &own_layout) {
+         let used = named.min(u32::from(crate::playgo::MAX_CHUNKS)) as u16;
+         if used > playgo_chunks {
+             playgo_chunks = used;
+@@ -1136,7 +1274,7 @@ fn prepare_with(
+             ));
+         }
+     }
+-    if !request.playgo_placeholders {
++    if !request.playgo_placeholders && own_layout.is_none() {
+         // `playgo::build` holds no more chunks than the data's 64 KiB units.
+         let units = (files.iter().map(|f| f.size).sum::<u64>() / BLOCK).max(1);
+         if u64::from(playgo_chunks) > units {
+@@ -1150,8 +1288,8 @@ fn prepare_with(
+     // the source; a source's own files of those names (an earlier build's) give way to them,
+     // and are left out of a build without placeholders, which never lays them out as such.
+     let mut placeholder_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
+-    let placeholders = playgo_chunks > 1 && request.playgo_placeholders;
+-    if !request.playgo_placeholders || playgo_chunks > 1 {
++    let placeholders = playgo_chunks > 1 && request.playgo_placeholders && own_layout.is_none();
++    if !request.playgo_placeholders || playgo_chunks > 1 || own_layout.is_some() {
+         let before = files.len();
+         files.retain(|f| !crate::playgo::is_placeholder(&f.path));
+         if files.len() != before {
+@@ -1176,8 +1314,7 @@ fn prepare_with(
+         ));
+     }
+     // What the container now carries, the image leaves out (see `CONTAINER_ONLY`).
+-    let mut carried: std::collections::HashSet<&str> = cnt_write::PRESENTATION
+-        .iter()
++    let mut carried: std::collections::HashSet<&str> = cnt_write::presentation()
+         .filter(|(id, _, _)| extras.iter().any(|e| e.id == *id))
+         .map(|(_, path, _)| *path)
+         .collect();
+@@ -1187,10 +1324,29 @@ fn prepare_with(
+     if !icon_dds.is_empty() {
+         carried.insert("sce_sys/icon0.dds");
+     }
++    // A Publishing Tools 2.79 image also leaves these to the container, their folders kept.
++    let own_only = [
++        "sce_sys/trophy2/trophy00.ucp",
++        "sce_sys/uds/uds00.ucp",
++        PARAM_JSON,
++    ];
++    if own_layout.is_some() {
++        carried.insert(PARAM_JSON);
++        carried.extend(
++            (cnt_write::PROTECTED.iter())
++                .filter(|(id, ..)| extras.iter().any(|e| e.id == *id))
++                .map(|(_, path, ..)| *path),
++        );
++    }
+     let container_only_file = |f: &SourceFile| {
+-        cnt_write::CONTAINER_ONLY.contains(&f.path.as_str()) && carried.contains(f.path.as_str())
++        carried.contains(f.path.as_str())
++            && (cnt_write::CONTAINER_ONLY.contains(&f.path.as_str())
++                || cnt_write::LOCALIZED.iter().any(|(_, p, _)| *p == f.path)
++                || own_layout.is_some()
++                    && (own_only.contains(&f.path.as_str())
++                        || cnt_write::PROTECTED.iter().any(|(_, p, ..)| *p == f.path)))
+     };
+-    let container_only: Vec<ManifestEntry> = files
++    let mut container_only: Vec<ManifestEntry> = files
+         .iter()
+         .filter(|f| container_only_file(f))
+         .map(|f| ManifestEntry {
+@@ -1200,7 +1356,18 @@ fn prepare_with(
+         })
+         .collect();
+     files.retain(|f| !container_only_file(f));
+-    let time = request.time.unwrap_or_else(now);
++    // `param.json` is the build's own bytes, not the source's: it stays in the manifest.
++    let param_only = (container_only.iter())
++        .position(|e| e.path == PARAM_JSON)
++        .map(|at| container_only.remove(at));
++    let mut empty_dirs = empty_dirs;
++    if own_layout.is_some() {
++        empty_dirs.extend(
++            (container_only.iter())
++                .filter_map(|e| e.path.rsplit_once('/'))
++                .map(|(dir, _)| dir.to_string()),
++        );
++    }
+     check_cancel(control)?;
+     // A packed source's index lists the files inside its packs, which are not on disk to list, so
+     // it goes in byte for byte; any other source's is left out, ampr-emu-ng builds its own.
+@@ -1248,9 +1415,9 @@ fn prepare_with(
+     enter(control, Stage::Plan);
+     check_cancel(control)?;
+     progress(&format!("planning {}", tree.describe()));
+-    let (mut plan, delta) = match &request.delta {
++    let (mut plan, delta) = match (&request.delta, &own_layout) {
+         // Only the source's own bytes are reused: nothing generated, repaired or rewritten.
+-        Some(base) if !base.rebuild => {
++        (Some(base), _) if !base.rebuild => {
+             let reuse = |path: &str| {
+                 path != PARAM_JSON
+                     && !generated.contains_key(path)
+@@ -1260,6 +1427,13 @@ fn prepare_with(
+             let (plan, delta) = crate::delta::plan(&files, &empty_dirs, base, &reuse)?;
+             (plan, Some(delta))
+         }
++        (_, Some(own)) => {
++            own_placement(own, &files, &mut progress);
++            let plan = plan::build_tree_chunked(&files, &empty_dirs, request.kraken, &|p| {
++                own.chunk_of(p).unwrap_or(0)
++            })?;
++            (plan, None)
++        }
+         _ => (plan::build_tree(&files, &empty_dirs, request.kraken)?, None),
+     };
+     // Another read per file, the files `Plan::mark_modules` would ask about (see
+@@ -1321,10 +1495,9 @@ fn prepare_with(
+         .saturating_add((image_size / BLOCK).saturating_mul(128))
+         .saturating_add(per_file)
+         .saturating_add(3 * 6 * param_json.len() as u64);
+-    let sizes: std::collections::HashMap<String, u64> = plan
+-        .files
+-        .iter()
++    let sizes: std::collections::HashMap<String, u64> = (plan.files.iter())
+         .map(|f| (f.path.clone(), f.size))
++        .chain(param_only.iter().map(|e| (e.path.clone(), e.size)))
+         .collect();
+     let mut manifest: Vec<ManifestEntry> = plan
+         .files
+@@ -1343,6 +1516,13 @@ fn prepare_with(
+             },
+         })
+         .collect();
++    manifest.extend(param_only.map(|e| ManifestEntry {
++        origin: match param_json != source_param {
++            true => Origin::Rewritten,
++            false => Origin::Source,
++        },
++        ..e
++    }));
+     manifest.sort_by(|a, b| a.path.cmp(&b.path));
+     let mut empty_dirs: Vec<String> = plan
+         .dirs
+@@ -1352,6 +1532,9 @@ fn prepare_with(
+                 && d.dirents
+                     .iter()
+                     .all(|(_, _, kind)| *kind == plan::DIRENT_DOT || *kind == plan::DIRENT_DOTDOT)
++                // A folder whose files the container carries is not empty to a reader.
++                && !(container_only.iter())
++                    .any(|e| e.path.rsplit_once('/').is_some_and(|(dir, _)| dir == d.path))
+         })
+         .map(|d| d.path.clone())
+         .collect();
+@@ -1365,6 +1548,7 @@ fn prepare_with(
+         generated,
+         placeholders: placeholder_paths,
+         playgo_chunks,
++        own_layout,
+         param_sizes,
+         required_fw,
+         icon_png,
+@@ -1696,6 +1880,7 @@ fn write_mode(
+                 icon_dds: prepared.icon_dds.clone(),
+                 extras: &prepared.extras,
+                 playgo_chunks: prepared.playgo_chunks,
++                playgo_own: prepared.own_layout.as_ref(),
+                 kraken_spool: request
+                     .kraken
+                     .then(|| spool_for(out_path, request.env_overrides)),
+@@ -1785,6 +1970,8 @@ fn write_mode(
+                 meta_base: plan.meta_base,
+                 inner_blocks: inner_blocks as u32,
+                 content_inodes: plan.content_inodes,
++                afids: plan.afids,
++                empty_files: plan.empty_files,
+                 content_version,
+                 app_file_count: plan.app_file_count,
+                 flt_count: u32::from(!plan.flt_apr.is_empty()) + 1,
+@@ -1819,6 +2006,7 @@ fn write_mode(
+                 content_flags: cnt_write::content_class(param_json, plan.has_eboot()).1,
+                 inner_size,
+                 origin: None,
++                own_layout: false,
+             })?;
+ 
+             progress("writing the install metadata");
+@@ -1839,6 +2027,7 @@ fn write_mode(
+                 plan.data_end,
+                 plan.meta_base,
+                 &game_digest,
++                &si_write::naps_meta_300(inner_size),
+             )?;
+             let meta_300 = si_write::naps_meta_300(inner_size);
+             let outer_layout = outer_write::layout(inner_blocks, naps.len() as u64)?;
+diff --git a/ps5upload-fpkg/src/cnt.rs b/ps5upload-fpkg/src/cnt.rs
+index 4b6e393e539294cb1b9bd9abf14d1508f80132b8..36fc192de086af09088679899d9c88ade6826442 100644
+--- a/ps5upload-fpkg/src/cnt.rs
++++ b/ps5upload-fpkg/src/cnt.rs
+@@ -40,24 +40,16 @@ pub mod ids {
+     pub const PIC2_DDS: u32 = 0x2060;
+     pub const PLAYGO_SCENARIO_JSON: u32 = 0x3000;
+ 
+-    /// The presentation entries the "system" general digest covers, in the id order it
+-    /// hashes them. Derived from a Publishing Tools package with eight of them: the slot is the
+-    /// `SHA3` of their digests concatenated. Trophy and UDS data are not in it, and a
+-    /// package with only the two icons reduces to the icon-only formula the samples show.
+-    /// `pic1.png` and `pic2.png` are in it too, in id order: a third-party package that carries
+-    /// all ten has a system digest that matches only with both.
+-    pub const SYSTEM_DIGEST_IDS: [u32; 10] = [
+-        PIC1_PNG,
+-        SAVE_DATA_PNG,
+-        ICON0_PNG,
+-        PIC0_PNG,
+-        SND0_AT9,
+-        ICON0_DDS,
+-        PIC0_DDS,
+-        PIC1_DDS,
+-        PIC2_PNG,
+-        PIC2_DDS,
+-    ];
++    /// Whether the "system" general digest covers this entry: every image and sound, localized ones
++    /// included, in id order. Trophy, UDS and scenario images are not in it.
++    pub fn in_system_digest(id: u32) -> bool {
++        matches!(id, 0x1002..=0x12FF | 0x2040..=0x207F)
++    }
++
++    /// `playgo-scenario.json` and the scenario images.
++    pub fn is_scenario(id: u32) -> bool {
++        matches!(id, 0x3000..=0x308F)
++    }
+ }
+ 
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -282,20 +274,22 @@ impl Cnt {
+             let expected = sha3(&pre);
+             out.push(("cnt general digest header", matches(2, &expected)));
+         }
+-        let system: Vec<[u8; 32]> = ids::SYSTEM_DIGEST_IDS
+-            .iter()
+-            .filter_map(|id| entry_digest(*id))
+-            .collect();
++        let of = |wanted: &dyn Fn(u32) -> bool| -> Vec<[u8; 32]> {
++            (self.entries.iter().filter(|e| wanted(e.id)))
++                .map(|e| sha3(self.payload(e)))
++                .collect()
++        };
++        let system = of(&ids::in_system_digest);
+         if !system.is_empty() {
+             out.push(("cnt general digest system", matches(3, &concat(&system))));
+         }
+-        if let (Some(chunk), Some(hash), Some(ficm)) = (
+-            entry_digest(ids::PLAYGO_CHUNK),
+-            entry_digest(ids::PLAYGO_HASH_TABLE),
+-            entry_digest(ids::PLAYGO_FICM),
+-        ) {
+-            let expected = concat(&[chunk, hash, ficm]);
+-            out.push(("cnt general digest playgo", matches(6, &expected)));
++        let tables = [ids::PLAYGO_CHUNK, ids::PLAYGO_HASH_TABLE, ids::PLAYGO_FICM];
++        let playgo = of(&|id| tables.contains(&id));
++        if playgo.len() == 3 {
++            // Publishing Tools 2.79 covers the scenario entries too, older packages do not.
++            let all = of(&|id| tables.contains(&id) || ids::is_scenario(id));
++            let ok = matches(6, &concat(&playgo)) || matches(6, &concat(&all));
++            out.push(("cnt general digest playgo", ok));
+         }
+         if let Some(param) = entry_digest(ids::PARAM_JSON) {
+             out.push(("cnt general digest param", matches(5, &param)));
+diff --git a/ps5upload-fpkg/src/cnt_write.rs b/ps5upload-fpkg/src/cnt_write.rs
+index 7cb79fa03c5383264b5adc46abeedb4a996d012c..ef6b9a84813ff3d9bae32a244d84fc36a7f21702 100644
+--- a/ps5upload-fpkg/src/cnt_write.rs
++++ b/ps5upload-fpkg/src/cnt_write.rs
+@@ -67,6 +67,49 @@ pub const PRESENTATION: [(u32, &str, &str); 10] = [
+     (ids::PIC2_DDS, "sce_sys/pic2.dds", "pic2.dds"),
+ ];
+ 
++/// `icon0_NN`, `pic1_NN` and `pic2_NN` for languages 0 to 30 and `playgo-scenarioNN` for scenarios
++/// 0 to 15, `.png` and `.dds`.
++macro_rules! localized {
++    ($($n:literal $lang:literal),*; $($m:literal $scenario:literal),*) => {
++        &[
++            (0x100C, "sce_sys/shareoverlayimage.png", "shareoverlayimage.png"),
++            $(
++                (0x1201 + $n, concat!("sce_sys/icon0_", $lang, ".png"), concat!("icon0_", $lang, ".png")),
++                (0x1281 + $n, concat!("sce_sys/icon0_", $lang, ".dds"), concat!("icon0_", $lang, ".dds")),
++                (0x1241 + $n, concat!("sce_sys/pic1_", $lang, ".png"), concat!("pic1_", $lang, ".png")),
++                (0x12C1 + $n, concat!("sce_sys/pic1_", $lang, ".dds"), concat!("pic1_", $lang, ".dds")),
++                (0x2041 + $n, concat!("sce_sys/pic2_", $lang, ".png"), concat!("pic2_", $lang, ".png")),
++                (0x2061 + $n, concat!("sce_sys/pic2_", $lang, ".dds"), concat!("pic2_", $lang, ".dds")),
++            )*
++            $(
++                (
++                    0x3010 + $m,
++                    concat!("sce_sys/playgo-scenario", $scenario, ".png"),
++                    concat!("playgo-scenario", $scenario, ".png"),
++                ),
++                (
++                    0x3050 + $m,
++                    concat!("sce_sys/playgo-scenario", $scenario, ".dds"),
++                    concat!("playgo-scenario", $scenario, ".dds"),
++                ),
++            )*
++        ]
++    };
++}
++
++/// The localized and scenario images and the share overlay, container only like
++/// [`CONTAINER_ONLY`], ids as Publishing Tools 2.79 numbers them. Only a build that keeps the
++/// game's own PlayGo layout carries them so ([`CntParams::own_layout`]).
++pub const LOCALIZED: &[(u32, &str, &str)] = localized!(
++    0 "00", 1 "01", 2 "02", 3 "03", 4 "04", 5 "05", 6 "06", 7 "07", 8 "08", 9 "09", 10 "10", 11 "11", 12 "12", 13 "13", 14 "14", 15 "15", 16 "16", 17 "17", 18 "18", 19 "19", 20 "20", 21 "21", 22 "22", 23 "23", 24 "24", 25 "25", 26 "26", 27 "27", 28 "28", 29 "29", 30 "30";
++    0 "00", 1 "01", 2 "02", 3 "03", 4 "04", 5 "05", 6 "06", 7 "07", 8 "08", 9 "09", 10 "10", 11 "11", 12 "12", 13 "13", 14 "14", 15 "15"
++);
++
++/// Every unprotected file the container carries beside the icons and `param.json`.
++pub fn presentation() -> impl Iterator<Item = &'static (u32, &'static str, &'static str)> {
++    PRESENTATION.iter().chain(LOCALIZED)
++}
++
+ /// Artwork and sound the image need not carry once the container does: the installer
+ /// extracts the container's copies to `/user/appmeta/<title>/`, which is where the system
+ /// reads them, and a Publishing Tools image leaves them out. `param.json`, the trophy and
+@@ -355,10 +398,9 @@ pub fn protected_extras(read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Vec<Ex
+         .collect()
+ }
+ 
+-/// The [`PRESENTATION`] entries `read` finds (a missing or empty file is skipped).
++/// The [`presentation`] entries `read` finds (a missing or empty file is skipped).
+ pub fn presentation_extras(read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Vec<ExtraEntry> {
+-    PRESENTATION
+-        .iter()
++    presentation()
+         .filter_map(|(id, path, name)| {
+             let data = read(path).filter(|d| !d.is_empty())?;
+             Some(ExtraEntry {
+@@ -375,7 +417,9 @@ pub fn presentation_extras(read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Vec
+ /// `param.json`, then the entries in the `0x2000` range ahead of the image digests; the
+ /// PlayGo chunk table and the `0x1000`-range presentation entries follow them, and the two
+ /// PlayGo tables close it. Measured on a Publishing Tools package with 26 entries.
+-fn body_rank(id: u32) -> (u8, u32) {
++/// Publishing Tools 2.79 (`pt`) puts the protected entries ahead of the image digests and every
++/// other one behind them, by id.
++fn body_rank(id: u32, protected: bool, pt: bool) -> (u8, u32) {
+     match id {
+         ids::ENTRY_KEYS => (0, 0),
+         ids::IMAGE_KEY => (1, 0),
+@@ -385,6 +429,7 @@ fn body_rank(id: u32) -> (u8, u32) {
+         ids::ENTRY_NAMES => (5, 0),
+         ids::PARAM_JSON => (6, 0),
+         ids::IMAGE_DIGESTS => (8, 0),
++        _ if pt => (if protected { 7 } else { 9 }, id),
+         ids::PLAYGO_CHUNK => (9, 0),
+         ids::PLAYGO_HASH_TABLE | ids::PLAYGO_FICM => (11, id),
+         0x1000..=0x1FFF => (10, id),
+@@ -426,6 +471,8 @@ pub struct CntParams<'a> {
+     /// A patch target's base general digests (Content, Game): general slots 10 (`Origin`) and
+     /// 12 (`OriginGame`).
+     pub origin: Option<[[u8; 32]; 2]>,
++    /// The package keeps the game's own PlayGo layout: written as Publishing Tools 2.79 does.
++    pub own_layout: bool,
+ }
+ 
+ /// `PS5UPLOAD_FPKG_DRM_TYPE` (hex, e.g. `0x10`): a diagnostic override of the container's DRM
+@@ -515,9 +562,13 @@ impl Body {
+     }
+ }
+ 
++/// An RSA encryption of a message under a modulus: [`rsa::pkcs1_encrypt`], or Publishing Tools'
++/// padding ([`crate::ps4_pkg_write::mt_wrap`]).
++type Wrap = fn(&[u8], &[u8]) -> Vec<u8>;
++
+ /// The entry-keys slot: the seed digest, seven key digests and seven RSA wraps. Slot 0
+ /// wraps the raw passcode, the others the passcode-derived keys.
+-fn keys_entry(content_id: &str, passcode: &str) -> Vec<u8> {
++fn keys_entry(content_id: &str, passcode: &str, wrap: Wrap) -> Vec<u8> {
+     let mut out = Vec::with_capacity(32 + 7 * 32 + 7 * 384);
+     let mut cid = [0u8; 48];
+     let n = content_id.len().min(48);
+@@ -536,20 +587,20 @@ fn keys_entry(content_id: &str, passcode: &str) -> Vec<u8> {
+     for (i, key) in keys.iter().enumerate() {
+         let modulus = &keys::PASSCODE_MODULI[i * 384..(i + 1) * 384];
+         let message: &[u8] = if i == 0 { passcode.as_bytes() } else { key };
+-        out.extend_from_slice(&rsa::pkcs1_encrypt(modulus, message));
++        out.extend_from_slice(&wrap(modulus, message));
+     }
+     out
+ }
+ 
+ /// The image-key slot: 0x800 bytes of back-to-back RSA wraps of the EKPFS.
+-fn image_key_entry(ekpfs: &[u8; 32]) -> Vec<u8> {
++fn image_key_entry(ekpfs: &[u8; 32], wrap: Wrap) -> Vec<u8> {
+     let mut out = vec![0u8; 0x800];
+     let mut at = 0usize;
+     while at < out.len() {
+-        let wrap = rsa::pkcs1_encrypt(&keys::MOUNT_IMAGE_MODULUS, ekpfs);
+-        let n = wrap.len().min(out.len() - at);
+-        out[at..at + n].copy_from_slice(&wrap[..n]);
+-        at += wrap.len();
++        let block = wrap(&keys::MOUNT_IMAGE_MODULUS, ekpfs);
++        let n = block.len().min(out.len() - at);
++        out[at..at + n].copy_from_slice(&block[..n]);
++        at += block.len();
+     }
+     out
+ }
+@@ -559,13 +610,18 @@ fn general_digests(
+     header_prefix: &[u8],
+     mount_descriptor: &[u8],
+     game_digest: &[u8; 32],
+-    entry_digest: &dyn Fn(u32) -> Option<[u8; 32]>,
++    digests: &[(u32, [u8; 32])],
+     origin: Option<[[u8; 32]; 2]>,
++    own_layout: bool,
+ ) -> Vec<u8> {
++    let of = |ids: &dyn Fn(u32) -> bool| -> Vec<u8> {
++        let wanted = digests.iter().filter(|(id, _)| ids(*id));
++        wanted.flat_map(|(_, digest)| *digest).collect()
++    };
++    let mut set = GENERAL_DIGEST_SET;
+     let mut out = vec![0u8; GENERAL_LEN];
+     out[0x00..0x02].copy_from_slice(&0xD256u16.to_be_bytes());
+     out[0x02..0x04].copy_from_slice(&0x0102u16.to_be_bytes());
+-    be32_into(&mut out, 0x1C, GENERAL_DIGEST_SET);
+     let mut slot = |i: usize, digest: &[u8; 32]| {
+         out[0x20 + i * 32..0x40 + i * 32].copy_from_slice(digest);
+     };
+@@ -579,35 +635,29 @@ fn general_digests(
+     pre.extend_from_slice(&header_prefix[0..0x40]);
+     pre.extend_from_slice(mount_descriptor);
+     slot(2, &sha3(&pre));
+-    let mut system = Vec::with_capacity(ids::SYSTEM_DIGEST_IDS.len() * 32);
+-    for id in ids::SYSTEM_DIGEST_IDS {
+-        if let Some(digest) = entry_digest(id) {
+-            system.extend_from_slice(&digest);
+-        }
+-    }
++    let system = of(&ids::in_system_digest);
+     if !system.is_empty() {
+         slot(3, &sha3(&system));
+     }
+-    if let Some(param) = entry_digest(ids::PARAM_JSON) {
+-        slot(5, &param);
++    if let Some((_, param)) = digests.iter().find(|(id, _)| *id == ids::PARAM_JSON) {
++        slot(5, param);
+     }
+-    if let (Some(chunk), Some(hash), Some(ficm)) = (
+-        entry_digest(ids::PLAYGO_CHUNK),
+-        entry_digest(ids::PLAYGO_HASH_TABLE),
+-        entry_digest(ids::PLAYGO_FICM),
+-    ) {
+-        let mut pre = Vec::with_capacity(96);
+-        pre.extend_from_slice(&chunk);
+-        pre.extend_from_slice(&hash);
+-        pre.extend_from_slice(&ficm);
+-        slot(6, &sha3(&pre));
++    // The scenario and its images follow the three tables in Publishing Tools 2.79's packages.
++    let tables = [ids::PLAYGO_CHUNK, ids::PLAYGO_HASH_TABLE, ids::PLAYGO_FICM];
++    let playgo = of(&|id| tables.contains(&id) || (own_layout && ids::is_scenario(id)));
++    slot(6, &sha3(&playgo));
++    let np = of(&|id| own_layout && matches!(id, ids::TROPHY | ids::UDS));
++    if !np.is_empty() {
++        slot(7, &sha3(&np));
++        set |= 1 << 8;
+     }
+     slot(11, game_digest);
+     if let Some([content, game]) = origin {
+         slot(10, &content);
+         slot(12, &game);
+-        be32_into(&mut out, 0x1C, GENERAL_DIGEST_SET | 1 << 11 | 1 << 13);
++        set |= 1 << 11 | 1 << 13;
+     }
++    be32_into(&mut out, 0x1C, set);
+     out
+ }
+ 
+@@ -634,7 +684,7 @@ pub struct Facts {
+ }
+ 
+ /// The entry table: the fixed set plus the extras, in id order.
+-fn entry_list(extras: &[ExtraEntry]) -> Result<Vec<(u32, u32, &'static str)>> {
++fn entry_list(extras: &[ExtraEntry], own_layout: bool) -> Result<Vec<(u32, u32, &'static str)>> {
+     let mut entries: Vec<(u32, u32, &'static str)> = ENTRIES.to_vec();
+     for extra in extras {
+         if entries.iter().any(|(id, _, _)| *id == extra.id) {
+@@ -645,7 +695,9 @@ fn entry_list(extras: &[ExtraEntry]) -> Result<Vec<(u32, u32, &'static str)>> {
+         } else {
+             0x0800_0000
+         };
+-        entries.push((extra.id, flags1, extra.name));
++        // Publishing Tools 2.79 names neither the licence nor the title entry.
++        let unnamed = own_layout && (0x0400..=0x0402).contains(&extra.id);
++        entries.push((extra.id, flags1, if unnamed { "" } else { extra.name }));
+     }
+     entries.sort_by_key(|(id, _, _)| *id);
+     Ok(entries)
+@@ -661,7 +713,7 @@ pub fn write(p: &CntParams) -> Result<Container> {
+     if p.content_id.len() != 36 || !p.content_id.is_ascii() {
+         return format_err("content id must be 36 ASCII characters");
+     }
+-    let entries = entry_list(p.extras)?;
++    let entries = entry_list(p.extras, p.own_layout)?;
+     let count = entries.len();
+     let digest_table_len = count * 32;
+     let ekpfs = derive_pfs_key(p.content_id, p.passcode, 1);
+@@ -686,8 +738,13 @@ pub fn write(p: &CntParams) -> Result<Container> {
+         reversed.reverse();
+         imagedigs.extend_from_slice(&reversed);
+     }
+-    let keys = keys_entry(p.content_id, p.passcode);
+-    let image_key = image_key_entry(&ekpfs);
++    let wrap: Wrap = if p.own_layout {
++        crate::ps4_pkg_write::mt_wrap
++    } else {
++        rsa::pkcs1_encrypt
++    };
++    let keys = keys_entry(p.content_id, p.passcode, wrap);
++    let image_key = image_key_entry(&ekpfs, wrap);
+     let general_placeholder = vec![0u8; GENERAL_LEN];
+     let table_placeholder = vec![0u8; digest_table_len];
+     let payload_of = |id: u32| -> &[u8] {
+@@ -713,13 +770,13 @@ pub fn write(p: &CntParams) -> Result<Container> {
+         }
+     };
+     let mut order: Vec<u32> = entries.iter().map(|(id, _, _)| *id).collect();
+-    order.sort_by_key(|id| body_rank(*id));
+     let key_of = |id: u32| {
+         p.extras
+             .iter()
+             .find(|e| e.id == id)
+             .and_then(|e| e.key_index)
+     };
++    order.sort_by_key(|id| body_rank(*id, key_of(*id).is_some(), p.own_layout));
+     let mut body = Body::new();
+     for id in order {
+         match key_of(id) {
+@@ -809,7 +866,10 @@ pub fn write(p: &CntParams) -> Result<Container> {
+     head[0x40..0x64].copy_from_slice(p.content_id.as_bytes());
+     be32_into(&mut head, 0x70, p.drm_type);
+     be32_into(&mut head, 0x74, p.content_type);
+-    be32_into(&mut head, 0x78, p.content_flags);
++    // Publishing Tools 2.79 sets this bit, and 1 at 0x9C, in every game package.
++    let upgradable = p.own_layout && p.content_type == 0x20;
++    let flags = p.content_flags | if upgradable { 0x0800_0000 } else { 0 };
++    be32_into(&mut head, 0x78, flags);
+ 
+     let mut descriptor = vec![0u8; 0x80];
+     be32_into(&mut descriptor, 0x00, 1);
+@@ -824,10 +884,9 @@ pub fn write(p: &CntParams) -> Result<Container> {
+     be64_into(&mut descriptor, 0x28, si_offset);
+     be64_into(&mut descriptor, 0x30, si_offset);
+     be32_into(&mut descriptor, 0x38, 0x1_0000);
+-    let entry_digest = |id: u32| -> Option<[u8; 32]> {
+-        let i = entries.iter().position(|(eid, _, _)| *eid == id)?;
+-        Some(digests[i * 32..(i + 1) * 32].try_into().unwrap())
+-    };
++    let entry_digests: Vec<(u32, [u8; 32])> = (entries.iter().zip(digests.as_chunks::<32>().0))
++        .map(|((id, _, _), digest)| (*id, *digest))
++        .collect();
+     // The general digests hash the container's own header bytes, so write the header and
+     // descriptor first and hash those.
+     body.write_at(0, &head);
+@@ -841,8 +900,9 @@ pub fn write(p: &CntParams) -> Result<Container> {
+         &head_final,
+         &descriptor_final,
+         &p.game_digest,
+-        &entry_digest,
++        &entry_digests,
+         p.origin,
++        p.own_layout,
+     );
+     let general_at = body.span(ids::GENERAL_DIGESTS).0;
+     body.write_at(general_at, &general);
+@@ -892,6 +952,7 @@ pub fn write(p: &CntParams) -> Result<Container> {
+     be32_into(&mut cnt, 0x7C, padded_end as u32);
+     be32_into(&mut cnt, 0x80, 0x2024_0508);
+     be32_into(&mut cnt, 0x84, 0x090F_BFC1);
++    be32_into(&mut cnt, 0x9C, u32::from(upgradable));
+     cnt[0x200..0x224].copy_from_slice(&head[0x40..0x64]);
+     cnt[0x4A0..0x4B0].copy_from_slice(&p.seed);
+     // The container's own absolute offset and its region size. Every sample fills both;
+@@ -920,7 +981,7 @@ pub fn write(p: &CntParams) -> Result<Container> {
+     cnt[0x160..0x180].copy_from_slice(&body_digest);
+     let package_digest = sha3(&cnt[..PACKAGE_DIGEST_AT]);
+     cnt[PACKAGE_DIGEST_AT..SIGNATURE_AT].copy_from_slice(&package_digest);
+-    let signature = rsa::pkcs1_encrypt(&keys::METADATA_MODULUS, &sha3(&cnt[..SIGNATURE_AT]));
++    let signature = wrap(&keys::METADATA_MODULUS, &sha3(&cnt[..SIGNATURE_AT]));
+     cnt[SIGNATURE_AT..SIGNATURE_AT + signature.len()].copy_from_slice(&signature);
+ 
+     let slot = |i: usize| -> [u8; 32] { general[0x20 + i * 32..0x40 + i * 32].try_into().unwrap() };
+@@ -1008,6 +1069,7 @@ mod tests {
+             content_flags: 0x0602_0000,
+             inner_size: 0x50000,
+             origin: None,
++            own_layout: false,
+         }
+     }
+ 
+@@ -1291,10 +1353,61 @@ mod tests {
+         // Trophy and UDS data are digested but are not part of the system digest.
+         let gd = parsed.payload(parsed.entry(ids::GENERAL_DIGESTS).unwrap());
+         let mut pre = Vec::new();
+-        for eid in ids::SYSTEM_DIGEST_IDS {
+-            pre.extend_from_slice(&sha3(parsed.payload(parsed.entry(eid).unwrap())));
++        for e in &parsed.entries {
++            if (0x1006..=0x12FF).contains(&e.id) || (0x2040..=0x207F).contains(&e.id) {
++                pre.extend_from_slice(&sha3(parsed.payload(e)));
++            }
+         }
+         assert_eq!(&gd[0x20 + 3 * 32..0x40 + 3 * 32], &sha3(&pre));
++
++        // The game's own layout: Publishing Tools 2.79's order, names, digests and flags.
++        let mut own = extras.clone();
++        own.extend(license_extras(id, None));
++        for (id, name) in [
++            (0x120B, "icon0_10.png"),
++            (0x3000, "playgo-scenario.json"),
++            (0x3010, "playgo-scenario00.png"),
++        ] {
++            own.push(ExtraEntry {
++                id,
++                name,
++                data: vec![id as u8; 50],
++                key_index: None,
++            });
++        }
++        p.extras = &own;
++        p.own_layout = true;
++        p.content_type = 0x20;
++        p.content_flags = 0x0202_0000;
++        let parsed = crate::cnt::Cnt::from_bytes(write(&p).unwrap().bytes).unwrap();
++        assert_eq!(parsed.bytes[0x78..0x7C], [0x0A, 0x02, 0, 0]);
++        assert_eq!(parsed.bytes[0x9C..0xA0], [0, 0, 0, 1]);
++        let mut by_offset = parsed.entries.clone();
++        by_offset.sort_by_key(|e| e.offset);
++        let body: Vec<u32> = by_offset.iter().map(|e| e.id).collect();
++        assert_eq!(
++            body,
++            [
++                0x0010, 0x0020, 0x0080, 0x0100, 0x0001, 0x0200, 0x2000, 0x0400, 0x0401, 0x040A,
++                0x1001, 0x1006, 0x100D, 0x1200, 0x120B, 0x1220, 0x1240, 0x1280, 0x12A0, 0x12C0,
++                0x1480, 0x14A0, 0x2010, 0x2011, 0x2040, 0x2060, 0x3000, 0x3010,
++            ]
++        );
++        assert_eq!(parsed.entry(0x0400).unwrap().name_off, 0);
++        let checks = parsed.general_digests(&[3u8; 32]);
++        assert!(checks.iter().all(|(_, ok)| *ok), "{checks:?}");
++        let gd = parsed.payload(parsed.entry(ids::GENERAL_DIGESTS).unwrap());
++        let hashed = |ids: &[u32]| {
++            let pre: Vec<u8> = (ids.iter())
++                .flat_map(|id| sha3(parsed.payload(parsed.entry(*id).unwrap())))
++                .collect();
++            sha3(&pre)
++        };
++        let playgo = [0x1001, 0x2010, 0x2011, 0x3000, 0x3010];
++        assert_eq!(gd[0x20 + 6 * 32..][..32], hashed(&playgo));
++        assert_eq!(gd[0x20 + 7 * 32..][..32], hashed(&[0x1480, 0x14A0]));
++        assert_eq!(gd[0x1C..0x20], [0, 0, 0x11, 0xDE]);
++        p.own_layout = false;
+         // A duplicate id is refused rather than written twice.
+         let twice = [extras[0].clone(), extras[0].clone()];
+         p.extras = &twice;
+diff --git a/ps5upload-fpkg/src/fih_write.rs b/ps5upload-fpkg/src/fih_write.rs
+index cbeb267c8b1834e0a247e5d8bf5552df14b5eeb6..906a4106e89798b4608769c5fcfd564f9c96e330 100644
+--- a/ps5upload-fpkg/src/fih_write.rs
++++ b/ps5upload-fpkg/src/fih_write.rs
+@@ -35,6 +35,10 @@ pub struct FihParams<'a> {
+     pub inner_blocks: u32,
+     /// Directories below uroot plus every file (`0x94`/`0x98`).
+     pub content_inodes: u32,
++    /// `0x98` where it is not `0x94`'s value (see [`crate::plan::Plan::afids`]).
++    pub afids: u32,
++    /// `0xFC`.
++    pub empty_files: u32,
+     /// The content version's 2-3-3 BCD word (`0x9C`).
+     pub content_version: u32,
+     /// App-payload file count (`0xF0`).
+@@ -67,13 +71,14 @@ pub fn write(p: &FihParams) -> Vec<u8> {
+     h[0x68..0x70].copy_from_slice(&0x0000_8000_0000_0000u64.to_le_bytes());
+     h[0x90..0x94].copy_from_slice(&p.inner_blocks.to_le_bytes());
+     h[0x94..0x98].copy_from_slice(&p.content_inodes.to_le_bytes());
+-    h[0x98..0x9C].copy_from_slice(&p.content_inodes.to_le_bytes());
++    h[0x98..0x9C].copy_from_slice(&p.afids.to_le_bytes());
+     h[0x9C..0xA0].copy_from_slice(&p.content_version.to_le_bytes());
+     h[0xA0..0xA8].copy_from_slice(&p.inner_size.to_le_bytes());
+     h[0xA8..0xB0].copy_from_slice(&(p.naps.len() as u64).to_le_bytes());
+     h[0xB0..0xD0].copy_from_slice(&sha3(p.naps));
+     h[0xF0..0xF4].copy_from_slice(&p.app_file_count.to_le_bytes());
+     h[0xF8..0xFC].copy_from_slice(&p.flt_count.to_le_bytes());
++    h[0xFC..0x100].copy_from_slice(&p.empty_files.to_le_bytes());
+     h
+ }
+ 
+@@ -94,6 +99,8 @@ mod tests {
+             meta_base: 0x30000,
+             inner_blocks: 4,
+             content_inodes: 3,
++            afids: 3,
++            empty_files: 0,
+             content_version: 0x0100_1000,
+             app_file_count: 1,
+             flt_count: 1,
+diff --git a/ps5upload-fpkg/src/flt.rs b/ps5upload-fpkg/src/flt.rs
+index 0540f0a31e427b922629cb2f92f042bb99b68dbd..90c2fb51f47605e9bb8ae3a07dd121475b0657d0 100644
+--- a/ps5upload-fpkg/src/flt.rs
++++ b/ps5upload-fpkg/src/flt.rs
+@@ -67,9 +67,14 @@ pub fn hash_path(path: &str) -> u64 {
+ 
+ /// The raw three-lane sponge over exact bytes.
+ pub fn hash_bytes(bytes: &[u8]) -> u64 {
+-    let mut s0 = SEED0;
+-    let mut s1 = SEED0.rotate_left(11);
+-    let mut s2 = SEED0.rotate_left(23);
++    hash_seeded(bytes, SEED0, SEED1)
++}
++
++/// [`hash_bytes`] under a table's own seeds (its header's `seed` and `key`).
++pub fn hash_seeded(bytes: &[u8], seed: u64, key: u64) -> u64 {
++    let mut s0 = seed;
++    let mut s1 = seed.rotate_left(11);
++    let mut s2 = seed.rotate_left(23);
+     let mut tail = 0u64;
+     if !bytes.is_empty() {
+         let words = (bytes.len() - 1) >> 3;
+@@ -94,7 +99,7 @@ pub fn hash_bytes(bytes: &[u8]) -> u64 {
+     }
+     let u16 = s1;
+     let u11 = s2;
+-    let u6 = tail ^ s0 ^ SEED1;
++    let u6 = tail ^ s0 ^ key;
+     let u17 = (u11 ^ u16).rotate_left(5) ^ u6;
+     let u18 = (u11 ^ u6).rotate_left(17) ^ u16;
+     let u11 = (u16 ^ u6).rotate_left(1) ^ u11;
+diff --git a/ps5upload-fpkg/src/kraken.rs b/ps5upload-fpkg/src/kraken.rs
+index f027cd2671d738d0d7a45e5f41de2aee30aa7750..9552a5566ca7ba84773142aa206499ecd33eae5f 100644
+--- a/ps5upload-fpkg/src/kraken.rs
++++ b/ps5upload-fpkg/src/kraken.rs
+@@ -916,32 +916,35 @@ fn encode_half(
+     seed: bool,
+     m: &mut Matcher,
+     level: Level,
++    tail: usize,
+ ) -> Option<(Vec<u8>, bool)> {
+     let data_start = if seed { start + SEED } else { start };
+-    if end < data_start + 16 {
++    if end < data_start + 16 + tail {
+         return None;
+     }
++    // No match reaches the half's last `tail` bytes: they are its closing literals.
++    let mend = end - tail;
+     for i in start..data_start {
+         m.insert(buf, i);
+     }
+     let cmds = match level.passes() {
+         0 => {
+             let mut inserted = data_start;
+-            parse_lazy(buf, data_start, end, |i| {
++            parse_lazy(buf, data_start, mend, |i| {
+                 while inserted < i {
+                     m.insert(buf, inserted);
+                     inserted += 1;
+                 }
+-                m.best(buf, i, end)
++                m.best(buf, i, mend)
+             })
+         }
+         passes => {
+             // Seed the prices from a lazy parse, re-price from each optimal pass, and keep
+             // whichever parse codes smallest: prices from one parse can mislead the next (delta
+             // literals look nearly free where a recent-distance match would have fit).
+-            let cands = all_candidates(buf, data_start, end, m);
++            let cands = all_candidates(buf, data_start, mend, m);
+             let (starts, all) = &cands;
+-            let lazy = parse_lazy(buf, data_start, end, |i| {
++            let lazy = parse_lazy(buf, data_start, mend, |i| {
+                 let k = i - data_start;
+                 all[starts[k] as usize..starts[k + 1] as usize]
+                     .last()
+@@ -951,7 +954,7 @@ fn encode_half(
+             let mut best = (coded_size(&s), lazy);
+             let mut costs = Costs::measured(&s);
+             for _ in 0..passes {
+-                let cmds = parse_optimal(buf, data_start, end, &cands, &costs);
++                let cmds = parse_optimal(buf, data_start, mend, &cands, &costs);
+                 let s = streams(buf, data_start, end, &cmds);
+                 let size = coded_size(&s);
+                 costs = Costs::measured(&s);
+@@ -1147,11 +1150,20 @@ fn not_worth_searching(buf: &[u8], start: usize, end: usize) -> bool {
+ 
+ /// Encode one block (up to 256 KiB) into its halves. A half that does not shrink is raw.
+ pub fn encode_block_at(block: &[u8], level: Level) -> Vec<Half> {
++    encode_block_tail(block, level, 0)
++}
++
++/// What Sony's own decoder (Publishing Tools 2.79's verifier) needs after a half's last match:
++/// with 8 literal bytes it refuses the half, with 16 it reads every one.
++pub const LITERAL_TAIL: usize = 16;
++
++/// [`encode_block_at`], each half closing with at least `tail` literal bytes.
++pub fn encode_block_tail(block: &[u8], level: Level, tail: usize) -> Vec<Half> {
+     assert!(!block.is_empty() && block.len() <= BLOCK);
+     let even_end = block.len().min(HALF);
+     let even = (!not_worth_searching(block, 0, even_end)).then(|| {
+         let mut m = Matcher::new(block.len(), level);
+-        encode_half(block, 0, even_end, true, &mut m, level)
++        encode_half(block, 0, even_end, true, &mut m, level, tail)
+     });
+     let mut halves = vec![Half::from_encoded(even.flatten(), &block[..even_end])];
+     if block.len() > HALF {
+@@ -1161,7 +1173,7 @@ pub fn encode_block_at(block: &[u8], level: Level) -> Vec<Half> {
+             for i in 0..even_end {
+                 m.insert(block, i);
+             }
+-            encode_half(block, HALF, block.len(), false, &mut m, level)
++            encode_half(block, HALF, block.len(), false, &mut m, level, tail)
+         });
+         halves.push(Half::from_encoded(odd.flatten(), &block[HALF..]));
+     }
+@@ -1443,6 +1455,16 @@ pub(crate) fn decode_parts(halves: &[Part], len: usize) -> Result<Vec<u8>> {
+ mod tests {
+     use super::*;
+ 
++    /// With a literal tail no match reaches the half's end, and the block still round-trips.
++    #[test]
++    fn a_literal_tail_keeps_matches_off_the_end() {
++        let block: Vec<u8> = (0..3000u32).map(|i| (i % 97) as u8).collect();
++        let plain = encode_block_at(&block, Level::Fast);
++        let tailed = encode_block_tail(&block, Level::Fast, LITERAL_TAIL);
++        assert!(tailed[0].is_lz() && tailed[0].bytes().len() > plain[0].bytes().len());
++        assert_eq!(decode_block(&tailed, block.len()).unwrap(), block);
++    }
++
+     fn roundtrip(data: &[u8]) -> usize {
+         let halves = encode_block(data);
+         let back = decode_block(&halves, data.len()).unwrap();
+diff --git a/ps5upload-fpkg/src/kraken_image.rs b/ps5upload-fpkg/src/kraken_image.rs
+index be2cbac90ed281f4c0396c903feaf277a1ee2e79..6bc66ca415ce907ccf28c97fd3a646351f42716c 100644
+--- a/ps5upload-fpkg/src/kraken_image.rs
++++ b/ps5upload-fpkg/src/kraken_image.rs
+@@ -48,6 +48,10 @@ pub struct StoredBlock {
+     /// Per half: literals delta-coded (literal mode 0).
+     pub delta: [bool; 2],
+     pub owner: Owner,
++    /// Of its logical bytes, taken only with the dump's own PlayGo chunks.
++    /// shortcut: an own layout of one chunk has none, so its `naps_meta_18` keeps the older form;
++    /// pass the own layout to [`compress`] once such a game matters.
++    pub integrity: Option<crate::si_write::Integrity>,
+ }
+ 
+ impl StoredBlock {
+@@ -423,6 +427,20 @@ pub fn compress(
+     let mut done = 0u64;
+     // Whether the last block stored was a PlayGo placeholder's.
+     let mut in_placeholder = false;
++    // The owner of the last block written, and each chunk's data blocks by SHA-256.
++    let mut written: Option<Owner> = None;
++    #[allow(clippy::type_complexity)]
++    let mut twins: std::collections::HashMap<
++        (u16, [u8; 32]),
++        (u64, Vec<(u32, bool)>, [bool; 2]),
++    > = std::collections::HashMap::new();
++    // The dump's own PlayGo chunks: each chunk, the gap and the metadata start a stored unit.
++    let chunked = plan.files.iter().any(|f| f.chunk != 0);
++    // A stored unit is one chunk's and one kind's: modules or data.
++    let chunk_of = |afid: usize| {
++        let f = &plan.files[plan.afid_order[afid]];
++        (f.chunk, f.module)
++    };
+     // Each file's SHA3 runs on a thread of its own, fed its blocks in order, so the thread that
+     // reads the source and keeps the pool fed does not also take it (~40% of its time). A panic
+     // drops the sender, which ends the hasher too.
+@@ -486,21 +504,36 @@ pub fn compress(
+             // decoder to decompress. PlayGo's placeholders
+             // are always stored raw, as the official layout stores them: 1 MiB on whole 64 KiB
+             // units of their own (see `playgo::placeholders`).
+-            let halves = if level == kraken::Level::Stored || is_placeholder(&t) {
++            // Publishing Tools 2.79 stores every module raw at any level.
++            let module = matches!(t.owner, Owner::File(afid) if chunked && chunk_of(afid).1);
++            let halves = if level == kraken::Level::Stored || is_placeholder(&t) || module {
+                 bytes
+                     .chunks(kraken::HALF)
+                     .map(|h| Half::Raw(h.to_vec()))
+                     .collect()
+             } else {
+-                kraken::encode_block_at(&bytes, level)
++                let tail = if chunked { kraken::LITERAL_TAIL } else { 0 };
++                kraken::encode_block_tail(&bytes, level, tail)
+             };
+             // Proof before it is kept: the block decodes back to exactly its source.
+             if kraken::decode_block(&halves, bytes.len())? != bytes {
+                 return format_err(format!("block at {:#x} does not round-trip", t.logical));
+             }
+-            Ok((t, bytes, halves))
++            // Publishing Tools 2.79 stores a data block once per chunk; modules are not shared.
++            let twin = match t.owner {
++                Owner::File(afid) if chunked && !chunk_of(afid).1 => {
++                    use sha2::Digest;
++                    Some((
++                        chunk_of(afid).0,
++                        <[u8; 32]>::from(sha2::Sha256::digest(&bytes)),
++                    ))
++                }
++                _ => None,
++            };
++            let integrity = chunked.then(|| crate::si_write::Integrity::of(&bytes));
++            Ok((t, bytes, halves, twin, integrity))
+         },
+-        |(t, bytes, halves)| {
++        |(t, bytes, halves, twin, integrity)| {
+             // Everything is stored back to back, so the stored position never jumps and the only
+             // anchors the descriptor needs are the ones that open each 16-record window.
+             // Except around PlayGo's placeholders: each starts on a 64 KiB unit of its own, and
+@@ -509,7 +542,16 @@ pub fn compress(
+             // there, which the descriptor marks with an anchor.
+             let placeholder = is_placeholder(&t);
+             let opens = matches!(&t.source, Some((_, 0)));
+-            if (placeholder && opens) || (in_placeholder && !placeholder) {
++            // A chunk owns whole units, as in Publishing Tools 2.79's packages; the zeros and the
++            // metadata do too (the install records' tail names the range from the zeros' unit).
++            let shared = twin.and_then(|key| twins.get(&key)).cloned();
++            let region_opens = chunked
++                && shared.is_none()
++                && written.is_some_and(|w| match (w, t.owner) {
++                    (Owner::File(a), Owner::File(b)) => chunk_of(a) != chunk_of(b),
++                    (a, b) => std::mem::discriminant(&a) != std::mem::discriminant(&b),
++                });
++            if (placeholder && opens) || (in_placeholder && !placeholder) || region_opens {
+                 let pad = cursor.next_multiple_of(crate::BLOCK) - cursor;
+                 let pad = vec![0u8; pad as usize];
+                 out.write_all(&pad)?;
+@@ -522,12 +564,27 @@ pub fn compress(
+             if let Owner::File(afid) = t.owner {
+                 if last != Some(afid) {
+                     last = Some(afid);
+-                    file_stored_at[afid] = cursor;
++                    file_stored_at[afid] = shared.as_ref().map_or(cursor, |s| s.0);
+                 }
+                 to_hash
+                     .send((afid, bytes, t.real))
+                     .map_err(|_| crate::Error::Format("the file hasher stopped".into()))?;
+             }
++            if let Some((stored_at, halves, delta)) = shared {
++                blocks.push(StoredBlock {
++                    logical: t.logical,
++                    len: t.len as u32,
++                    stored_at,
++                    halves,
++                    delta,
++                    owner: t.owner,
++                    integrity,
++                });
++                done += t.len as u64;
++                progress(done, total);
++                return Ok(());
++            }
++            written = Some(t.owner);
+             let stored_at = cursor;
+             let mut parts = Vec::with_capacity(2);
+             let mut delta = [false; 2];
+@@ -541,6 +598,9 @@ pub fn compress(
+                 parts.push((b.len() as u32, h.is_lz()));
+                 delta[k] = h.is_delta();
+             }
++            if let Some(key) = twin {
++                twins.insert(key, (stored_at, parts.clone(), delta));
++            }
+             blocks.push(StoredBlock {
+                 logical: t.logical,
+                 len: t.len as u32,
+@@ -548,6 +608,7 @@ pub fn compress(
+                 halves: parts,
+                 delta,
+                 owner: t.owner,
++                integrity,
+             });
+             done += t.len as u64;
+             progress(done, total);
+@@ -1047,6 +1108,7 @@ pub fn stored_from_described(b: &DescribedBlock) -> Result<StoredBlock> {
+         halves,
+         delta: [b.mode_bits & 1 != 0, b.mode_bits & 1 << 3 != 0],
+         owner: Owner::Gap,
++        integrity: None,
+     })
+ }
+ 
+@@ -1667,6 +1729,7 @@ mod tests {
+             halves: halves.to_vec(),
+             delta: [false; 2],
+             owner,
++            integrity: None,
+         }
+     }
+ 
+@@ -2886,4 +2949,100 @@ mod tests {
+             );
+         }
+     }
++
++    /// With the dump's own chunks, each chunk's first block, the gap's and the metadata's open
++    /// a stored 64 KiB unit, and the descriptor still walks back to the blocks.
++    #[test]
++    fn each_chunk_starts_its_own_stored_unit() {
++        let sizes = [
++            ("eboot.bin", 70_000u64),
++            ("c1/a.bin", 300_000),
++            ("c2/b.bin", 5_000),
++            ("c1/c.bin", 90_000),
++            ("c2/d.bin", 600_000),
++            ("z.bin", 12_345),
++        ];
++        let files: Vec<crate::source::SourceFile> = sizes
++            .iter()
++            .map(|(p, s)| crate::source::SourceFile {
++                path: (*p).to_string(),
++                size: *s,
++            })
++            .collect();
++        let chunk_of = |p: &str| match p.split('/').next() {
++            Some("c1") => 1,
++            Some("c2") => 2,
++            _ => 0,
++        };
++        let plan = plan::build_tree_chunked(&files, &[], true, &chunk_of).unwrap();
++        let noise = |path: &str, off: u64, len: usize| -> Vec<u8> {
++            let salt = path.len() as u64;
++            (off..off + len as u64)
++                .map(|i| {
++                    let x = (i ^ salt << 40).wrapping_mul(0x9E37_79B9_7F4A_7C15);
++                    ((x ^ x >> 29).wrapping_mul(0xBF58_476D_1CE4_E5B9) >> 56) as u8
++                })
++                .collect()
++        };
++        let keystone: Vec<u8> = (0..plan::KEYSTONE_LEN).map(|i| i as u8).collect();
++        let metadata = vec![0u8; (plan.ndblock * crate::BLOCK - plan.meta_base) as usize];
++        let mut read =
++            |p: &str, off: u64, len: usize| -> Result<Vec<u8>> { Ok(noise(p, off, len)) };
++        let image = compress(
++            &plan,
++            &metadata,
++            &keystone,
++            &mut read,
++            std::io::Cursor::new(Vec::new()),
++            0,
++            false,
++            3,
++            kraken::Level::Fast,
++            &AtomicBool::new(false),
++            &mut |_, _| {},
++        )
++        .unwrap();
++        let chunk = |o: Owner| match o {
++            Owner::File(afid) => Some(plan.files[plan.afid_order[afid]].chunk),
++            _ => None,
++        };
++        let mut opened = Vec::new();
++        for (i, b) in image.blocks.iter().enumerate() {
++            let prev = i.checked_sub(1).map(|i| image.blocks[i].owner);
++            let first = match prev {
++                None => true,
++                Some(p) => {
++                    std::mem::discriminant(&p) != std::mem::discriminant(&b.owner)
++                        || chunk(p) != chunk(b.owner)
++                }
++            };
++            if first {
++                assert_eq!(
++                    b.stored_at % crate::BLOCK,
++                    0,
++                    "{:?} at {:#x}",
++                    b.owner,
++                    b.logical
++                );
++                opened.push((std::mem::discriminant(&b.owner), chunk(b.owner)));
++            }
++        }
++        let file = std::mem::discriminant(&Owner::File(0));
++        let meta = std::mem::discriminant(&Owner::Meta);
++        assert_eq!(
++            opened
++                .iter()
++                .filter(|o| o.0 == file)
++                .map(|o| o.1)
++                .collect::<Vec<_>>(),
++            [Some(0), Some(1), Some(2)]
++        );
++        assert_eq!(opened.last().unwrap().0, meta);
++        let starts: Vec<u64> = plan
++            .afid_order
++            .iter()
++            .map(|&fi| plan.files[fi].logical_offset)
++            .collect();
++        layout(&image, &starts).unwrap();
++    }
+ }
+diff --git a/ps5upload-fpkg/src/outer_write.rs b/ps5upload-fpkg/src/outer_write.rs
+index a3667e39f9de0329440b50436efcc4ad179eac40..6ab1ccfa359ff3ee73aba145433117abf5759875 100644
+--- a/ps5upload-fpkg/src/outer_write.rs
++++ b/ps5upload-fpkg/src/outer_write.rs
+@@ -152,6 +152,7 @@ fn build_table(
+     next: &mut u64,
+     out: &mut Vec<IndirectTable>,
+     naps: bool,
++    parent_first: bool,
+ ) -> u64 {
+     if level == 0 {
+         let block = *next;
+@@ -167,13 +168,22 @@ fn build_table(
+     let per_child = PER_INDIRECT.saturating_pow(level) as u64;
+     let mut children = Vec::new();
+     let mut at = first_data;
++    // Publishing Tools 2.79 puts a table of tables before the tables it names.
++    let ahead = parent_first.then(|| std::mem::replace(next, *next + 1));
+     while at < first_data + data {
+         let take = per_child.min(first_data + data - at);
+-        children.push(build_table(level - 1, at, take, next, out, naps));
++        children.push(build_table(
++            level - 1,
++            at,
++            take,
++            next,
++            out,
++            naps,
++            parent_first,
++        ));
+         at += take;
+     }
+-    let block = *next;
+-    *next += 1;
++    let block = ahead.unwrap_or_else(|| std::mem::replace(next, *next + 1));
+     out.push(IndirectTable {
+         block,
+         children: Some(children),
+@@ -185,7 +195,7 @@ fn build_table(
+ 
+ /// The tables the dinode needs to cover `inner_blocks`, laid out from `first_table`.
+ pub fn indirect_layout(inner_blocks: u64, first_table: u64) -> Result<IndirectLayout> {
+-    cover(inner_blocks, first_table, false)
++    cover(inner_blocks, first_table, false, false)
+ }
+ 
+ /// The tables the layout descriptor's own blocks need. Empty while its twelve direct slots
+@@ -194,11 +204,11 @@ pub fn naps_indirect_layout(naps_blocks: u64, first_table: u64) -> Result<Indire
+     if naps_blocks <= DIRECT_SLOTS as u64 {
+         return Ok(IndirectLayout::default());
+     }
+-    cover(naps_blocks, first_table, true)
++    cover(naps_blocks, first_table, true, false)
+ }
+ 
+ /// The dinode's indirect levels over `blocks` blocks of one kind, from `first_table`.
+-fn cover(blocks: u64, first_table: u64, naps: bool) -> Result<IndirectLayout> {
++fn cover(blocks: u64, first_table: u64, naps: bool, parent_first: bool) -> Result<IndirectLayout> {
+     let mut next = first_table;
+     let mut out = Vec::new();
+     let mut slots = Vec::new();
+@@ -219,7 +229,13 @@ fn cover(blocks: u64, first_table: u64, naps: bool) -> Result<IndirectLayout> {
+         let span = (PER_INDIRECT as u64).saturating_pow(level + 1);
+         let take = span.min(remaining);
+         slots.push(build_table(
+-            level, first_data, take, &mut next, &mut out, naps,
++            level,
++            first_data,
++            take,
++            &mut next,
++            &mut out,
++            naps,
++            parent_first,
+         ));
+         first_data += take;
+         remaining -= take;
+@@ -234,6 +250,12 @@ fn cover(blocks: u64, first_table: u64, naps: bool) -> Result<IndirectLayout> {
+ /// asked for, so a map table in the image's final block reads past the end there; a
+ /// directory block, read from its start, does not.
+ pub fn layout(inner_blocks: u64, naps_len: u64) -> Result<Layout> {
++    layout_with(inner_blocks, naps_len, false)
++}
++
++/// [`layout`]; `parent_first` numbers each table of tables before its children, as Publishing
++/// Tools 2.79 does.
++pub fn layout_with(inner_blocks: u64, naps_len: u64, parent_first: bool) -> Result<Layout> {
+     if inner_blocks == 0 || inner_blocks > max_inner_blocks() {
+         return format_err(format!(
+             "an inner image of {inner_blocks} blocks is past what a dinode can describe"
+@@ -250,7 +272,7 @@ pub fn layout(inner_blocks: u64, naps_len: u64) -> Result<Layout> {
+         ));
+     }
+     let after_naps = inner_blocks + naps_blocks;
+-    let indirect = indirect_layout(inner_blocks, after_naps + 4)?;
++    let indirect = cover(inner_blocks, after_naps + 4, false, parent_first)?;
+     let naps_indirect =
+         naps_indirect_layout(naps_blocks, after_naps + 4 + indirect.tables.len() as u64)?;
+     let uroot_block =
+@@ -508,6 +530,8 @@ pub fn metadata_blocks(
+     push(&mut out, lay.table_block, table);
+     push(&mut out, lay.root_block, root_bytes);
+     push(&mut out, lay.flt_block, padded(flt_bytes)?);
++    // A table numbered before its children was built after them.
++    table_blocks.sort_by_key(|t| t.0);
+     for (index, block) in table_blocks {
+         push(&mut out, index, block);
+     }
+@@ -680,6 +704,18 @@ mod tests {
+         assert!(lay.naps_indirect.tables[0].naps);
+     }
+ 
++    /// Publishing Tools 2.79's order: a table of tables takes the block before its children.
++    #[test]
++    fn a_table_of_tables_can_come_first() {
++        let blocks = DIRECT_SLOTS as u64 + PER_INDIRECT as u64 + 5;
++        let old = cover(blocks, 100, false, false).unwrap();
++        let new = cover(blocks, 100, false, true).unwrap();
++        assert_eq!(old.slots, [100, 102]);
++        assert_eq!(old.tables[2].children, Some(vec![101]));
++        assert_eq!(new.slots, [100, 101]);
++        assert_eq!(new.tables[2].children, Some(vec![102]));
++    }
++
+     /// An image past the twelve direct slots exercises the indirect tables.
+     #[test]
+     fn a_large_image_uses_indirect_blocks() {
+diff --git a/ps5upload-fpkg/src/pkg_source.rs b/ps5upload-fpkg/src/pkg_source.rs
+index d99ae13047670181f68e8d53212fd91a61434777..fc83232c8dd0d22b0df57675ffd795153b2ef00c 100644
+--- a/ps5upload-fpkg/src/pkg_source.rs
++++ b/ps5upload-fpkg/src/pkg_source.rs
+@@ -429,8 +429,8 @@ fn restorable_container_entries() -> Vec<(u32, &'static str)> {
+         (cnt::ids::ICON0_DDS, "sce_sys/icon0.dds"),
+         (cnt::ids::PARAM_JSON, "sce_sys/param.json"),
+     ];
+-    for (id, path, _) in crate::cnt_write::PRESENTATION {
+-        wanted.push((id, path));
++    for (id, path, _) in crate::cnt_write::presentation() {
++        wanted.push((*id, path));
+     }
+     wanted
+ }
+diff --git a/ps5upload-fpkg/src/plan.rs b/ps5upload-fpkg/src/plan.rs
+index de7ec625943f8cd9ac0be4110d4f01a4e8ef4b58..668e4dbb8d94dc07986fad450b4eb3ab8d678e72 100644
+--- a/ps5upload-fpkg/src/plan.rs
++++ b/ps5upload-fpkg/src/plan.rs
+@@ -30,6 +30,8 @@ const COMPRESSED_META_GAP: u64 = 0x40_0000;
+ /// finalized-image header carries excludes it (measured: the sample's three uroot files
+ /// count as two).
+ const PFS_VERSION_DAT: &str = "pfs-version.dat";
++/// What opens a Publishing Tools 2.79 image, in this order, before the keystone.
++const OWN_LEAD: [&str; 2] = ["sce_sys/about/right.sprx", "sce_sys/pfs-version.dat"];
+ 
+ /// Inner inode numbers 0..=3 are the super-root and its three tables.
+ pub const SUPER_ROOT_INODE: u32 = 0;
+@@ -113,6 +115,8 @@ pub struct PlannedFile {
+     /// An executable (SELF or ELF): `eboot.bin`, the `.prx`/`.sprx` modules. Set by
+     /// [`Plan::mark_modules`], which reads the file's header.
+     pub module: bool,
++    /// PlayGo chunk; 0 unless the build keeps the dump's own chunks.
++    pub chunk: u16,
+ }
+ 
+ impl Plan {
+@@ -256,6 +260,10 @@ pub struct Plan {
+     pub metadata: MetadataLayout,
+     /// Directories below uroot plus every file: the count the header carries at `0x94`.
+     pub content_inodes: u32,
++    /// The header's `0x98`.
++    pub afids: u32,
++    /// The header's `0xFC`: empty files numbered after the data; 0 without the game's own chunks.
++    pub empty_files: u32,
+     /// App-payload (non-`sce_sys`, non-marker) file count for the header's `0xF0`.
+     pub app_file_count: u32,
+ }
+@@ -339,7 +347,7 @@ pub fn build_with(input: &[SourceFile], spread: bool) -> Result<Plan> {
+ /// Like [`build_with`], keeping `empty_dirs` (source-relative paths) as directories with
+ /// nothing in them.
+ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> Result<Plan> {
+-    plan_tree(input, empty_dirs, spread, None)
++    plan_tree(input, empty_dirs, spread, None, &|_| 0)
+ }
+ 
+ /// A base image's afid slots a delta build keeps (see [`crate::delta`]).
+@@ -360,7 +368,18 @@ pub fn build_tree_delta(
+     empty_dirs: &[String],
+     slots: &Slots,
+ ) -> Result<Plan> {
+-    plan_tree(input, empty_dirs, true, Some(slots))
++    plan_tree(input, empty_dirs, true, Some(slots), &|_| 0)
++}
++
++/// Like [`build_tree`], with each file in chunk `chunk_of(path)`: afid order then lays the
++/// files out chunk by chunk (stable), the keystone in chunk 0 and first.
++pub fn build_tree_chunked(
++    input: &[SourceFile],
++    empty_dirs: &[String],
++    spread: bool,
++    chunk_of: &dyn Fn(&str) -> u16,
++) -> Result<Plan> {
++    plan_tree(input, empty_dirs, spread, None, chunk_of)
+ }
+ 
+ fn plan_tree(
+@@ -368,6 +387,7 @@ fn plan_tree(
+     empty_dirs: &[String],
+     spread: bool,
+     slots: Option<&Slots>,
++    chunk_of: &dyn Fn(&str) -> u16,
+ ) -> Result<Plan> {
+     let mut files: Vec<PlannedFile> = input
+         .iter()
+@@ -383,6 +403,7 @@ fn plan_tree(
+             sce_sys: f.path.starts_with("sce_sys/"),
+             generated: false,
+             module: false,
++            chunk: chunk_of(&f.path),
+         })
+         .collect();
+     if !files.iter().any(|f| f.path == KEYSTONE) {
+@@ -398,6 +419,7 @@ fn plan_tree(
+             sce_sys: true,
+             generated: true,
+             module: false,
++            chunk: 0,
+         });
+     }
+     files.sort_by(|a, b| a.path.cmp(&b.path));
+@@ -526,6 +548,31 @@ fn plan_tree(
+         held.sort_by_key(|&fi| crate::playgo::placeholder_index(&files[fi].path));
+         afid_order = game.into_iter().chain(held).collect();
+     }
++    let own = files.iter().any(|f| f.chunk != 0);
++    if own {
++        // The files that lead the image are chunk 0's, whatever the map says: each chunk is one run.
++        for f in files
++            .iter_mut()
++            .filter(|f| f.path == KEYSTONE || OWN_LEAD.contains(&f.path.as_str()))
++        {
++            f.chunk = 0;
++        }
++        // Publishing Tools 2.79 keeps the project's file order inside a chunk (fix15's: names
++        // compared without case, files and folders mixed) and numbers the empty files last.
++        afid_order.sort_by_cached_key(|&fi| {
++            let f = &files[fi];
++            let lead = (OWN_LEAD.iter().chain([&KEYSTONE]))
++                .position(|p| *p == f.path)
++                .unwrap_or(3);
++            let name: Vec<String> = f.path.split('/').map(str::to_lowercase).collect();
++            (f.size == 0, lead, f.chunk, name)
++        });
++    }
++    let empty_files = match own {
++        true => files.iter().filter(|f| f.size == 0).count(),
++        false => 0,
++    };
++    let filled = files.len() - empty_files;
+     // A delta build's reused files lead, in base afid order, which is also their base order.
+     let base_of = |path: &str| slots.and_then(|s| s.reused.get(path).copied());
+     let (mut kept, rest): (Vec<usize>, Vec<usize>) = afid_order
+@@ -540,6 +587,8 @@ fn plan_tree(
+     for (afid, &fi) in afid_order.iter().enumerate() {
+         files[fi].afid = match base_of(&files[fi].path) {
+             Some((at, _)) => at,
++            // The data end and the metadata base take the two afids before the empty files.
++            None if afid >= filled => afid as u32 + 2,
+             None => (first_new + afid - reused) as u32,
+         };
+     }
+@@ -562,7 +611,14 @@ fn plan_tree(
+         // next 256 KiB window. Measured on a FW 5.10 Phat: nine such pairs in Minecraft gave
+         // status 0x80010022 on each and an image nine windows too long, and the mount failed.
+         // Spider-Man 2 has none. Moving the next file up by at most 15 bytes costs nothing.
+-        if spread {
++        if own && files[fi].size == 0 {
++            files[fi].logical_offset = cursor;
++            files[fi].on_disk_offset = on_disk;
++            files[fi].parent_inode = dirs[parent_of(&dirs, &files[fi].path)?].inode;
++            continue;
++        }
++        // Publishing Tools 2.79 packs every file: `pfs-version.dat` and the keystone share a unit.
++        if spread && !own {
+             if let Some(prev) = last_start {
+                 if cursor / 16 == prev / 16 {
+                     cursor = (prev / 16 + 1) * 16;
+@@ -767,7 +823,15 @@ fn plan_tree(
+     let ndblock = meta_base / BLOCK + metadata_blocks;
+     layout.blocks = metadata_blocks;
+ 
+-    let content_inodes = files.len() as u32 + dirs.len() as u32 - 1;
++    // Publishing Tools 2.79: `0x94` is the afid of the first empty file, `0x98` the afid count.
++    let content_inodes = match own {
++        true => filled as u32 + 2,
++        false => files.len() as u32 + dirs.len() as u32 - 1,
++    };
++    let afids = match own {
++        true => files.len() as u32 + 2,
++        false => content_inodes,
++    };
+     let app_file_count = files
+         .iter()
+         .filter(|f| !f.sce_sys && file_name(&f.path) != PFS_VERSION_DAT)
+@@ -787,6 +851,8 @@ fn plan_tree(
+         metadata_blocks,
+         metadata: layout,
+         content_inodes,
++        afids,
++        empty_files: empty_files as u32,
+         app_file_count,
+     })
+ }
+@@ -1136,6 +1202,86 @@ mod afid_tests {
+     use super::*;
+     use crate::source::SourceFile;
+ 
++    /// The own layout's order: the three lead files, each chunk's files by name without case,
++    /// then two free afids and the empty files, which the header counts apart.
++    #[test]
++    fn own_layout_numbers_empty_files_last() {
++        let paths = [
++            KEYSTONE,
++            OWN_LEAD[0],
++            OWN_LEAD[1],
++            "Upper",
++            "a/x",
++            "a.b",
++            "empty",
++            "late",
++        ];
++        let files: Vec<SourceFile> = (paths.iter())
++            .map(|p| SourceFile {
++                path: (*p).to_string(),
++                size: if *p == "empty" { 0 } else { 10 },
++            })
++            .collect();
++        let plan = build_tree_chunked(&files, &[], true, &|p| u16::from(p == "a/x")).unwrap();
++        let order: Vec<(&str, u32, u64)> = (plan.afid_order.iter())
++            .map(|&fi| &plan.files[fi])
++            .map(|f| (f.path.as_str(), f.afid, f.logical_offset))
++            .collect();
++        assert_eq!(
++            order,
++            [
++                (OWN_LEAD[0], 0, 0),
++                (OWN_LEAD[1], 1, 10),
++                (KEYSTONE, 2, 20),
++                ("a.b", 3, 30),
++                ("late", 4, 40),
++                ("Upper", 5, 50),
++                ("a/x", 6, 60),
++                ("empty", 9, 70),
++            ]
++        );
++        assert_eq!(plan.afid_to_ino[8..10], [-1, -1]);
++        assert_eq!(
++            (plan.content_inodes, plan.afids, plan.empty_files),
++            (9, 10, 1)
++        );
++    }
++
++    /// The dump's chunks group afid order (stably, the keystone first); no chunk is `build_tree`.
++    #[test]
++    fn files_group_by_chunk() {
++        let files: Vec<SourceFile> = [KEYSTONE, "a", "b", "c", "d"]
++            .iter()
++            .map(|p| SourceFile {
++                path: (*p).to_string(),
++                size: if *p == KEYSTONE { KEYSTONE_LEN } else { 70_000 },
++            })
++            .collect();
++        let chunk_of = |p: &str| match p {
++            "a" => 2,
++            "b" | "d" => 1,
++            _ => 0,
++        };
++        let plan = build_tree_chunked(&files, &[], true, &chunk_of).unwrap();
++        let order: Vec<&str> = plan
++            .afid_order
++            .iter()
++            .map(|&fi| plan.files[fi].path.as_str())
++            .collect();
++        assert_eq!(order, [KEYSTONE, "c", "b", "d", "a"]);
++        let placed = |p: &Plan| {
++            p.afid_order
++                .iter()
++                .map(|&fi| (fi, p.files[fi].logical_offset, p.files[fi].on_disk_offset))
++                .collect::<Vec<_>>()
++        };
++        for spread in [false, true] {
++            let plain = build_tree(&files, &[], spread).unwrap();
++            let zero = build_tree_chunked(&files, &[], spread, &|_| 0).unwrap();
++            assert_eq!(placed(&plain), placed(&zero));
++        }
++    }
++
+     /// An empty source directory stays a directory: Minecraft ships an empty `data/shaders`,
+     /// and PSVIETHOA's working package keeps it.
+     #[test]
+diff --git a/ps5upload-fpkg/src/playgo.rs b/ps5upload-fpkg/src/playgo.rs
+index e38d0abe494a78a2da650d9a1ab00971211383cd..e9bbefdb1341186e568aef7f24b384175166bb2a 100644
+--- a/ps5upload-fpkg/src/playgo.rs
++++ b/ps5upload-fpkg/src/playgo.rs
+@@ -458,6 +458,44 @@ fn put64(d: &mut [u8], at: usize, v: u64) {
+     d[at..at + 8].copy_from_slice(&v.to_le_bytes());
+ }
+ 
++/// The fixed header and the table directory, with the tables on 16-byte boundaries in the order
++/// the header lists them; returns the zeroed file and each table's offset.
++fn header(
++    content_id: &str,
++    chunks: usize,
++    scenarios: usize,
++    mchunks: usize,
++    sizes: &[usize; 7],
++) -> (Vec<u8>, Vec<usize>) {
++    let mut offsets = Vec::with_capacity(sizes.len());
++    let mut at = 0x100usize;
++    for size in sizes {
++        offsets.push(at);
++        at = (at + size).next_multiple_of(16);
++    }
++    let mut d = vec![0u8; at];
++    d[0x00..0x04].copy_from_slice(b"plgx");
++    put16(&mut d, 0x04, 0x1000);
++    put16(&mut d, 0x08, 1); // images
++    put16(&mut d, 0x0A, chunks as u16);
++    put16(&mut d, 0x0E, scenarios as u16);
++    put32(&mut d, 0x10, at as u32);
++    put16(&mut d, 0x16, 1);
++    d[0x1E] = 0x85;
++    // The mchunk count. It has to agree with the mchunk table's length: a package that
++    // declares two while carrying one leaves the console reading a phantom pair out of the
++    // record that follows, and it refuses to transfer.
++    put16(&mut d, 0x20, mchunks as u16);
++    d[0x24] = 0x01;
++    d[0x30] = 0x11;
++    d[0x40..0x40 + content_id.len()].copy_from_slice(content_id.as_bytes());
++    for (i, (offset, size)) in offsets.iter().zip(sizes).enumerate() {
++        put32(&mut d, 0xC0 + i * 8, *offset as u32);
++        put32(&mut d, 0xC4 + i * 8, *size as u32);
++    }
++    (d, offsets)
++}
++
+ /// `playgo-chunk.dat`. `labels` names the chunks `Chunk #k` and the scenario `Scenario #0`,
+ /// as the Publishing Tools package does; the single-chunk shape leaves both empty.
+ pub fn chunk_dat(
+@@ -484,7 +522,6 @@ pub fn chunk_dat(
+     let scenario_label: &[u8] = if labels { b"Scenario #0\0" } else { b"\0" };
+     let mchunk_list: Vec<u32> = chunks.iter().flatten().copied().collect();
+ 
+-    // The tables, each on a 16-byte boundary, in the order the header lists them.
+     let sizes = [
+         n * 0x20,              // chunk attrs
+         mchunk_list.len() * 4, // chunk mchunks
+@@ -494,35 +531,9 @@ pub fn chunk_dat(
+         n * 2,                 // scenario chunks
+         scenario_label.len(),  // scenario labels
+     ];
+-    let mut offsets = Vec::with_capacity(sizes.len());
+-    let mut at = 0x100usize;
+-    for size in sizes {
+-        offsets.push(at);
+-        at = (at + size).next_multiple_of(16);
+-    }
+-    let total = at;
+-
+-    let mut d = vec![0u8; total];
+-    d[0x00..0x04].copy_from_slice(b"plgx");
+-    put16(&mut d, 0x04, 0x1000);
+-    put16(&mut d, 0x08, 1); // images
+-    put16(&mut d, 0x0A, n as u16);
+-    put16(&mut d, 0x0E, 1); // scenarios
+-    put32(&mut d, 0x10, total as u32);
+-    put16(&mut d, 0x16, 1);
+-    d[0x1E] = 0x85;
+-    // The mchunk count. It has to agree with the mchunk table's length: a package that
+-    // declares two while carrying one leaves the console reading a phantom pair out of the
+-    // record that follows, and it refuses to transfer.
+-    put16(&mut d, 0x20, mchunks.len() as u16);
+-    d[0x24] = 0x01;
+-    d[0x30] = 0x11;
++    let (mut d, offsets) = header(content_id, n, 1, mchunks.len(), &sizes);
++    put16(&mut d, 0x14, 0);
+     d[0x38..0x40].fill(0xFF);
+-    d[0x40..0x40 + content_id.len()].copy_from_slice(content_id.as_bytes());
+-    for (i, (offset, size)) in offsets.iter().zip(sizes).enumerate() {
+-        put32(&mut d, 0xC0 + i * 8, *offset as u32);
+-        put32(&mut d, 0xC4 + i * 8, size as u32);
+-    }
+ 
+     let mut list_at = 0u32;
+     for (k, owned) in chunks.iter().enumerate() {
+@@ -585,6 +596,541 @@ fn ficm(entries: &[(u64, u16)]) -> Vec<u8> {
+     d
+ }
+ 
++/// One scenario of a game's own `playgo-chunk.dat`.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Scenario {
++    pub kind: u8,
++    /// How many of `chunks`, from the first, it needs before it starts.
++    pub initial: u16,
++    pub chunks: Vec<u16>,
++    pub label: Vec<u8>,
++}
++
++/// The bits of a chunk's language mask that name a language (`SCENARIO_LANGUAGES`, bit 63 first).
++const KNOWN_LANGUAGES: u64 = 0xFFFF_FFFE_0000_0000;
++
++/// A dump's own PlayGo layout, read from its `sce_sys/playgo-{chunk,hash-table,ficm}.dat` and
++/// `playgo-scenario.json`: chunks, labels, masks, scenarios and the chunk of each file.
++#[derive(Debug, Clone)]
++pub struct OwnLayout {
++    labels: Vec<Vec<u8>>,
++    masks: Vec<u64>,
++    language_mask: u64,
++    default_language: u16,
++    default_scenario: u16,
++    pub scenarios: Vec<Scenario>,
++    /// The content id the table was made for (header `0x40`).
++    pub content_id: String,
++    seed: u64,
++    key: u64,
++    /// `(path hash, chunk)`, sorted by hash.
++    files: Vec<(u64, u16)>,
++    /// The bytes to package; `None`: the generated one.
++    pub scenario_json: Option<Vec<u8>>,
++}
++
++fn le16(d: &[u8], at: usize) -> u16 {
++    u16::from_le_bytes([d[at], d[at + 1]])
++}
++
++fn le32(d: &[u8], at: usize) -> u32 {
++    u32::from_le_bytes(d[at..at + 4].try_into().unwrap())
++}
++
++fn le64(d: &[u8], at: usize) -> u64 {
++    u64::from_le_bytes(d[at..at + 8].try_into().unwrap())
++}
++
++/// The NUL-terminated label at `at`: UTF-8 without control characters (XML-safe).
++fn label_at(labels: &[u8], at: usize, what: &str) -> std::result::Result<Vec<u8>, String> {
++    let tail = labels
++        .get(at..)
++        .filter(|t| !t.is_empty())
++        .ok_or(format!("{what}'s label is outside the table"))?;
++    let end =
++        (tail.iter().position(|&b| b == 0)).ok_or(format!("{what}'s label is not terminated"))?;
++    let text =
++        std::str::from_utf8(&tail[..end]).map_err(|_| format!("{what}'s label is not UTF-8"))?;
++    // Records may share one label, so its length is bounded before it is copied.
++    if text.len() > 1024 {
++        return Err(format!("{what}'s label is too long"));
++    }
++    if text
++        .chars()
++        .any(|c| (c < ' ' && !"\t\n\r".contains(c)) || c >= '\u{FFFE}')
++    {
++        return Err(format!("{what}'s label has control characters"));
++    }
++    Ok(tail[..end].to_vec())
++}
++
++fn language_list(mask: u64) -> Vec<&'static str> {
++    (crate::cnt_write::SCENARIO_LANGUAGES.iter().enumerate())
++        .filter(|(i, _)| mask >> (63 - i) & 1 == 1)
++        .map(|(_, l)| *l)
++        .collect()
++}
++
++/// The language code `s` names, in its canonical case.
++fn canonical_language(s: &str) -> Option<&'static str> {
++    let s = s.trim();
++    (crate::cnt_write::SCENARIO_LANGUAGES.iter())
++        .find(|l| l.eq_ignore_ascii_case(s))
++        .copied()
++}
++
++/// The dump's `playgo-scenario.json` as `create-gp5-from-folder.py`'s `write_scenario` checks it,
++/// against the chunk table's scenario count and default; the bytes to package, as that script
++/// writes them: its own key order, two spaces, the languages those of the chunk masks' union.
++fn check_scenario_json(
++    json: &[u8],
++    scenarios: usize,
++    default: u16,
++    mask: u64,
++) -> std::result::Result<Vec<u8>, String> {
++    let bad = |why: &str| format!("playgo-scenario.json: {why}");
++    let v = crate::source::parse_param_json(json).ok_or_else(|| bad("not JSON"))?;
++    let int = |k: &str| v.get(k).and_then(serde_json::Value::as_u64);
++    if int("scenarioCount") != Some(scenarios as u64) {
++        return Err(bad("scenarioCount is not the chunk table's"));
++    }
++    if int("scenarioDefaultId") != Some(u64::from(default)) {
++        return Err(bad("scenarioDefaultId is not the chunk table's"));
++    }
++    let language = (v.get("scenarioDefaultLanguage").and_then(|s| s.as_str()))
++        .and_then(canonical_language)
++        .ok_or_else(|| bad("no valid scenarioDefaultLanguage"))?;
++    let list = (v.get("scenarios").and_then(|s| s.as_array())).filter(|l| l.len() == scenarios);
++    let mut seen = vec![false; scenarios];
++    for s in list.ok_or_else(|| bad("scenarios does not list scenarioCount entries"))? {
++        let id = (s.get("id").and_then(serde_json::Value::as_u64)).map(|i| i as usize);
++        let typed = (s.get("type").and_then(|t| t.as_str())).is_some_and(|t| !t.trim().is_empty());
++        let localized = s.get(language).is_some_and(|l| l.is_object());
++        match id {
++            Some(i) if i < scenarios && !seen[i] && typed && localized => seen[i] = true,
++            _ => return Err(bad("an invalid scenario entry")),
++        }
++    }
++    let default_chunk_language = match v.get("chunkDefaultLanguage") {
++        None => language,
++        Some(s) => (s.as_str().and_then(canonical_language))
++            .ok_or_else(|| bad("invalid chunkDefaultLanguage"))?,
++    };
++    if let Some(s) = v.get("chunkSupportedLanguages") {
++        let list: Vec<&'static str> = (s.as_array().filter(|a| !a.is_empty()))
++            .and_then(|a| {
++                a.iter()
++                    .map(|l| l.as_str().and_then(canonical_language))
++                    .collect()
++            })
++            .ok_or_else(|| bad("invalid chunkSupportedLanguages"))?;
++        if (1..list.len()).any(|i| list[..i].contains(&list[i])) {
++            return Err(bad("chunkSupportedLanguages has duplicates"));
++        }
++        if !list.contains(&default_chunk_language) {
++            return Err(bad(
++                "chunkDefaultLanguage is not in chunkSupportedLanguages",
++            ));
++        }
++    }
++    let wanted = language_list(mask);
++    let default = if wanted.contains(&default_chunk_language) {
++        default_chunk_language
++    } else if wanted.contains(&"en-US") {
++        "en-US"
++    } else {
++        wanted[0]
++    };
++    let set = [
++        ("chunkSupportedLanguages", serde_json::Value::from(wanted)),
++        ("chunkDefaultLanguage", default.into()),
++    ];
++    let text = String::from_utf8_lossy(json);
++    let mut out = String::new();
++    pretty(text.trim_start_matches('\u{feff}'), 0, &set, &mut out);
++    out.push('\n');
++    Ok(out.into_bytes())
++}
++
++/// Append the JSON value `text` starts with to `out`, indented by two spaces with its keys in
++/// their order (`serde_json` sorts them); the top object's `set` keys get those values, added at
++/// its end when absent. `text` has parsed as JSON. Returns the text after the value.
++fn pretty<'a>(
++    text: &'a str,
++    depth: usize,
++    set: &[(&str, serde_json::Value)],
++    out: &mut String,
++) -> &'a str {
++    let line = |depth: usize, out: &mut String| {
++        out.push('\n');
++        out.push_str(&"  ".repeat(depth));
++    };
++    let text = text.trim_start();
++    let Some(open) = text.chars().next().filter(|c| "{[".contains(*c)) else {
++        let mut one = serde_json::Deserializer::from_str(text).into_iter::<serde_json::Value>();
++        if let Some(Ok(v)) = one.next() {
++            out.push_str(&v.to_string());
++        }
++        return &text[one.byte_offset()..];
++    };
++    let mut set: Vec<_> = set.to_vec();
++    let mut rest = text[1..].trim_start();
++    let mut first = true;
++    out.push(open);
++    while !rest.is_empty() && !rest.starts_with(['}', ']']) {
++        out.push_str(if first { "" } else { "," });
++        first = false;
++        line(depth + 1, out);
++        let mut value = None;
++        if open == '{' {
++            let at = out.len();
++            rest = pretty(rest, 0, &[], out)
++                .trim_start()
++                .trim_start_matches(':');
++            let key = out[at..].trim_matches('"');
++            value = (set.iter().position(|(k, _)| *k == key)).map(|i| set.remove(i).1);
++            out.push_str(": ");
++        }
++        let mut old = String::new();
++        rest = pretty(rest, depth + 1, &[], &mut old).trim_start();
++        match value {
++            Some(v) => drop(pretty(&v.to_string(), depth + 1, &[], out)),
++            None => out.push_str(&old),
++        }
++        rest = rest.strip_prefix(',').unwrap_or(rest).trim_start();
++    }
++    for (key, v) in set {
++        out.push_str(if first { "" } else { "," });
++        first = false;
++        line(depth + 1, out);
++        out.push_str(&format!("\"{key}\": "));
++        pretty(&v.to_string(), depth + 1, &[], out);
++    }
++    if !first {
++        line(depth, out);
++    }
++    out.push(if open == '{' { '}' } else { ']' });
++    rest.get(1..).unwrap_or("")
++}
++
++impl OwnLayout {
++    /// Ok(None): none of the three tables is present. Err(why): present but not usable.
++    pub fn read(
++        chunk_dat: &[u8],
++        hash_table: &[u8],
++        ficm: &[u8],
++        scenario_json: &[u8],
++    ) -> std::result::Result<Option<OwnLayout>, String> {
++        let present = [chunk_dat, hash_table, ficm].map(|t| !t.is_empty());
++        if present == [false; 3] {
++            return Ok(None);
++        }
++        if present != [true; 3] {
++            return Err("one of its three playgo .dat tables is missing".into());
++        }
++        let d = chunk_dat;
++        if d.len() < 0x100 || &d[..4] != b"plgx" || le16(d, 4) != 0x1000 || le16(d, 6) != 0 {
++            return Err("playgo-chunk.dat is not a PS5 chunk table".into());
++        }
++        if le32(d, 0x10) as usize != d.len() {
++            return Err("playgo-chunk.dat's size field is not its length".into());
++        }
++        let n = usize::from(le16(d, 0x0A));
++        let s = usize::from(le16(d, 0x0E));
++        if n == 0 || n > usize::from(MAX_CHUNKS) {
++            return Err(format!("it declares {n} chunks"));
++        }
++        let default_scenario = le16(d, 0x14);
++        if s == 0 || s > 5 || usize::from(default_scenario) >= s {
++            return Err(format!(
++                "it declares {s} scenarios, default {default_scenario}"
++            ));
++        }
++        let table = |i: usize| -> std::result::Result<(usize, &[u8]), String> {
++            let at = le32(d, 0xC0 + i * 8) as usize;
++            let len = le32(d, 0xC4 + i * 8) as usize;
++            let t = (at.checked_add(len))
++                .filter(|_| at >= 0x100)
++                .and_then(|end| d.get(at..end));
++            Ok((
++                at,
++                t.ok_or_else(|| format!("table {i} is outside the file"))?,
++            ))
++        };
++        let (attrs_at, attrs) = table(0)?;
++        let (labels_at, chunk_labels) = table(2)?;
++        let (_, scenario_attrs) = table(4)?;
++        let (_, lists) = table(5)?;
++        let (_, scenario_labels) = table(6)?;
++        if attrs.len() != n * 0x20 || scenario_attrs.len() != s * 0x20 {
++            return Err("its chunk or scenario records do not match their counts".into());
++        }
++        if attrs_at < labels_at + chunk_labels.len() && labels_at < attrs_at + attrs.len() {
++            return Err("its chunk records and labels overlap".into());
++        }
++
++        let (mut masks, mut labels) = (Vec::with_capacity(n), Vec::with_capacity(n));
++        for (k, r) in attrs.chunks(0x20).enumerate() {
++            masks.push(le64(r, 0x10) & KNOWN_LANGUAGES);
++            let at = le32(r, 0x1C) as usize;
++            labels.push(label_at(chunk_labels, at, &format!("chunk {k}"))?);
++        }
++        // A chunk naming no language gets the union, as the SDK script does.
++        let language_mask = masks.iter().fold(0, |a, m| a | m);
++        if language_mask == 0 {
++            return Err("no chunk names a language".into());
++        }
++        for (k, m) in masks.iter_mut().enumerate() {
++            if *m == 0 {
++                *m = language_mask;
++            }
++            if labels[k].is_empty() {
++                labels[k] = format!("Chunk #{k}").into_bytes();
++            }
++        }
++
++        let mut scenarios = Vec::with_capacity(s);
++        for (i, r) in scenario_attrs.chunks(0x20).enumerate() {
++            let initial = le16(r, 0x14);
++            let count = usize::from(le16(r, 0x16));
++            let at = le32(r, 0x18) as usize;
++            let list = (at.checked_add(count * 2))
++                .and_then(|end| lists.get(at..end))
++                .filter(|_| count > 0 && usize::from(initial) <= count)
++                .ok_or_else(|| format!("scenario {i}'s chunk list is not in the table"))?;
++            let chunks: Vec<u16> = list.chunks(2).map(|c| le16(c, 0)).collect();
++            if let Some(bad) = chunks.iter().find(|&&k| usize::from(k) >= n) {
++                return Err(format!("scenario {i} names chunk {bad} of {n}"));
++            }
++            if (1..count).any(|j| chunks[..j].contains(&chunks[j])) {
++                return Err(format!("scenario {i} names a chunk twice"));
++            }
++            let at = le32(r, 0x1C) as usize;
++            let label = label_at(scenario_labels, at, &format!("scenario {i}"))?;
++            scenarios.push(Scenario {
++                kind: r[0],
++                initial,
++                chunks,
++                label,
++            });
++        }
++
++        let (h, m) = (hash_table, ficm);
++        let count = if h.len() >= 0x38 {
++            le32(h, 0x24) as usize
++        } else {
++            0
++        };
++        if h.len() != 0x38 + count * 8
++            || le32(h, 0) != 1
++            || h[0x18..0x1C] != [0x7F, b'F', b'L', b'T']
++            || le32(h, 8) != 0x38
++            || le32(h, 0x0C) as usize != count * 8
++        {
++            return Err("playgo-hash-table.dat is damaged".into());
++        }
++        if m.len() != 0x10 + count * 2
++            || le32(m, 0) != 1
++            || le32(m, 8) != 0x10
++            || le32(m, 0x0C) as usize != count * 2
++        {
++            return Err("playgo-ficm.dat does not match playgo-hash-table.dat".into());
++        }
++        let mut files: Vec<(u64, u16)> = Vec::with_capacity(count);
++        for i in 0..count {
++            let (hash, chunk) = (le64(h, 0x38 + i * 8), le16(m, 0x10 + i * 2));
++            if files.last().is_some_and(|(p, _)| *p >= hash) {
++                return Err("playgo-hash-table.dat's hashes are not strictly increasing".into());
++            }
++            if usize::from(chunk) >= n {
++                return Err(format!("playgo-ficm.dat names chunk {chunk} of {n}"));
++            }
++            files.push((hash, chunk));
++        }
++        if n > 1 && files.iter().all(|f| f.1 == 0) {
++            return Err("playgo-ficm.dat puts every file in chunk 0".into());
++        }
++
++        let json = if scenario_json.is_empty() {
++            if s != 1 {
++                return Err(format!(
++                    "it declares {s} scenarios and has no playgo-scenario.json"
++                ));
++            }
++            None
++        } else {
++            Some(check_scenario_json(
++                scenario_json,
++                s,
++                default_scenario,
++                language_mask,
++            )?)
++        };
++        Ok(Some(OwnLayout {
++            labels,
++            masks,
++            language_mask,
++            default_language: le16(d, 0x16),
++            default_scenario,
++            scenarios,
++            content_id: String::from_utf8_lossy(&d[0x40..0x64])
++                .trim_end_matches('\0')
++                .to_string(),
++            seed: le64(h, 0x28),
++            key: le64(h, 0x30),
++            files,
++            scenario_json: json,
++        }))
++    }
++
++    pub fn chunk_count(&self) -> u16 {
++        self.masks.len() as u16
++    }
++
++    /// The path's chunk in the game's map; `sce_sys/*.png` also tried as `.dds` (the SDK script's rule).
++    /// ponytail: names are uppercased ASCII-only, a non-ASCII name may miss the map.
++    pub fn chunk_of(&self, path: &str) -> Option<u16> {
++        let find = |p: &str| {
++            let upper = p.trim_start_matches('/').to_ascii_uppercase();
++            let h = flt::hash_seeded(upper.as_bytes(), self.seed, self.key);
++            let i = self.files.binary_search_by_key(&h, |f| f.0).ok()?;
++            Some(self.files[i].1)
++        };
++        let lower = path.to_ascii_lowercase();
++        let dds = (lower.starts_with("sce_sys/") && lower.ends_with(".png"))
++            .then(|| format!("{}.dds", &path[..path.len() - 4]));
++        find(path).or_else(|| dds.and_then(|p| find(&p)))
++    }
++}
++
++/// `playgo-chunk.dat` for `own`'s chunks, labels, masks and scenarios over `mchunks`.
++fn own_chunk_dat(
++    content_id: &str,
++    own: &OwnLayout,
++    chunks: &[Vec<u32>],
++    mchunks: &[(u64, u64)],
++) -> Vec<u8> {
++    let n = chunks.len();
++    let mchunk_list: Vec<u32> = chunks.iter().flatten().copied().collect();
++    let nul = |l: &Vec<u8>| l.iter().copied().chain([0]).collect::<Vec<u8>>();
++    let chunk_labels: Vec<u8> = own.labels.iter().flat_map(nul).collect();
++    let scenario_labels: Vec<u8> = own.scenarios.iter().flat_map(|s| nul(&s.label)).collect();
++    let listed: usize = own.scenarios.iter().map(|s| s.chunks.len()).sum();
++    let sizes = [
++        n * 0x20,
++        mchunk_list.len() * 4,
++        chunk_labels.len(),
++        mchunks.len() * 0x10,
++        own.scenarios.len() * 0x20,
++        listed * 2,
++        scenario_labels.len(),
++    ];
++    let (mut d, offsets) = header(content_id, n, own.scenarios.len(), mchunks.len(), &sizes);
++    put16(&mut d, 0x14, own.default_scenario);
++    put16(&mut d, 0x16, own.default_language);
++    put64(&mut d, 0x38, own.language_mask);
++    let (mut list_at, mut label_at) = (0u32, 0u32);
++    for (k, owned) in chunks.iter().enumerate() {
++        let r = offsets[0] + k * 0x20;
++        d[r] = 0x80;
++        d[r + 2] = 0x03;
++        put32(&mut d, r + 4, owned.len() as u32);
++        d[r + 8] = 0x11;
++        put64(&mut d, r + 0x10, own.masks[k]);
++        put32(&mut d, r + 0x18, list_at);
++        put32(&mut d, r + 0x1C, label_at);
++        list_at += owned.len() as u32 * 4;
++        label_at += own.labels[k].len() as u32 + 1;
++    }
++    for (i, m) in mchunk_list.iter().enumerate() {
++        put32(&mut d, offsets[1] + i * 4, *m);
++    }
++    d[offsets[2]..][..chunk_labels.len()].copy_from_slice(&chunk_labels);
++    for (i, (offset, size)) in mchunks.iter().enumerate() {
++        put64(&mut d, offsets[3] + i * 0x10, *offset);
++        put64(&mut d, offsets[3] + i * 0x10 + 8, *size);
++    }
++    let (mut list_at, mut label_at) = (0u32, 0u32);
++    for (i, sc) in own.scenarios.iter().enumerate() {
++        let r = offsets[4] + i * 0x20;
++        d[r] = sc.kind;
++        put16(&mut d, r + 0x14, sc.initial);
++        put16(&mut d, r + 0x16, sc.chunks.len() as u16);
++        put32(&mut d, r + 0x18, list_at);
++        put32(&mut d, r + 0x1C, label_at);
++        for (j, k) in sc.chunks.iter().enumerate() {
++            put16(&mut d, offsets[5] + list_at as usize + j * 2, *k);
++        }
++        list_at += sc.chunks.len() as u32 * 2;
++        label_at += sc.label.len() as u32 + 1;
++    }
++    d[offsets[6]..][..scenario_labels.len()].copy_from_slice(&scenario_labels);
++    d
++}
++
++/// The tables for an image laid out in chunk order: `chunk_of[i]` is `files[i]`'s chunk. Each
++/// run of same-chunk files (by offset) is an mchunk, and the tail to the container is chunk 0's;
++/// every boundary must fall on a 64 KiB unit. A chunk with no run stays empty.
++pub fn build_own(
++    content_id: &str,
++    files: &[(String, u64, u64)],
++    chunk_of: &[u16],
++    cnt_offset: u64,
++    own: &OwnLayout,
++) -> Result<PlayGo> {
++    if content_id.len() != 36 || chunk_of.len() != files.len() {
++        return format_err("PlayGo: content id or file map does not fit");
++    }
++    let mut placed: Vec<(u64, u64, u16)> = (files.iter().zip(chunk_of))
++        .filter(|((_, _, size), _)| *size > 0)
++        .map(|((_, at, size), k)| (*at, *size, *k))
++        .collect();
++    placed.sort_unstable();
++    let data_end = (placed.iter().map(|(at, size, _)| at + size).max())
++        .unwrap_or(0)
++        .next_multiple_of(BLOCK);
++    if data_end == 0 || data_end > cnt_offset {
++        return format_err("PlayGo: the files do not fit before the container");
++    }
++    let mut starts: Vec<(u64, u16)> = Vec::new();
++    for (at, _, k) in &placed {
++        if starts.last().is_none_or(|(_, last)| last != k) {
++            starts.push((if starts.is_empty() { 0 } else { *at }, *k));
++        }
++    }
++    let mut mchunks = Vec::with_capacity(starts.len() + 1);
++    let mut chunks: Vec<Vec<u32>> = vec![Vec::new(); usize::from(own.chunk_count())];
++    for (i, (at, k)) in starts.iter().enumerate() {
++        let end = starts.get(i + 1).map_or(data_end, |next| next.0);
++        if !end.is_multiple_of(BLOCK) {
++            return format_err(format!(
++                "PlayGo: chunk {k} ends at {end:#x}, off a 64 KiB unit"
++            ));
++        }
++        match chunks.get_mut(usize::from(*k)) {
++            Some(list) => list.push(i as u32),
++            None => return format_err(format!("PlayGo: chunk {k} is not one of the game's")),
++        }
++        mchunks.push((*at, end - at));
++    }
++    if cnt_offset > data_end {
++        chunks[0].push(mchunks.len() as u32);
++        mchunks.push((data_end, cnt_offset - data_end));
++    }
++    // A chunk no file maps to keeps no mchunk, as in Sony's own package (#103).
++    let mut entries: Vec<(u64, u16)> = (files.iter().zip(chunk_of))
++        .map(|((path, _, _), k)| (flt::hash_path(path), *k))
++        .collect();
++    entries.sort_by_key(|(hash, _)| *hash);
++    Ok(PlayGo {
++        chunk_dat: own_chunk_dat(content_id, own, &chunks, &mchunks),
++        hash_table: hash_table(&entries),
++        ficm: ficm(&entries),
++        chunks,
++        mchunks,
++    })
++}
++
+ #[cfg(test)]
+ mod tests {
+     /// Demon's Souls' chunk definitions and MGS Delta's title chunks name chunk ids past 0.
+@@ -851,4 +1397,269 @@ mod tests {
+         let got = build(id, &files, tail_at + tail_len, n as u16).unwrap();
+         assert_eq!(got.chunk_dat, want);
+     }
++
++    fn multi() -> Option<[Vec<u8>; 3]> {
++        let dir = std::path::PathBuf::from(std::env::var("PS5UPLOAD_PLAYGO_MULTI").ok()?);
++        Some(
++            [
++                "playgo-chunk.dat",
++                "playgo-hash-table.dat",
++                "playgo-ficm.dat",
++            ]
++            .map(|n| std::fs::read(dir.join(n)).unwrap()),
++        )
++    }
++
++    const SCENARIO_JSON: &str = r#"{"scenarioCount":2,"scenarioDefaultId":0,"scenarioDefaultLanguage":"en-US",
++        "scenarios":[{"id":0,"type":"playmode","en-US":{"title":"Story"}},{"id":1,"type":"playmode","en-US":{"title":"Extra"}}],
++        "chunkSupportedLanguages":["ja-JP","en-US","fr-FR","de-DE"],"chunkDefaultLanguage":"en-US"}"#;
++
++    #[test]
++    fn own_layout_reads_a_publishing_tools_table() {
++        assert!(OwnLayout::read(b"", b"", b"", b"").unwrap().is_none());
++        let Some([c, h, f]) = multi() else {
++            eprintln!("skip: set PS5UPLOAD_PLAYGO_MULTI to the playgo-multi fixture folder");
++            return;
++        };
++        let own = OwnLayout::read(&c, &h, &f, SCENARIO_JSON.as_bytes())
++            .unwrap()
++            .unwrap();
++        assert_eq!(own.content_id, "EP9999-PPSA99999_00-PSVIETHOATEST000");
++        assert_eq!(own.chunk_count(), 3);
++        assert_eq!(
++            own.masks,
++            [
++                0xE800_0000_0000_0000,
++                0xC000_0000_0000_0000,
++                0x2000_0000_0000_0000
++            ]
++        );
++        assert_eq!(
++            (
++                own.language_mask,
++                own.default_language,
++                own.default_scenario
++            ),
++            (0xE800_0000_0000_0000, 1, 0)
++        );
++        let sc = |initial, chunks: &[u16], l: &[u8]| Scenario {
++            kind: 0x21,
++            initial,
++            chunks: chunks.to_vec(),
++            label: l.to_vec(),
++        };
++        assert_eq!(
++            own.scenarios,
++            [
++                sc(1, &[0, 2, 1], b"Scenario #0"),
++                sc(2, &[0, 1, 2], b"Scenario #1")
++            ]
++        );
++        let of = |p| own.chunk_of(p);
++        assert_eq!(
++            [
++                of("data0.bin"),
++                of("data1.bin"),
++                of("data2.bin"),
++                of("data3.bin")
++            ],
++            [Some(1), Some(2), Some(2), Some(0)]
++        );
++        assert_eq!(
++            [
++                of("data4.bin"),
++                of("data5.bin"),
++                of("eboot.bin"),
++                of("sce_sys/keystone")
++            ],
++            [Some(0); 4]
++        );
++        assert_eq!(
++            (of("sce_sys/pfs-version.dat"), of("sce_sys/param.json")),
++            (Some(0), None)
++        );
++        assert_eq!(flt::hash_path("data0.bin"), 0x62e7_fc4e_2cd3_5afd);
++        assert_eq!(
++            own.scenario_json.unwrap()[..24],
++            *b"{\n  \"scenarioCount\": 2,\n"
++        );
++        // A JSON without the language list gets the chunk masks' union.
++        let bare = SCENARIO_JSON.replace(
++            r#""chunkSupportedLanguages":["ja-JP","en-US","fr-FR","de-DE"],"#,
++            "",
++        );
++        let own = OwnLayout::read(&c, &h, &f, bare.as_bytes())
++            .unwrap()
++            .unwrap();
++        let v: serde_json::Value = serde_json::from_slice(&own.scenario_json.unwrap()).unwrap();
++        assert_eq!(
++            v["chunkSupportedLanguages"],
++            serde_json::json!(["ja-JP", "en-US", "fr-FR", "de-DE"])
++        );
++    }
++
++    /// As `create-gp5-from-folder.py` writes it: the source's key order and two spaces, the chunk
++    /// table's languages.
++    #[test]
++    fn the_scenario_json_keeps_its_key_order() {
++        let json = "\u{feff}{\"scenarios\":[{\"type\":\"playmode\",\"id\":0,\"en-US\":{\"title\":\"\\u00e9 \\\"x\\\", }\"}}],\
++            \"chunkSupportedLanguages\" : [\"fr-FR\"],\"x\":[],\"y\":{},\"scenarioCount\":1,\
++            \"chunkDefaultLanguage\":\"fr-FR\",\"scenarioDefaultId\":0,\"scenarioDefaultLanguage\":\"en-US\"}";
++        let mask = language_bit("ja-JP") | language_bit("en-US");
++        let out = check_scenario_json(json.as_bytes(), 1, 0, mask).unwrap();
++        let want = r#"{
++  "scenarios": [
++    {
++      "type": "playmode",
++      "id": 0,
++      "en-US": {
++        "title": "é \"x\", }"
++      }
++    }
++  ],
++  "chunkSupportedLanguages": [
++    "ja-JP",
++    "en-US"
++  ],
++  "x": [],
++  "y": {},
++  "scenarioCount": 1,
++  "chunkDefaultLanguage": "en-US",
++  "scenarioDefaultId": 0,
++  "scenarioDefaultLanguage": "en-US"
++}
++"#;
++        assert_eq!(String::from_utf8(out).unwrap(), want);
++    }
++
++    #[test]
++    fn own_layout_refuses_damaged_tables() {
++        let Some([c, h, f]) = multi() else {
++            return;
++        };
++        let json = SCENARIO_JSON;
++        let read = |c: &[u8], h: &[u8], f: &[u8], j: &str| OwnLayout::read(c, h, f, j.as_bytes());
++        assert!(read(&c, &h, &f, json).is_ok());
++        assert!(read(&c, &h[..h.len() - 8], &f, json).is_err());
++        assert!(read(&c, &h, &f[..f.len() - 2], json).is_err());
++        let mut swapped = h.clone();
++        let (a, b) = (0x38, 0x40);
++        for i in 0..8 {
++            swapped.swap(a + i, b + i);
++        }
++        assert!(read(&c, &swapped, &f, json).is_err());
++        let mut id3 = f.clone();
++        id3[0x10] = 3;
++        assert!(read(&c, &h, &id3, json).is_err());
++        assert!(read(
++            &c,
++            &h,
++            &f.iter()
++                .take(0x10)
++                .chain(&vec![0; f.len() - 0x10])
++                .copied()
++                .collect::<Vec<_>>(),
++            json
++        )
++        .is_err());
++        let with = |at: usize, v: &[u8]| {
++            let mut d = c.clone();
++            d[at..at + v.len()].copy_from_slice(v);
++            d
++        };
++        assert!(read(&with(0x10, &[0x41, 2]), &h, &f, json).is_err());
++        assert!(read(&with(0x0A, &256u16.to_le_bytes()), &h, &f, json).is_err());
++        // Scenario 0's list (at 0x210) names chunk 3, then repeats a chunk; initial 4 of 3.
++        assert!(read(&with(0x210, &[3]), &h, &f, json).is_err());
++        assert!(read(&with(0x212, &[0]), &h, &f, json).is_err());
++        assert!(read(&with(0x1E4, &[4]), &h, &f, json).is_err());
++        assert!(read(
++            &c,
++            &h,
++            &f,
++            &json.replace("\"scenarioCount\":2", "\"scenarioCount\":1")
++        )
++        .is_err());
++        assert!(read(
++            &c,
++            &h,
++            &f,
++            &json.replace("\"scenarioDefaultId\":0", "\"scenarioDefaultId\":1")
++        )
++        .is_err());
++    }
++
++    #[test]
++    fn build_own_reproduces_the_publishing_tools_table() {
++        let Some([c, h, f]) = multi() else {
++            return;
++        };
++        let own = OwnLayout::read(&c, &h, &f, SCENARIO_JSON.as_bytes())
++            .unwrap()
++            .unwrap();
++        let id = "EP9999-PPSA99999_00-PSVIETHOATEST000";
++        let mut files: Vec<(String, u64, u64)> = [
++            ("sce_sys/keystone", 0x10000, 96),
++            ("eboot.bin", 0x20000, 0x10000),
++            ("data0.bin", 0x30000, 0x10000),
++            ("data1.bin", 0x40000, 0x8000),
++            ("data2.bin", 0x48000, 0x8000),
++        ]
++        .map(|(p, at, size)| (p.to_string(), at, size))
++        .into();
++        let p = build_own(id, &files, &[0, 0, 1, 2, 2], 0xD0000, &own).unwrap();
++        assert_eq!(
++            p.mchunks,
++            [
++                (0, 0x30000),
++                (0x30000, 0x10000),
++                (0x40000, 0x10000),
++                (0x50000, 0x80000)
++            ]
++        );
++        assert_eq!(p.chunks, [vec![0, 3], vec![1], vec![2]]);
++        assert_eq!(p.chunk_dat, c);
++        let mut ids: Vec<u16> = p.ficm[0x10..].chunks(2).map(|c| le16(c, 0)).collect();
++        ids.sort();
++        assert_eq!(ids, [0, 0, 1, 2, 2]);
++        files[2].1 = 0x30010;
++        assert!(build_own(id, &files, &[0, 0, 1, 2, 2], 0xD0000, &own).is_err());
++    }
++
++    /// A chunk no file maps to stays empty (no mchunk), as Sony's packages and fix15 leave it (#103).
++    #[test]
++    fn build_own_keeps_an_empty_chunk_empty() {
++        let scenario = |chunks: Vec<u16>| Scenario {
++            kind: 0x21,
++            initial: 1,
++            chunks,
++            label: b"s".to_vec(),
++        };
++        let own = OwnLayout {
++            labels: vec![b"a".to_vec(), b"b".to_vec(), b"c".to_vec()],
++            masks: vec![1 << 62; 3],
++            language_mask: 1 << 62,
++            default_language: 0,
++            default_scenario: 0,
++            scenarios: vec![scenario(vec![0, 1, 2])],
++            content_id: String::new(),
++            seed: 0,
++            key: 0,
++            files: Vec::new(),
++            scenario_json: None,
++        };
++        let id = "EP9999-PPSA99999_00-PSVIETHOATEST000";
++        let files: Vec<(String, u64, u64)> =
++            [("eboot.bin", 0, 0x10000), ("data.bin", 0x10000, 0x10000)]
++                .map(|(p, at, size)| (p.to_string(), at, size))
++                .into();
++        let p = build_own(id, &files, &[0, 2], 0x30000, &own).unwrap();
++        assert_eq!(p.chunks, [vec![0, 2], vec![], vec![1]]);
++        assert_eq!(p.chunk_size(1), 0);
++        let back = OwnLayout::read(&p.chunk_dat, &p.hash_table, &p.ficm, b"")
++            .unwrap()
++            .unwrap();
++        assert_eq!(back.chunk_count(), 3);
++        assert_eq!(back.chunk_of("data.bin"), Some(2));
++    }
+ }
+diff --git a/ps5upload-fpkg/src/sdk_rules.rs b/ps5upload-fpkg/src/sdk_rules.rs
+index db3f7d142db16a5154bd5f0e8034fddf288624de..2f7454b80849dfedc6191a1e897f8b01c6df462f 100644
+--- a/ps5upload-fpkg/src/sdk_rules.rs
++++ b/ps5upload-fpkg/src/sdk_rules.rs
+@@ -450,6 +450,35 @@ pub fn size_class_rewrite(
+     )))
+ }
+ 
++/// `param.json` as Publishing Tools 2.79 writes it into a package: keys sorted, two spaces, CRLF;
++/// `pubtools` its own stamp (`time` in UTC, the loudness of `snd0.at9` when there is one), the
++/// service ids blank, `versionFileUri` padded to 255. The loudness is the source's: measuring it
++/// needs an ATRAC9 decoder.
++pub fn pubtools_param(param_json: &[u8], time: i64, snd0: bool) -> Option<Vec<u8>> {
++    use serde_json::json;
++    let mut v = source::parse_param_json(param_json)?;
++    let root = v.as_object_mut()?;
++    let (y, m, d) = crate::si_write::civil_from_days(time.div_euclid(86_400));
++    let s = time.rem_euclid(86_400);
++    let (h, min, s) = (s / 3600, s / 60 % 60, s % 60);
++    let mut stamp = json!({
++        "creationDate": format!("{y:04}-{m:02}-{d:02} {h:02}:{min:02}:{s:02}"),
++        "toolVersion": "2.79",
++    });
++    let loudness = root.get("pubtools").and_then(|p| p.get("loudnessSnd0"));
++    if let Some(l) = loudness.filter(|_| snd0) {
++        stamp["loudnessSnd0"] = l.clone();
++    }
++    root.insert("pubtools".into(), stamp);
++    let blank = json!({ "serviceIdForSharing": vec![" ".repeat(19); 7] });
++    root.insert("addcont".into(), blank);
++    let uri = root.get("versionFileUri").and_then(|u| u.as_str());
++    let uri = format!("{:<255}", uri.unwrap_or(""));
++    root.insert("versionFileUri".into(), uri.into());
++    let text = serde_json::to_string_pretty(&v).ok()? + "\n";
++    Some(text.replace('\n', "\r\n").into_bytes())
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -612,4 +641,22 @@ mod tests {
+         let app = b"{\"applicationCategoryType\": 65536}";
+         assert!(size_class_rewrite(app, 1 << 30, 1).unwrap().is_none());
+     }
++
++    /// A param.json as Publishing Tools 2.79 packages it.
++    #[test]
++    fn the_packaged_param_json_is_publishing_tools() {
++        let src = br#"{"titleId":"PPSA01234","pubtools":{"submission":true,"toolVersion":"1.0",
++            "loudnessSnd0":"-23.99"},"addcont":{"zz":1},"versionFileUri":"https://x/y"}"#;
++        let text = |snd0| String::from_utf8(pubtools_param(src, 1_700_000_000, snd0).unwrap());
++        let (blank, pad) = (" ".repeat(19), " ".repeat(244));
++        let ids = vec![format!("      \"{blank}\""); 7].join(",\r\n");
++        let want = format!(
++            "{{\r\n  \"addcont\": {{\r\n    \"serviceIdForSharing\": [\r\n{ids}\r\n    ]\r\n  }},\r\n  \
++             \"pubtools\": {{\r\n    \"creationDate\": \"2023-11-14 22:13:20\",\r\n    \
++             \"loudnessSnd0\": \"-23.99\",\r\n    \"toolVersion\": \"2.79\"\r\n  }},\r\n  \
++             \"titleId\": \"PPSA01234\",\r\n  \"versionFileUri\": \"https://x/y{pad}\"\r\n}}\r\n"
++        );
++        assert_eq!(text(true).unwrap(), want);
++        assert!(!text(false).unwrap().contains("loudness"));
++    }
+ }
+diff --git a/ps5upload-fpkg/src/si_write.rs b/ps5upload-fpkg/src/si_write.rs
+index c5a05f2871c4aa79365daf98a16262be565c3a5f..2a12c93e8a3ef6651c128f098cab99c5b03eba05 100644
+--- a/ps5upload-fpkg/src/si_write.rs
++++ b/ps5upload-fpkg/src/si_write.rs
+@@ -34,6 +34,80 @@ pub fn naps_meta_300(inner_size: u64) -> Vec<u8> {
+     d
+ }
+ 
++/// One record of the PlayGo install descriptor `naps_meta_300/301/302/308` (and the
++/// `pgpl`/`pgil`/`pgpi`/`pgpu` records of `naps_meta_18`): a chunk id and the stored range of the
++/// inner image its data occupies, `(id, offset, length)`.
++pub type PgRecord = (u64, u64, u64);
++
++/// The id of the descriptor's last record: the zeros after the data to the end of the stored image.
++pub const META_CHUNK: u64 = 0x3E9;
++
++/// `naps_meta_300/301/302/308` with a record per range: three `u64` (zero, zero, the first
++/// record's offset) and `(id, offset, length)` per record, little-endian (Publishing Tools 2.79's).
++pub fn naps_meta_300_records(records: &[PgRecord]) -> Vec<u8> {
++    let mut d = Vec::with_capacity(24 + records.len() * 24);
++    d.extend_from_slice(&0u64.to_le_bytes());
++    d.extend_from_slice(&0u64.to_le_bytes());
++    d.extend_from_slice(&records.first().map_or(0, |r| r.1).to_le_bytes());
++    for (id, at, len) in records {
++        d.extend_from_slice(&id.to_le_bytes());
++        d.extend_from_slice(&at.to_le_bytes());
++        d.extend_from_slice(&len.to_le_bytes());
++    }
++    d
++}
++
++/// The descriptor's records: one per chunk span `(chunk, first stored byte, end)` widened to whole
++/// 64 KiB units, in chunk order, then [`META_CHUNK`] from `tail_at` (unit-rounded down) to `image_len`.
++pub fn pg_records(spans: &[(u16, u64, u64)], tail_at: u64, image_len: u64) -> Vec<PgRecord> {
++    let mut out: Vec<PgRecord> = spans
++        .iter()
++        .map(|&(k, at, end)| {
++            let at = at / BLOCK * BLOCK;
++            let end = end.max(at + 1).next_multiple_of(BLOCK);
++            (u64::from(k), at, end - at)
++        })
++        .collect();
++    out.sort_by_key(|r| r.0);
++    let tail = (tail_at / BLOCK * BLOCK).min(image_len.saturating_sub(BLOCK));
++    out.push((META_CHUNK, tail, image_len - tail));
++    out
++}
++
++/// [`pg_records`] for a compressed image: each chunk past 0's stored bytes, and the first block
++/// past the data (the zeros', else the metadata's).
++pub fn kraken_pg_records(
++    image: &crate::kraken_image::KrakenImage,
++    plan: &crate::plan::Plan,
++) -> Vec<PgRecord> {
++    use crate::kraken_image::Owner;
++    let mut spans: std::collections::BTreeMap<u16, (u64, u64)> = Default::default();
++    let mut tail_at = image.image_len;
++    for b in &image.blocks {
++        match b.owner {
++            Owner::File(afid) => {
++                let k = plan.files[plan.afid_order[afid]].chunk;
++                if k > 0 {
++                    let e = spans.entry(k).or_insert((u64::MAX, 0));
++                    e.0 = e.0.min(b.stored_at);
++                    e.1 = e.1.max(b.stored_at + b.stored_len());
++                }
++            }
++            _ => tail_at = tail_at.min(b.stored_at),
++        }
++    }
++    let spans: Vec<(u16, u64, u64)> = spans.into_iter().map(|(k, (a, e))| (k, a, e)).collect();
++    pg_records(&spans, tail_at, image.image_len)
++}
++
++/// The SI member Publishing Tools 2.79 adds after the CRC table: the container's scenario entry.
++pub fn scenario_member(content_id: &str, json: &[u8]) -> (String, Vec<u8>) {
++    (
++        format!("config/{content_id}/playgo-scenario.json"),
++        json.to_vec(),
++    )
++}
++
+ /// One record of the `naps_meta_18` TLV stream: the tag bytes reversed, a version byte,
+ /// three zero bytes, a little-endian u64 length and the payload.
+ fn tlv(out: &mut Vec<u8>, tag: &[u8; 4], payload: &[u8]) {
+@@ -117,6 +191,7 @@ impl InnerDigests {
+     }
+ }
+ 
++#[allow(clippy::too_many_arguments)]
+ pub fn naps_meta_18(
+     inner_size: u64,
+     digests: &InnerDigests,
+@@ -125,6 +200,7 @@ pub fn naps_meta_18(
+     data_end: u64,
+     meta_base: u64,
+     game_digest: &[u8; 32],
++    descriptor: &[u8],
+ ) -> Result<Vec<u8>> {
+     // The block map: one entry per file, then the data-region holes, then the metadata.
+     // co, cs, ps, c0, c1, flag, owner (afid index for file blocks, `None` otherwise).
+@@ -155,6 +231,7 @@ pub fn naps_meta_18(
+         &blocks,
+         meta_base,
+         game_digest,
++        descriptor,
+     )
+ }
+ 
+@@ -170,6 +247,7 @@ pub fn naps_meta_18_blocks(
+     blocks: &[Block],
+     meta_base: u64,
+     game_digest: &[u8; 32],
++    descriptor: &[u8],
+ ) -> Result<Vec<u8>> {
+     let inner_size = mount_size;
+     let inner_blocks = stored_size.div_ceil(BLOCK) as u32;
+@@ -304,9 +382,8 @@ pub fn naps_meta_18_blocks(
+     tlv(&mut out, b"obdg", &obdg);
+ 
+     // The four descriptor records, then the 16-byte pad.
+-    let descriptor = naps_meta_300(inner_size);
+     for tag in [b"pgpl", b"pgil", b"pgpi", b"pgpu"] {
+-        tlv(&mut out, tag, &descriptor);
++        tlv(&mut out, tag, descriptor);
+     }
+     let pad = (16 - out.len() % 16) % 16;
+     tlv(&mut out, b"zero", &vec![0u8; pad]);
+@@ -324,6 +401,156 @@ pub fn naps_meta_18_blocks(
+     Ok(out)
+ }
+ 
++/// What Publishing Tools 2.79's `naps_meta_18` records of a block's logical bytes.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct Integrity {
++    pub digest: [u8; 32],
++    pub checksum: u64,
++    pub rolling: u64,
++}
++
++impl Integrity {
++    /// With `s` the byte sum and `w` the sum of its running values: the checksum is `s` and
++    /// `len + w`, 32 bits each, over all bytes; the rolling hash `s ^ w << 25` in 64 bits over the
++    /// first 64 KiB, short data as if zero-padded to it.
++    pub fn of(bytes: &[u8]) -> Self {
++        let (mut s, mut w) = (0u64, 0u64);
++        let mut sum = |part: &[u8]| {
++            for &b in part {
++                s += u64::from(b);
++                w = w.wrapping_add(s);
++            }
++            (s, w)
++        };
++        let (head, tail) = bytes.split_at(bytes.len().min(BLOCK as usize));
++        let (hs, hw) = sum(head);
++        let (s, w) = sum(tail);
++        let padded = hw + (BLOCK - head.len() as u64) * hs;
++        let high = w.wrapping_add(bytes.len() as u64);
++        Self {
++            digest: sha3(bytes),
++            checksum: s & 0xFFFF_FFFF | high << 32,
++            rolling: hs ^ padded << 25,
++        }
++    }
++}
++
++/// A half's kind in an `i2ob` flag word: raw 9, LZ 5 (4 in the odd half), 2 more with delta
++/// literals, a bare entropy array 1.
++fn half_kind(len: u32, lz: bool, delta: bool, logical: u32, odd: bool) -> u32 {
++    match (lz, len == logical) {
++        (true, _) => 5 - u32::from(odd) + 2 * u32::from(delta),
++        (false, true) => 9,
++        (false, false) => 1,
++    }
++}
++
++/// `naps_meta_18.dat` as Publishing Tools 2.79 writes it: in the clear, version-2 `file` records,
++/// each block with its own digests and PlayGo chunk. `files` are in afid order, `obdg` and `obcc`
++/// the stored blocks' SHA3 and CRC-32C, `descriptor` is `naps_meta_300`'s. `None` when the blocks
++/// were not measured. It marks a few blocks of its own encoder's (flag `0x8...`, a 1 in the second
++/// `ibcl`); none here.
++pub fn naps_meta_18_own(
++    image: &crate::kraken_image::KrakenImage,
++    plan: &crate::plan::Plan,
++    files: &[(String, u64, u64)],
++    obdg: &[[u8; 32]],
++    obcc: &[u8],
++    descriptor: &[u8],
++) -> Option<Vec<u8>> {
++    use crate::kraken_image::Owner;
++    let le = |out: &mut Vec<u8>, words: &[u32]| {
++        out.extend(words.iter().flat_map(|w| w.to_le_bytes()));
++    };
++    let le64 = |out: &mut Vec<u8>, words: &[u64]| {
++        out.extend(words.iter().flat_map(|w| w.to_le_bytes()));
++    };
++    let planned = |afid: usize| &plan.files[plan.afid_order[afid]];
++    let stored_blocks = image.image_len.div_ceil(BLOCK) as u32;
++    let [mut file, mut ftyp, mut ibcl, mut i2ob, mut i2op, mut ihsh, mut rhsh, mut fstr] =
++        <[Vec<u8>; 8]>::default();
++    for (n, b) in image.blocks.iter().enumerate() {
++        let (chunk, module) = match b.owner {
++            Owner::File(afid) => (u64::from(planned(afid).chunk), planned(afid).module),
++            _ => (META_CHUNK, false),
++        };
++        // A file is listed at its first block, so an empty one is not; the zeros are no file.
++        if b.owner != Owner::Gap && (n == 0 || image.blocks[n - 1].owner != b.owner) {
++            let count = (image.blocks[n..].iter())
++                .take_while(|o| o.owner == b.owner)
++                .count();
++            let (name, size) = match b.owner {
++                Owner::File(afid) => (files[afid].0.as_str(), files[afid].2),
++                _ => ("*PFSmetadata", image.mount_size - image.meta_base),
++            };
++            le64(&mut file, &[size]);
++            le(
++                &mut file,
++                &[n as u32, count as u32, chunk as u32, u32::from(module)],
++            );
++            le64(&mut ftyp, &[1, size, size, count as u64, 0, 0, 0]);
++            fstr.extend_from_slice(name.as_bytes());
++            fstr.push(0);
++        }
++        ibcl.push(if module { 0x01 } else { 0x0F });
++        let half = crate::kraken::HALF as u32;
++        let (c0, lz0) = b.halves[0];
++        let (c1, lz1) = b.halves.get(1).copied().unwrap_or((0, false));
++        let mut flag = 0x4000_0000 | half_kind(c0, lz0, b.delta[0], b.len.min(half), false) << 16;
++        if b.halves.len() > 1 {
++            flag |= half_kind(c1, lz1, b.delta[1], b.len - half, true) << 20;
++        }
++        let unit = b.stored_at / BLOCK;
++        le64(&mut i2ob, &[b.stored_at]);
++        le(
++            &mut i2ob,
++            &[c0 + c1, b.len, c0, c1, unit as u32, 0, 1, flag],
++        );
++        le64(&mut i2op, &[b.stored_at, unit]);
++        let measured = b.integrity?;
++        le64(&mut ihsh, &[measured.checksum]);
++        ihsh.extend_from_slice(&measured.digest);
++        le64(&mut ihsh, &[chunk]);
++        le64(&mut rhsh, &[measured.rolling]);
++    }
++    let mut phdr = Vec::new();
++    le(
++        &mut phdr,
++        &[1, 0x50, stored_blocks, UBLOCK as u32, 1, BLOCK as u32],
++    );
++    let mut twek = Vec::new();
++    le(&mut twek, &[0, stored_blocks, 0, 0, 0]);
++
++    let mut out = Vec::new();
++    tlv(&mut out, b"phdr", &phdr);
++    let version = out.len() + 4;
++    tlv(&mut out, b"file", &file);
++    out[version] = 2;
++    tlv(&mut out, b"ftyp", &ftyp);
++    tlv(&mut out, b"ibcl", &ibcl);
++    tlv(&mut out, b"ibcl", &vec![0u8; ibcl.len()]);
++    tlv(&mut out, b"i2ob", &i2ob);
++    tlv(&mut out, b"i2op", &i2op);
++    tlv(&mut out, b"ihsh", &ihsh);
++    tlv(&mut out, b"rhsh", &rhsh);
++    tlv(&mut out, b"fstr", &fstr);
++    tlv(&mut out, b"twek", &twek);
++    tlv(&mut out, b"obdg", obdg.as_flattened());
++    tlv(&mut out, b"obcc", obcc);
++    for tag in [b"pgpl", b"pgil", b"pgpi", b"pgpu"] {
++        tlv(&mut out, tag, descriptor);
++    }
++    tlv(&mut out, b"gitt", b"v1.5.0\0");
++    tlv(
++        &mut out,
++        b"gith",
++        b"7553c74caeba25754fbd4bee717652da631c08e4\0",
++    );
++    let pad = out.len().next_multiple_of(16) - out.len();
++    tlv(&mut out, b"zero", &vec![0u8; pad]);
++    Some(out)
++}
++
+ /// A STORED ZIP over the given members, in order, with a fixed DOS timestamp.
+ pub fn zip(members: &[(String, Vec<u8>)], time: (i64, u32)) -> Vec<u8> {
+     let (date, clock) = dos_time(time.0);
+@@ -392,7 +619,7 @@ fn dos_time(unix_seconds: i64) -> (u16, u16) {
+ }
+ 
+ /// Howard Hinnant's civil-from-days.
+-fn civil_from_days(z: i64) -> (i64, u32, u32) {
++pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
+     let z = z + 719_468;
+     let era = z.div_euclid(146_097);
+     let doe = z.rem_euclid(146_097);
+@@ -409,6 +636,66 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn meta_300_carries_the_inner_geometry() {
++        let m = naps_meta_300(5 * BLOCK);
++        assert_eq!(m.len(), 48);
++        let q = |i: usize| u64::from_le_bytes(m[i * 8..i * 8 + 8].try_into().unwrap());
++        assert_eq!(
++            (q(2), q(3), q(4), q(5)),
++            (4 * BLOCK, 0x3E9, 4 * BLOCK, BLOCK)
++        );
++    }
++
++    #[test]
++    fn meta_300_names_each_chunks_stored_range() {
++        // It Takes Two as Publishing Tools 2.79 built it.
++        let spans: Vec<(u16, u64, u64)> = (1..100u16)
++            .map(|k| {
++                let at = 0xa_2c34_0000 + u64::from(k - 1) * BLOCK;
++                (k, at, at + 0x123)
++            })
++            .rev()
++            .collect();
++        let m = naps_meta_300_records(&pg_records(&spans, 0xa_2c97_0000, 0xa_2c9d_0000));
++        assert_eq!(m.len(), 2424);
++        let q = |i: usize| u64::from_le_bytes(m[i * 8..i * 8 + 8].try_into().unwrap());
++        assert_eq!((q(0), q(1), q(2)), (0, 0, 0xa_2c34_0000));
++        assert_eq!((q(3), q(4), q(5)), (1, 0xa_2c34_0000, BLOCK));
++        assert_eq!((q(297), q(298), q(299)), (99, 0xa_2c96_0000, BLOCK));
++        assert_eq!(
++            (q(300), q(301), q(302)),
++            (META_CHUNK, 0xa_2c97_0000, 0x6_0000)
++        );
++        let m = naps_meta_300_records(&pg_records(&[], 0x5_0123, 0x9_0000));
++        assert_eq!(m.len(), 48);
++        let q = |i: usize| u64::from_le_bytes(m[i * 8..i * 8 + 8].try_into().unwrap());
++        assert_eq!(
++            (q(2), q(3), q(4), q(5)),
++            (0x5_0000, 0x3E9, 0x5_0000, 0x4_0000)
++        );
++    }
++
++    /// Publishing Tools' own values: a block of zeros as in every package of its, and a block
++    /// past 64 KiB.
++    #[test]
++    fn block_reductions_are_publishing_tools() {
++        let of = |bytes: &[u8]| {
++            let i = Integrity::of(bytes);
++            (i.checksum, i.rolling)
++        };
++        assert_eq!(of(&[0; 0x4_0000]), (0x4_0000 << 32, 0));
++        let pattern = |n: usize| -> Vec<u8> { (0..n).map(|i| (i * 7 + 3) as u8).collect() };
++        assert_eq!(
++            of(&pattern(200_000)),
++            (0xb030_cf00_0185_1660, 0x7f7a_fa00_007f_8000)
++        );
++        assert_eq!(
++            of(&pattern(1000)),
++            (0x03c3_0040_0001_edec, 0x03d4_4b34_f001_edec)
++        );
++    }
++
+     #[test]
+     fn zip_round_trips_through_a_member_scan() {
+         let members = vec![
+diff --git a/ps5upload-fpkg/src/stream.rs b/ps5upload-fpkg/src/stream.rs
+index 3cfd5ecb9477caa0b976eb279c045a27d827e8a8..ba74d900d99fb58d5ecad02174e7aca0db5eac7d 100644
+--- a/ps5upload-fpkg/src/stream.rs
++++ b/ps5upload-fpkg/src/stream.rs
+@@ -18,12 +18,12 @@ use crate::crypto::{crc32c, derive_ekpfs, derive_xts_keys, sha3, Hasher};
+ use crate::fih_write::{self, FihParams};
+ use crate::inner::{BlockSource, RangeRead};
+ use crate::naps;
+-use crate::outer_write::{self, layout};
++use crate::outer_write;
+ use crate::pfsimage;
+ use crate::plan::Plan;
+ use crate::si_write;
+ use crate::xts::{Xts, SIGNED_SECTOR_FLAG};
+-use crate::{Result, BLOCK};
++use crate::{format_err, Result, BLOCK};
+ 
+ /// What a streaming build needs beyond the plan.
+ pub struct StreamRequest<'a> {
+@@ -44,6 +44,8 @@ pub struct StreamRequest<'a> {
+     pub extras: &'a [cnt_write::ExtraEntry],
+     /// PlayGo chunks; see [`crate::playgo`].
+     pub playgo_chunks: u16,
++    /// The game's own PlayGo layout: its tables, install records and SI members (Kraken only).
++    pub playgo_own: Option<&'a crate::playgo::OwnLayout>,
+     /// Compress the inner image with Kraken (see [`crate::kraken_image`]), spooling it where
+     /// this says. `None` stores it uncompressed.
+     pub kraken_spool: Option<KrakenSpool>,
+@@ -251,12 +253,12 @@ pub fn write_package(
+     cancel: &AtomicBool,
+ ) -> Result<StreamedPackage> {
+     let plan = request.plan;
+-    let mut source = BlockSource::new_with(
+-        plan,
+-        request.passcode,
+-        image_time(request.image_mode, request.time),
+-        request.metadata_codec,
+-    )?;
++    // Publishing Tools 2.79 writes the build time into a plaintext image too.
++    let time = match request.playgo_own {
++        Some(_) => request.time,
++        None => image_time(request.image_mode, request.time),
++    };
++    let mut source = BlockSource::new_with(plan, request.passcode, time, request.metadata_codec)?;
+     // The image the outer PFS stores is the stored one, so its block count is what the outer
+     // metadata, the header's `0x90` and the descriptor's image length all follow. The mount the
+     // install metadata describes is the larger logical one.
+@@ -332,12 +334,18 @@ pub fn write_package(
+                     crate::kraken_image::layout_spliced(image, &d.fidx, d.splice.as_ref())?
+                 }
+                 _ => {
+-                    let starts: Vec<u64> = plan
+-                        .afid_order
++                    // The empty files a plan numbers last have no boundary of their own.
++                    let named = plan.afid_order.len() - plan.empty_files as usize;
++                    let starts: Vec<u64> = plan.afid_order[..named]
+                         .iter()
+                         .map(|&fi| plan.files[fi].logical_offset)
+                         .collect();
+-                    crate::kraken_image::layout(image, &starts)?
++                    let mut naps = crate::kraken_image::layout(image, &starts)?;
++                    // Publishing Tools 2.79 ends its descriptor with eight more zero bytes.
++                    if request.playgo_own.is_some() {
++                        naps.resize(naps.len() + 8, 0);
++                    }
++                    naps
+                 }
+             };
+             (image.image_len / BLOCK, naps)
+@@ -370,7 +378,11 @@ pub fn write_package(
+     };
+     let spool_at = request.kraken_spool.as_ref().map_or(0, spool_base);
+     // The layout follows the descriptor's length, which fixes how many blocks it spans.
+-    let lay = layout(inner_blocks, naps.len() as u64)?;
++    let lay = outer_write::layout_with(
++        inner_blocks,
++        naps.len() as u64,
++        request.playgo_own.is_some(),
++    )?;
+     let outer_size = lay.ndblock * BLOCK;
+     let cnt_offset = BLOCK + outer_size;
+     if let Some(check) = request.size_check {
+@@ -490,7 +502,7 @@ pub fn write_package(
+         &naps,
+         &digests[..inner_blocks as usize],
+         request.seed,
+-        image_time(request.image_mode, request.time),
++        time,
+         kraken.as_ref().map(|_| inner_size),
+     )? {
+         if crate::workshop::checkpoint(cancel) {
+@@ -524,10 +536,16 @@ pub fn write_package(
+         game_digest,
+         cnt_offset,
+         naps: &naps,
+-        inner_size,
++        // Publishing Tools 2.79 records the stored image's length here.
++        inner_size: match request.playgo_own {
++            Some(_) => inner_blocks * BLOCK,
++            None => inner_size,
++        },
+         meta_base: plan.meta_base,
+         inner_blocks: inner_blocks as u32,
+         content_inodes: plan.content_inodes,
++        afids: plan.afids,
++        empty_files: plan.empty_files,
+         content_version: request.content_version,
+         app_file_count: plan.app_file_count,
+         flt_count: u32::from(!plan.flt_apr.is_empty()) + 1,
+@@ -546,7 +564,13 @@ pub fn write_package(
+     let mount_files = match &kraken {
+         Some(image) => {
+             let mut extent = vec![(u64::MAX, 0u64); plan.afid_order.len()];
++            // A block stored for an earlier one (the own layout's shared blocks) extends nothing.
++            let mut top = 0u64;
+             for b in &image.blocks {
++                if b.stored_at < top {
++                    continue;
++                }
++                top = b.stored_at + b.stored_len();
+                 if let crate::kraken_image::Owner::File(afid) = b.owner {
+                     let e = &mut extent[afid];
+                     e.0 = e.0.min(b.stored_at);
+@@ -573,12 +597,26 @@ pub fn write_package(
+         }
+         None => plan.mount_files(),
+     };
+-    let playgo = crate::playgo::build(
+-        request.content_id,
+-        &mount_files,
+-        cnt_offset,
+-        request.playgo_chunks,
+-    )?;
++    let own = match (request.playgo_own, &kraken) {
++        (Some(own), Some(image)) => Some((own, image)),
++        (Some(_), None) => return format_err("PlayGo: the game's own layout needs a Kraken image"),
++        (None, _) => None,
++    };
++    let playgo = match own {
++        Some((own, _)) => {
++            // Afid order, as `mount_files` is with a Kraken image (the only own-layout case).
++            let chunk_of: Vec<u16> = (plan.afid_order.iter())
++                .map(|&fi| plan.files[fi].chunk)
++                .collect();
++            crate::playgo::build_own(request.content_id, &mount_files, &chunk_of, cnt_offset, own)?
++        }
++        None => crate::playgo::build(
++            request.content_id,
++            &mount_files,
++            cnt_offset,
++            request.playgo_chunks,
++        )?,
++    };
+     let delta_extras;
+     let extras = match request.delta {
+         Some((base, _)) => {
+@@ -616,6 +654,7 @@ pub fn write_package(
+         },
+         inner_size,
+         origin: request.delta.map(|(base, _)| base.origin),
++        own_layout: own.is_some(),
+     })?;
+     out.seek(SeekFrom::Start(cnt_offset))?;
+     out.write_all(&cnt.bytes)?;
+@@ -633,8 +672,21 @@ pub fn write_package(
+         blocks: block_digests,
+         files: file_digests,
+     };
+-    let meta_18 = match &kraken {
+-        Some(image) => si_write::naps_meta_18_blocks(
++    let meta_300 = match own {
++        Some((_, image)) => {
++            si_write::naps_meta_300_records(&si_write::kraken_pg_records(image, plan))
++        }
++        None => si_write::naps_meta_300(inner_size),
++    };
++    let meta_18 = own.and_then(|(_, image)| {
++        // The stored blocks' CRCs follow the header block's.
++        let crcs = &crc_table[4..][..digests_18.blocks.len() * 4];
++        let blocks = &digests_18.blocks;
++        si_write::naps_meta_18_own(image, plan, &files, blocks, crcs, &meta_300)
++    });
++    let meta_18 = match (&kraken, meta_18) {
++        (_, Some(own)) => own,
++        (Some(image), None) => si_write::naps_meta_18_blocks(
+             image.image_len,
+             inner_size,
+             &digests_18,
+@@ -643,8 +695,9 @@ pub fn write_package(
+             &si_write::kraken_blocks(image),
+             plan.meta_base,
+             &game_digest,
++            &meta_300,
+         )?,
+-        None => si_write::naps_meta_18(
++        (None, None) => si_write::naps_meta_18(
+             inner_size,
+             &digests_18,
+             source.metadata_region(),
+@@ -652,34 +705,36 @@ pub fn write_package(
+             plan.data_end,
+             plan.meta_base,
+             &game_digest,
++            &meta_300,
+         )?,
+     };
+-    let meta_300 = si_write::naps_meta_300(inner_size);
+-    let manifest = pfsimage::build(&pfsimage::ManifestParams {
+-        facts: &cnt.facts,
+-        content_id: request.content_id,
+-        content_type: cnt_write::content_class(&request.param_json, plan.has_eboot()).0,
+-        param_json: &request.param_json,
+-        content_version: request.content_version,
+-        cnt_offset,
+-        si_offset: cnt_offset + cnt.facts.container_size,
+-        outer_size,
+-        inner_size,
+-        seed: request.seed,
+-        game_digest,
+-        icv: outer_write::superblock_icv(&superblock),
+-        playgo: &playgo,
+-        outer: &lay,
+-        naps_len: naps.len() as u64,
+-        plan,
++    // Publishing Tools' 8 members for the own layout: no pfsimage.xml, the scenario added.
++    let manifest = own.is_none().then(|| {
++        pfsimage::build(&pfsimage::ManifestParams {
++            facts: &cnt.facts,
++            content_id: request.content_id,
++            content_type: cnt_write::content_class(&request.param_json, plan.has_eboot()).0,
++            param_json: &request.param_json,
++            content_version: request.content_version,
++            cnt_offset,
++            si_offset: cnt_offset + cnt.facts.container_size,
++            outer_size,
++            inner_size,
++            seed: request.seed,
++            game_digest,
++            icv: outer_write::superblock_icv(&superblock),
++            playgo: &playgo,
++            outer: &lay,
++            naps_len: naps.len() as u64,
++            plan,
++        })
+     });
+-    let members = vec![
++    let mut members = vec![
+         ("common/etc/naps_meta_18.dat".to_string(), meta_18),
+         ("common/etc/naps_meta_300.dat".to_string(), meta_300.clone()),
+         ("common/etc/naps_meta_301.dat".to_string(), meta_300.clone()),
+         ("common/etc/naps_meta_302.dat".to_string(), meta_300.clone()),
+         ("common/etc/naps_meta_308.dat".to_string(), meta_300),
+-        ("common/etc/pfsimage.xml".to_string(), manifest),
+         (
+             "common/etc/playgo-chunk.dat".to_string(),
+             playgo.chunk_dat.clone(),
+@@ -689,6 +744,14 @@ pub fn write_package(
+             crc_table,
+         ),
+     ];
++    match manifest {
++        Some(manifest) => members.insert(5, ("common/etc/pfsimage.xml".to_string(), manifest)),
++        None => members.extend(
++            (request.extras.iter())
++                .find(|e| e.id == crate::cnt::ids::PLAYGO_SCENARIO_JSON)
++                .map(|e| si_write::scenario_member(request.content_id, &e.data)),
++        ),
++    }
+     let si = si_write::zip(&members, request.time);
+     out.seek(SeekFrom::Start(cnt_offset + cnt.bytes.len() as u64))?;
+     out.write_all(&si)?;
+@@ -710,8 +773,8 @@ pub fn write_package(
+     })
+ }
+ 
+-/// The timestamps a build writes into both images. Publishing Tools' plaintext packages (the
+-/// sdk-fpkg279 kit's output, Spider-Man 2) leave every one zero — outer and inner superblocks,
++/// The timestamps a build without the game's own PlayGo layout writes into both images. Some
++/// plaintext packages (Spider-Man 2) leave every one zero — outer and inner superblocks,
+ /// dinodes and inodes — while its encrypted ones carry the build time. A plaintext build does
+ /// the same.
+ pub(crate) fn image_time(mode: crate::ImageMode, time: (i64, u32)) -> (i64, u32) {
+@@ -801,6 +864,7 @@ mod tests {
+             plan.data_end,
+             plan.meta_base,
+             &game,
++            &crate::si_write::naps_meta_300(plan.ndblock * BLOCK),
+         )
+         .unwrap();
+         let from_stream = crate::si_write::naps_meta_18(
+@@ -814,6 +878,7 @@ mod tests {
+             plan.data_end,
+             plan.meta_base,
+             &game,
++            &crate::si_write::naps_meta_300(plan.ndblock * BLOCK),
+         )
+         .unwrap();
+         assert_eq!(from_stream.len(), from_image.len());
+diff --git a/ps5upload-fpkg/tests/writer.rs b/ps5upload-fpkg/tests/writer.rs
+index f19e6cdbe141ab5ea7c1fa2e396f602fd1b362ce..a39c88f7064a8f1defc66169e000b70c9c64a49d 100644
+--- a/ps5upload-fpkg/tests/writer.rs
++++ b/ps5upload-fpkg/tests/writer.rs
+@@ -312,6 +312,232 @@ fn a_package_declares_the_chunks_its_game_asks_about() {
+     assert_eq!(packaged_chunk_count(own.path(), "chunks-own-out"), 6);
+ }
+ 
++/// Pre-patch pins (Task 0, PlayGo own layout): a dump without usable PlayGo tables builds the
++/// same package as before, byte for byte. (b) is the same dump with the fixture's tables, one
++/// of them cut.
++#[test]
++fn a_dump_without_usable_tables_builds_as_before() {
++    use sha2::{Digest, Sha256};
++    const PIN_PLAIN: &str = "2f91f294f88b068ab699c3c8f86710e0096246ec9dce3e27e91df032814e346c";
++    const PIN_BAD_FICM: &str = "8154e6de6e6ad15adfc7bb251ed36feb74d93831d29e084270efb504fd4dfc0c";
++    let build_sha = |name: &str, source: &Path| -> (String, Vec<String>) {
++        let out = TempDir::new(name);
++        let mut request = BuildRequest::production(source, out.path());
++        request.time = Some((1_700_000_000, 0));
++        let mut log = Vec::new();
++        let report = build::build(&request, &mut |l| log.push(l.to_string())).unwrap();
++        assert!(report.verify.ok(), "{}", report.verify);
++        let bytes = std::fs::read(&report.path).unwrap();
++        let sha = Sha256::digest(&bytes)
++            .iter()
++            .map(|b| format!("{b:02x}"))
++            .collect();
++        (sha, log)
++    };
++
++    let plain = TempDir::new("pins-plain");
++    write_tree(plain.path());
++    std::fs::write(plain.path().join("data/noise.bin"), noise(0, 500 * 1024)).unwrap();
++    let (plain_sha, _) = build_sha("pins-plain-out", plain.path());
++    eprintln!("PIN_PLAIN = {plain_sha}");
++    assert_eq!(plain_sha, PIN_PLAIN);
++
++    // Fixture tables are not vendored (D1): the test runs only with PS5UPLOAD_PLAYGO_MULTI set.
++    let Some(fixture) = std::env::var_os("PS5UPLOAD_PLAYGO_MULTI") else {
++        return;
++    };
++    let fixture = PathBuf::from(fixture);
++    let bad = TempDir::new("pins-bad-ficm");
++    write_tree(bad.path());
++    std::fs::write(bad.path().join("data/noise.bin"), noise(0, 500 * 1024)).unwrap();
++    let sce = bad.path().join("sce_sys");
++    for name in [
++        "playgo-chunk.dat",
++        "playgo-hash-table.dat",
++        "playgo-ficm.dat",
++    ] {
++        let mut data = std::fs::read(fixture.join(name)).unwrap();
++        if name == "playgo-ficm.dat" {
++            data.truncate(data.len() - 2);
++        }
++        std::fs::write(sce.join(name), data).unwrap();
++    }
++    let (bad_sha, log) = build_sha("pins-bad-ficm-out", bad.path());
++    eprintln!("PIN_BAD_FICM = {bad_sha}");
++    assert_eq!(bad_sha, PIN_BAD_FICM);
++    assert!(
++        log.iter()
++            .any(|l| l.starts_with("PlayGo: the game's own layout is not kept")),
++        "{log:?}"
++    );
++}
++
++/// A dump with valid PlayGo tables (Publishing Tools' output for a 3-chunk, 2-scenario game)
++/// keeps its chunks, labels, scenarios and file map, with PT's install records and SI members.
++#[test]
++fn a_dump_with_its_playgo_tables_keeps_its_layout() {
++    use ps5upload_fpkg::playgo::{OwnLayout, Scenario};
++    // Fixture tables are not vendored (D1): the test runs only with PS5UPLOAD_PLAYGO_MULTI set.
++    let Some(fixture) = std::env::var_os("PS5UPLOAD_PLAYGO_MULTI") else {
++        return;
++    };
++    let fixture = PathBuf::from(fixture);
++    const SCENARIOS: &str = r#"{
++  "scenarioCount": 2,
++  "scenarioDefaultId": 0,
++  "scenarioDefaultLanguage": "en-US",
++  "scenarios": [
++    { "id": 0, "type": "playmode", "en-US": { "title": "Story" } },
++    { "id": 1, "type": "playmode", "en-US": { "title": "Extra" } }
++  ],
++  "chunkSupportedLanguages": ["ja-JP", "en-US", "fr-FR", "de-DE"],
++  "chunkDefaultLanguage": "en-US"
++}
++"#;
++    let src = TempDir::new("own-layout");
++    write_tree(src.path());
++    for name in [
++        "playgo-chunk.dat",
++        "playgo-hash-table.dat",
++        "playgo-ficm.dat",
++    ] {
++        // The fixture's chunk table names PPSA99999, another title: kept, as Sony's EU
++        // Uncharted carries the US one's (#103).
++        let data = std::fs::read(fixture.join(name)).unwrap();
++        std::fs::write(src.path().join("sce_sys").join(name), data).unwrap();
++    }
++    std::fs::write(src.path().join("sce_sys/playgo-scenario.json"), SCENARIOS).unwrap();
++    for i in 0..6u64 {
++        std::fs::write(
++            src.path().join(format!("data{i}.bin")),
++            noise(i << 20, 200_000),
++        )
++        .unwrap();
++    }
++    // write_tree's large.bin is not in the fixture's map; a dump's game files are.
++    std::fs::remove_file(src.path().join("data/large.bin")).unwrap();
++    let out = TempDir::new("own-layout-out");
++    let mut request = BuildRequest::production(src.path(), out.path());
++    request.time = Some((1_700_000_000, 0));
++    let mut log = Vec::new();
++    let report = build::build(&request, &mut |l| log.push(l.to_string())).unwrap();
++    assert!(report.verify.ok(), "{}", report.verify);
++    assert!(
++        log.iter()
++            .any(|l| l.starts_with("PlayGo: keeping the game's own layout: 3 chunks, 2 scenarios")),
++        "{log:?}"
++    );
++
++    let mut pkg = PkgFile::open(&report.path).unwrap();
++    let head = pkg.read_at(0, fih::HEADER_LEN).unwrap();
++    let parsed = fih::parse(&head).unwrap();
++    let container = cnt::read(&mut pkg, parsed.cnt_offset).unwrap();
++    let payload = |id: u32| container.payload(container.entry(id).unwrap()).to_vec();
++    let chunk_dat = payload(cnt::ids::PLAYGO_CHUNK);
++    let json = payload(cnt::ids::PLAYGO_SCENARIO_JSON);
++    let own = OwnLayout::read(
++        &chunk_dat,
++        &payload(cnt::ids::PLAYGO_HASH_TABLE),
++        &payload(cnt::ids::PLAYGO_FICM),
++        &json,
++    )
++    .unwrap()
++    .unwrap();
++    assert_eq!(own.chunk_count(), 3);
++    let scenario = |initial: u16, chunks: Vec<u16>, label: &[u8]| Scenario {
++        kind: 0x21,
++        initial,
++        chunks,
++        label: label.to_vec(),
++    };
++    assert_eq!(
++        own.scenarios,
++        [
++            scenario(1, vec![0, 2, 1], b"Scenario #0"),
++            scenario(2, vec![0, 1, 2], b"Scenario #1"),
++        ]
++    );
++    // Chunk records at table 0, their labels at table 2 (offset at 0x1C of each record).
++    let le32 = |at: usize| u32::from_le_bytes(chunk_dat[at..at + 4].try_into().unwrap()) as usize;
++    let (records, labels) = (le32(0xC0), le32(0xD0));
++    let label = |k: usize| {
++        let at = labels + le32(records + k * 0x20 + 0x1C);
++        let end = chunk_dat[at..].iter().position(|&b| b == 0).unwrap();
++        String::from_utf8(chunk_dat[at..at + end].to_vec()).unwrap()
++    };
++    assert_eq!(
++        (0..3).map(label).collect::<Vec<_>>(),
++        ["Chunk #0", "Voice JP EN", "Voice FR"]
++    );
++    for (path, k) in [
++        ("data0.bin", 1),
++        ("data1.bin", 2),
++        ("data2.bin", 2),
++        ("data3.bin", 0),
++        ("data4.bin", 0),
++        ("data5.bin", 0),
++        ("eboot.bin", 0),
++    ] {
++        assert_eq!(own.chunk_of(path), Some(k), "{path}");
++    }
++
++    let si = ps5upload_fpkg::si::read(&mut pkg).unwrap().unwrap();
++    let names: Vec<&str> = si.members.iter().map(|m| m.name.as_str()).collect();
++    assert_eq!(
++        names,
++        [
++            "common/etc/naps_meta_18.dat".to_string(),
++            "common/etc/naps_meta_300.dat".into(),
++            "common/etc/naps_meta_301.dat".into(),
++            "common/etc/naps_meta_302.dat".into(),
++            "common/etc/naps_meta_308.dat".into(),
++            "common/etc/playgo-chunk.dat".into(),
++            format!("config/{CONTENT_ID}/playgo-chunk.crc"),
++            format!("config/{CONTENT_ID}/playgo-scenario.json"),
++        ]
++    );
++    let member = &si.members[1];
++    let meta_300 = pkg.read_at(member.offset, member.size as usize).unwrap();
++    let q = |i: usize| u64::from_le_bytes(meta_300[i * 8..i * 8 + 8].try_into().unwrap());
++    let records: Vec<(u64, u64, u64)> = (1..meta_300.len() / 24)
++        .map(|r| (q(r * 3), q(r * 3 + 1), q(r * 3 + 2)))
++        .collect();
++    assert_eq!(
++        records.iter().map(|r| r.0).collect::<Vec<_>>(),
++        [1, 2, 0x3E9]
++    );
++    let stored = outer_file(&report.path, "pfs_image.dat").len() as u64;
++    let mut spans: Vec<(u64, u64)> = records.iter().map(|r| (r.1, r.1 + r.2)).collect();
++    spans.sort();
++    for (i, (at, end)) in spans.iter().enumerate() {
++        assert!(at % 0x10000 == 0 && end % 0x10000 == 0 && at < end && *end <= stored);
++        assert!(i == 0 || spans[i - 1].1 <= *at, "{records:x?}");
++    }
++
++    let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
++    assert_eq!(json["scenarioCount"], 2);
++    assert_eq!(
++        json["chunkSupportedLanguages"],
++        serde_json::json!(["ja-JP", "en-US", "fr-FR", "de-DE"])
++    );
++
++    // Tables of another build: most of the game's bytes are not in the map, so they are not kept.
++    std::fs::write(src.path().join("data/large.bin"), noise(7 << 20, 2_000_000)).unwrap();
++    let out = TempDir::new("own-layout-unmapped-out");
++    let mut request = BuildRequest::production(src.path(), out.path());
++    request.time = Some((1_700_000_000, 0));
++    let mut log = Vec::new();
++    build::build(&request, &mut |l| log.push(l.to_string())).unwrap();
++    assert!(
++        log.iter().any(|l| {
++            l.starts_with(
++            "PlayGo: the game's own layout is not kept (its file map places 37% of the game's bytes"
++        )
++        }),
++        "{log:?}"
++    );
++}
++
+ /// A libSceAmpr game whose own `ampr_emu.index` is stale: the check of the folder says so (it
+ /// matters for the folder used as it is), but the package leaves it out, so the build reports no
+ /// warning about it.
+@@ -468,6 +694,78 @@ fn a_kraken_package_decodes_back_to_its_source() {
+     }
+ }
+ 
++/// With the game's own PlayGo layout, localized icons and scenario images go into the container
++/// under Publishing Tools' ids, not into the image; other packages keep them in the image. Both
++/// read back byte for byte.
++#[test]
++fn localized_images_are_container_entries_with_the_own_layout() {
++    let images = [
++        ("sce_sys/icon0_00.png", 0x1201),
++        ("sce_sys/icon0_30.dds", 0x129F),
++        ("sce_sys/pic1_00.png", 0x1241),
++        ("sce_sys/pic2_11.dds", 0x206C),
++        ("sce_sys/playgo-scenario00.png", 0x3010),
++        ("sce_sys/playgo-scenario01.dds", 0x3051),
++    ];
++    let src = TempDir::new("localized-src");
++    write_tree(src.path());
++    std::fs::write(src.path().join("data/noise.bin"), noise(0, 600_000)).unwrap();
++    for (i, (path, _)) in images.iter().enumerate() {
++        std::fs::write(src.path().join(path), noise(i as u64 * 9_000, 5_000 + i)).unwrap();
++    }
++    let build = |name: &str| {
++        let out = TempDir::new(name);
++        let mut request = BuildRequest::production(src.path(), out.path());
++        request.playgo_chunks = 3;
++        let report = build::build(&request, &mut |_| {}).unwrap();
++        assert!(report.verify.ok(), "{}", report.verify);
++        let mut pkg = PkgFile::open(&report.path).unwrap();
++        let head = pkg.read_at(0, fih::HEADER_LEN).unwrap();
++        let at = fih::parse(&head).unwrap().cnt_offset;
++        let container = cnt::read(&mut pkg, at).unwrap();
++        let naps = outer_file(&report.path, "naps_pkg_layout.dat");
++        let image = outer_file(&report.path, "pfs_image.dat");
++        let mut mount = Vec::new();
++        for b in ps5upload_fpkg::kraken_image::describe(&naps).unwrap() {
++            mount.resize(b.logical as usize, 0);
++            mount.extend(ps5upload_fpkg::kraken_image::decode_described(&image, &b).unwrap());
++        }
++        let mut back = ps5upload_fpkg::pkg_source::open(&report.path, DEFAULT_PASSCODE).unwrap();
++        for (i, (path, _)) in images.iter().enumerate() {
++            let read = source::SourceTree::read(&mut back, path).unwrap();
++            assert_eq!(read, noise(i as u64 * 9_000, 5_000 + i), "{path}");
++        }
++        (container, mount)
++    };
++    let in_image = |mount: &[u8], path: &str| {
++        let name = path.rsplit('/').next().unwrap().as_bytes();
++        mount.windows(name.len()).any(|w| w == name)
++    };
++    let (plain, mount) = build("localized-plain-out");
++    assert_eq!(plain.bytes[0x78..0x7C], [0x02, 0x02, 0, 0]);
++    for (path, id) in images {
++        assert!(
++            plain.entry(id).is_none() && in_image(&mount, path),
++            "{path}"
++        );
++    }
++    // The tables that package has are a valid own layout of the same files.
++    for (id, name) in [
++        (cnt::ids::PLAYGO_CHUNK, "playgo-chunk.dat"),
++        (cnt::ids::PLAYGO_HASH_TABLE, "playgo-hash-table.dat"),
++        (cnt::ids::PLAYGO_FICM, "playgo-ficm.dat"),
++        (cnt::ids::PLAYGO_SCENARIO_JSON, "playgo-scenario.json"),
++    ] {
++        let data = plain.payload(plain.entry(id).unwrap());
++        std::fs::write(src.path().join("sce_sys").join(name), data).unwrap();
++    }
++    let (own, mount) = build("localized-own-out");
++    assert_eq!(own.bytes[0x78..0x7C], [0x0A, 0x02, 0, 0]);
++    for (path, id) in images {
++        assert!(own.entry(id).is_some() && !in_image(&mount, path), "{path}");
++    }
++}
++
+ /// A dump's own `ampr_emu.index` is left out of the package (ampr-emu-ng builds its own), while
+ /// the executable repair and the param.json rewrite still land.
+ #[test]

@@ -35,6 +35,10 @@ pub struct FihParams<'a> {
     pub inner_blocks: u32,
     /// Directories below uroot plus every file (`0x94`/`0x98`).
     pub content_inodes: u32,
+    /// `0x98` where it is not `0x94`'s value (see [`crate::plan::Plan::afids`]).
+    pub afids: u32,
+    /// `0xFC`.
+    pub empty_files: u32,
     /// The content version's 2-3-3 BCD word (`0x9C`).
     pub content_version: u32,
     /// App-payload file count (`0xF0`).
@@ -67,13 +71,14 @@ pub fn write(p: &FihParams) -> Vec<u8> {
     h[0x68..0x70].copy_from_slice(&0x0000_8000_0000_0000u64.to_le_bytes());
     h[0x90..0x94].copy_from_slice(&p.inner_blocks.to_le_bytes());
     h[0x94..0x98].copy_from_slice(&p.content_inodes.to_le_bytes());
-    h[0x98..0x9C].copy_from_slice(&p.content_inodes.to_le_bytes());
+    h[0x98..0x9C].copy_from_slice(&p.afids.to_le_bytes());
     h[0x9C..0xA0].copy_from_slice(&p.content_version.to_le_bytes());
     h[0xA0..0xA8].copy_from_slice(&p.inner_size.to_le_bytes());
     h[0xA8..0xB0].copy_from_slice(&(p.naps.len() as u64).to_le_bytes());
     h[0xB0..0xD0].copy_from_slice(&sha3(p.naps));
     h[0xF0..0xF4].copy_from_slice(&p.app_file_count.to_le_bytes());
     h[0xF8..0xFC].copy_from_slice(&p.flt_count.to_le_bytes());
+    h[0xFC..0x100].copy_from_slice(&p.empty_files.to_le_bytes());
     h
 }
 
@@ -94,6 +99,8 @@ mod tests {
             meta_base: 0x30000,
             inner_blocks: 4,
             content_inodes: 3,
+            afids: 3,
+            empty_files: 0,
             content_version: 0x0100_1000,
             app_file_count: 1,
             flt_count: 1,

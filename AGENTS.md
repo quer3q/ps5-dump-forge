@@ -1593,8 +1593,15 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `titlechunks.json` name + 1, at most 255 and no more than the image's 64 KiB units, as equal slices; a
   `warning:` line when the package gets fewer than the game uses; every chunk initial in the scenario. No 100-chunk
   floor and no 1 MiB placeholder files (upstream's #1122; `BuildRequest::production` sets `playgo_placeholders`
-  off). A game asking PlayGo about a chunk id the package lacks waits forever. ponytail: files aren't put back in
-  their original chunks (fix15's hash-table remap), the source's chunk labels aren't carried.
+  off). A game asking PlayGo about a chunk id the package lacks waits forever. A dump whose `sce_sys` holds valid
+  `playgo-chunk.dat` + `-hash-table.dat` + `-ficm.dat` (patch 0037, issue #103) is packaged as fix15's Publishing Tools
+  2.79 does: its chunks, labels, language masks, scenarios and file map kept, files laid out chunk by chunk, modules
+  stored raw, no container entry (`param.json`, trophies, npbind, localized icons) also in the image, Publishing
+  Tools' container, digests and install records (`naps_meta_18` with each block's chunk); its verifier opens the
+  package. Else the build is as above, byte for byte, with one `PlayGo:` log line when a table is there but isn't
+  used. A chunk with no data stays empty (no mchunk). `right.sprx` stays the dump's (fix15 adds Sony's). ponytail:
+  non-ASCII paths may miss the map, Kraken builds only, 640 MiB of memory at 40 GB of game (over the 512 MiB budget:
+  build on a computer), not yet seen on a console.
   Vendor patch 0029 (issue #105): each empty file opens a layout record too, so a compressed image also starts
   a fresh ublock after 24 files of any size (non-empty files: 16); not yet seen on a console.
   A source without `eboot.bin` is built, not refused (vendor patch 0019; its content class: above).

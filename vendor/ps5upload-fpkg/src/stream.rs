@@ -18,12 +18,12 @@ use crate::crypto::{crc32c, derive_ekpfs, derive_xts_keys, sha3, Hasher};
 use crate::fih_write::{self, FihParams};
 use crate::inner::{BlockSource, RangeRead};
 use crate::naps;
-use crate::outer_write::{self, layout};
+use crate::outer_write;
 use crate::pfsimage;
 use crate::plan::Plan;
 use crate::si_write;
 use crate::xts::{Xts, SIGNED_SECTOR_FLAG};
-use crate::{Result, BLOCK};
+use crate::{format_err, Result, BLOCK};
 
 /// What a streaming build needs beyond the plan.
 pub struct StreamRequest<'a> {
@@ -44,6 +44,8 @@ pub struct StreamRequest<'a> {
     pub extras: &'a [cnt_write::ExtraEntry],
     /// PlayGo chunks; see [`crate::playgo`].
     pub playgo_chunks: u16,
+    /// The game's own PlayGo layout: its tables, install records and SI members (Kraken only).
+    pub playgo_own: Option<&'a crate::playgo::OwnLayout>,
     /// Compress the inner image with Kraken (see [`crate::kraken_image`]), spooling it where
     /// this says. `None` stores it uncompressed.
     pub kraken_spool: Option<KrakenSpool>,
@@ -251,12 +253,12 @@ pub fn write_package(
     cancel: &AtomicBool,
 ) -> Result<StreamedPackage> {
     let plan = request.plan;
-    let mut source = BlockSource::new_with(
-        plan,
-        request.passcode,
-        image_time(request.image_mode, request.time),
-        request.metadata_codec,
-    )?;
+    // Publishing Tools 2.79 writes the build time into a plaintext image too.
+    let time = match request.playgo_own {
+        Some(_) => request.time,
+        None => image_time(request.image_mode, request.time),
+    };
+    let mut source = BlockSource::new_with(plan, request.passcode, time, request.metadata_codec)?;
     // The image the outer PFS stores is the stored one, so its block count is what the outer
     // metadata, the header's `0x90` and the descriptor's image length all follow. The mount the
     // install metadata describes is the larger logical one.
@@ -332,12 +334,18 @@ pub fn write_package(
                     crate::kraken_image::layout_spliced(image, &d.fidx, d.splice.as_ref())?
                 }
                 _ => {
-                    let starts: Vec<u64> = plan
-                        .afid_order
+                    // The empty files a plan numbers last have no boundary of their own.
+                    let named = plan.afid_order.len() - plan.empty_files as usize;
+                    let starts: Vec<u64> = plan.afid_order[..named]
                         .iter()
                         .map(|&fi| plan.files[fi].logical_offset)
                         .collect();
-                    crate::kraken_image::layout(image, &starts)?
+                    let mut naps = crate::kraken_image::layout(image, &starts)?;
+                    // Publishing Tools 2.79 ends its descriptor with eight more zero bytes.
+                    if request.playgo_own.is_some() {
+                        naps.resize(naps.len() + 8, 0);
+                    }
+                    naps
                 }
             };
             (image.image_len / BLOCK, naps)
@@ -370,7 +378,11 @@ pub fn write_package(
     };
     let spool_at = request.kraken_spool.as_ref().map_or(0, spool_base);
     // The layout follows the descriptor's length, which fixes how many blocks it spans.
-    let lay = layout(inner_blocks, naps.len() as u64)?;
+    let lay = outer_write::layout_with(
+        inner_blocks,
+        naps.len() as u64,
+        request.playgo_own.is_some(),
+    )?;
     let outer_size = lay.ndblock * BLOCK;
     let cnt_offset = BLOCK + outer_size;
     if let Some(check) = request.size_check {
@@ -490,7 +502,7 @@ pub fn write_package(
         &naps,
         &digests[..inner_blocks as usize],
         request.seed,
-        image_time(request.image_mode, request.time),
+        time,
         kraken.as_ref().map(|_| inner_size),
     )? {
         if crate::workshop::checkpoint(cancel) {
@@ -524,10 +536,16 @@ pub fn write_package(
         game_digest,
         cnt_offset,
         naps: &naps,
-        inner_size,
+        // Publishing Tools 2.79 records the stored image's length here.
+        inner_size: match request.playgo_own {
+            Some(_) => inner_blocks * BLOCK,
+            None => inner_size,
+        },
         meta_base: plan.meta_base,
         inner_blocks: inner_blocks as u32,
         content_inodes: plan.content_inodes,
+        afids: plan.afids,
+        empty_files: plan.empty_files,
         content_version: request.content_version,
         app_file_count: plan.app_file_count,
         flt_count: u32::from(!plan.flt_apr.is_empty()) + 1,
@@ -546,7 +564,13 @@ pub fn write_package(
     let mount_files = match &kraken {
         Some(image) => {
             let mut extent = vec![(u64::MAX, 0u64); plan.afid_order.len()];
+            // A block stored for an earlier one (the own layout's shared blocks) extends nothing.
+            let mut top = 0u64;
             for b in &image.blocks {
+                if b.stored_at < top {
+                    continue;
+                }
+                top = b.stored_at + b.stored_len();
                 if let crate::kraken_image::Owner::File(afid) = b.owner {
                     let e = &mut extent[afid];
                     e.0 = e.0.min(b.stored_at);
@@ -573,12 +597,26 @@ pub fn write_package(
         }
         None => plan.mount_files(),
     };
-    let playgo = crate::playgo::build(
-        request.content_id,
-        &mount_files,
-        cnt_offset,
-        request.playgo_chunks,
-    )?;
+    let own = match (request.playgo_own, &kraken) {
+        (Some(own), Some(image)) => Some((own, image)),
+        (Some(_), None) => return format_err("PlayGo: the game's own layout needs a Kraken image"),
+        (None, _) => None,
+    };
+    let playgo = match own {
+        Some((own, _)) => {
+            // Afid order, as `mount_files` is with a Kraken image (the only own-layout case).
+            let chunk_of: Vec<u16> = (plan.afid_order.iter())
+                .map(|&fi| plan.files[fi].chunk)
+                .collect();
+            crate::playgo::build_own(request.content_id, &mount_files, &chunk_of, cnt_offset, own)?
+        }
+        None => crate::playgo::build(
+            request.content_id,
+            &mount_files,
+            cnt_offset,
+            request.playgo_chunks,
+        )?,
+    };
     let delta_extras;
     let extras = match request.delta {
         Some((base, _)) => {
@@ -616,6 +654,7 @@ pub fn write_package(
         },
         inner_size,
         origin: request.delta.map(|(base, _)| base.origin),
+        own_layout: own.is_some(),
     })?;
     out.seek(SeekFrom::Start(cnt_offset))?;
     out.write_all(&cnt.bytes)?;
@@ -633,8 +672,21 @@ pub fn write_package(
         blocks: block_digests,
         files: file_digests,
     };
-    let meta_18 = match &kraken {
-        Some(image) => si_write::naps_meta_18_blocks(
+    let meta_300 = match own {
+        Some((_, image)) => {
+            si_write::naps_meta_300_records(&si_write::kraken_pg_records(image, plan))
+        }
+        None => si_write::naps_meta_300(inner_size),
+    };
+    let meta_18 = own.and_then(|(_, image)| {
+        // The stored blocks' CRCs follow the header block's.
+        let crcs = &crc_table[4..][..digests_18.blocks.len() * 4];
+        let blocks = &digests_18.blocks;
+        si_write::naps_meta_18_own(image, plan, &files, blocks, crcs, &meta_300)
+    });
+    let meta_18 = match (&kraken, meta_18) {
+        (_, Some(own)) => own,
+        (Some(image), None) => si_write::naps_meta_18_blocks(
             image.image_len,
             inner_size,
             &digests_18,
@@ -643,8 +695,9 @@ pub fn write_package(
             &si_write::kraken_blocks(image),
             plan.meta_base,
             &game_digest,
+            &meta_300,
         )?,
-        None => si_write::naps_meta_18(
+        (None, None) => si_write::naps_meta_18(
             inner_size,
             &digests_18,
             source.metadata_region(),
@@ -652,34 +705,36 @@ pub fn write_package(
             plan.data_end,
             plan.meta_base,
             &game_digest,
+            &meta_300,
         )?,
     };
-    let meta_300 = si_write::naps_meta_300(inner_size);
-    let manifest = pfsimage::build(&pfsimage::ManifestParams {
-        facts: &cnt.facts,
-        content_id: request.content_id,
-        content_type: cnt_write::content_class(&request.param_json, plan.has_eboot()).0,
-        param_json: &request.param_json,
-        content_version: request.content_version,
-        cnt_offset,
-        si_offset: cnt_offset + cnt.facts.container_size,
-        outer_size,
-        inner_size,
-        seed: request.seed,
-        game_digest,
-        icv: outer_write::superblock_icv(&superblock),
-        playgo: &playgo,
-        outer: &lay,
-        naps_len: naps.len() as u64,
-        plan,
+    // Publishing Tools' 8 members for the own layout: no pfsimage.xml, the scenario added.
+    let manifest = own.is_none().then(|| {
+        pfsimage::build(&pfsimage::ManifestParams {
+            facts: &cnt.facts,
+            content_id: request.content_id,
+            content_type: cnt_write::content_class(&request.param_json, plan.has_eboot()).0,
+            param_json: &request.param_json,
+            content_version: request.content_version,
+            cnt_offset,
+            si_offset: cnt_offset + cnt.facts.container_size,
+            outer_size,
+            inner_size,
+            seed: request.seed,
+            game_digest,
+            icv: outer_write::superblock_icv(&superblock),
+            playgo: &playgo,
+            outer: &lay,
+            naps_len: naps.len() as u64,
+            plan,
+        })
     });
-    let members = vec![
+    let mut members = vec![
         ("common/etc/naps_meta_18.dat".to_string(), meta_18),
         ("common/etc/naps_meta_300.dat".to_string(), meta_300.clone()),
         ("common/etc/naps_meta_301.dat".to_string(), meta_300.clone()),
         ("common/etc/naps_meta_302.dat".to_string(), meta_300.clone()),
         ("common/etc/naps_meta_308.dat".to_string(), meta_300),
-        ("common/etc/pfsimage.xml".to_string(), manifest),
         (
             "common/etc/playgo-chunk.dat".to_string(),
             playgo.chunk_dat.clone(),
@@ -689,6 +744,14 @@ pub fn write_package(
             crc_table,
         ),
     ];
+    match manifest {
+        Some(manifest) => members.insert(5, ("common/etc/pfsimage.xml".to_string(), manifest)),
+        None => members.extend(
+            (request.extras.iter())
+                .find(|e| e.id == crate::cnt::ids::PLAYGO_SCENARIO_JSON)
+                .map(|e| si_write::scenario_member(request.content_id, &e.data)),
+        ),
+    }
     let si = si_write::zip(&members, request.time);
     out.seek(SeekFrom::Start(cnt_offset + cnt.bytes.len() as u64))?;
     out.write_all(&si)?;
@@ -710,8 +773,8 @@ pub fn write_package(
     })
 }
 
-/// The timestamps a build writes into both images. Publishing Tools' plaintext packages (the
-/// sdk-fpkg279 kit's output, Spider-Man 2) leave every one zero — outer and inner superblocks,
+/// The timestamps a build without the game's own PlayGo layout writes into both images. Some
+/// plaintext packages (Spider-Man 2) leave every one zero — outer and inner superblocks,
 /// dinodes and inodes — while its encrypted ones carry the build time. A plaintext build does
 /// the same.
 pub(crate) fn image_time(mode: crate::ImageMode, time: (i64, u32)) -> (i64, u32) {
@@ -801,6 +864,7 @@ mod tests {
             plan.data_end,
             plan.meta_base,
             &game,
+            &crate::si_write::naps_meta_300(plan.ndblock * BLOCK),
         )
         .unwrap();
         let from_stream = crate::si_write::naps_meta_18(
@@ -814,6 +878,7 @@ mod tests {
             plan.data_end,
             plan.meta_base,
             &game,
+            &crate::si_write::naps_meta_300(plan.ndblock * BLOCK),
         )
         .unwrap();
         assert_eq!(from_stream.len(), from_image.len());

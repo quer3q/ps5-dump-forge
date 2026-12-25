@@ -10,11 +10,14 @@ use ps5upload_fpkg::{crypto::XtsKeys, keys, xts::Xts};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args().nth(1).expect("usage: naps_dump <blob>");
     let mut blob: Vec<u8> = std::fs::read(&path)?;
-    Xts::new(&XtsKeys {
-        tweak: keys::NAPS_META_18_TWEAK_KEY,
-        data: keys::NAPS_META_18_DATA_KEY,
-    })
-    .decrypt(keys::NAPS_META_18_TWEAK_SECTOR, &mut blob);
+    // Publishing Tools 2.79 leaves it in the clear.
+    if !blob.starts_with(b"rdhp") {
+        Xts::new(&XtsKeys {
+            tweak: keys::NAPS_META_18_TWEAK_KEY,
+            data: keys::NAPS_META_18_DATA_KEY,
+        })
+        .decrypt(keys::NAPS_META_18_TWEAK_SECTOR, &mut blob);
+    }
     println!("{path}: naps_meta_18 {} bytes (decrypted)", blob.len());
 
     let mut at = 0usize;

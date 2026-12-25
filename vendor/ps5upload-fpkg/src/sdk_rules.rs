@@ -450,6 +450,35 @@ pub fn size_class_rewrite(
     )))
 }
 
+/// `param.json` as Publishing Tools 2.79 writes it into a package: keys sorted, two spaces, CRLF;
+/// `pubtools` its own stamp (`time` in UTC, the loudness of `snd0.at9` when there is one), the
+/// service ids blank, `versionFileUri` padded to 255. The loudness is the source's: measuring it
+/// needs an ATRAC9 decoder.
+pub fn pubtools_param(param_json: &[u8], time: i64, snd0: bool) -> Option<Vec<u8>> {
+    use serde_json::json;
+    let mut v = source::parse_param_json(param_json)?;
+    let root = v.as_object_mut()?;
+    let (y, m, d) = crate::si_write::civil_from_days(time.div_euclid(86_400));
+    let s = time.rem_euclid(86_400);
+    let (h, min, s) = (s / 3600, s / 60 % 60, s % 60);
+    let mut stamp = json!({
+        "creationDate": format!("{y:04}-{m:02}-{d:02} {h:02}:{min:02}:{s:02}"),
+        "toolVersion": "2.79",
+    });
+    let loudness = root.get("pubtools").and_then(|p| p.get("loudnessSnd0"));
+    if let Some(l) = loudness.filter(|_| snd0) {
+        stamp["loudnessSnd0"] = l.clone();
+    }
+    root.insert("pubtools".into(), stamp);
+    let blank = json!({ "serviceIdForSharing": vec![" ".repeat(19); 7] });
+    root.insert("addcont".into(), blank);
+    let uri = root.get("versionFileUri").and_then(|u| u.as_str());
+    let uri = format!("{:<255}", uri.unwrap_or(""));
+    root.insert("versionFileUri".into(), uri.into());
+    let text = serde_json::to_string_pretty(&v).ok()? + "\n";
+    Some(text.replace('\n', "\r\n").into_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -611,5 +640,23 @@ mod tests {
         // Not a native game: left alone.
         let app = b"{\"applicationCategoryType\": 65536}";
         assert!(size_class_rewrite(app, 1 << 30, 1).unwrap().is_none());
+    }
+
+    /// A param.json as Publishing Tools 2.79 packages it.
+    #[test]
+    fn the_packaged_param_json_is_publishing_tools() {
+        let src = br#"{"titleId":"PPSA01234","pubtools":{"submission":true,"toolVersion":"1.0",
+            "loudnessSnd0":"-23.99"},"addcont":{"zz":1},"versionFileUri":"https://x/y"}"#;
+        let text = |snd0| String::from_utf8(pubtools_param(src, 1_700_000_000, snd0).unwrap());
+        let (blank, pad) = (" ".repeat(19), " ".repeat(244));
+        let ids = vec![format!("      \"{blank}\""); 7].join(",\r\n");
+        let want = format!(
+            "{{\r\n  \"addcont\": {{\r\n    \"serviceIdForSharing\": [\r\n{ids}\r\n    ]\r\n  }},\r\n  \
+             \"pubtools\": {{\r\n    \"creationDate\": \"2023-11-14 22:13:20\",\r\n    \
+             \"loudnessSnd0\": \"-23.99\",\r\n    \"toolVersion\": \"2.79\"\r\n  }},\r\n  \
+             \"titleId\": \"PPSA01234\",\r\n  \"versionFileUri\": \"https://x/y{pad}\"\r\n}}\r\n"
+        );
+        assert_eq!(text(true).unwrap(), want);
+        assert!(!text(false).unwrap().contains("loudness"));
     }
 }
