@@ -24,6 +24,7 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
                          [--level 0..9] [--lz4-unpack | --lz4-pack]
                          [--lz4-level 0|3..12] [--keep-ampr-emu]
                          [--patch-base <base.pkg> [--patch-rebuild]] [--strip-dlc-emu]
+                         [--whole-game]
                          [--entitlement-key <32 hex>]
        ps5-dump-forge convert <game> --to pkg --dlc <content id>... [-o <folder>]
        ps5-dump-forge convert <source> --to folder|exfat|ffpkg|ffpfs|ffpfsc --zstd-pack
@@ -78,6 +79,10 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
   --patch-rebuild
             with that update: its target is a plain full rebuild (the base's image layout
             not kept), for comparing on a console
+  --whole-game
+            a PS4 folder or image marked as an update (param.sfo CATEGORY gp) is the whole
+            game with its update installed: converted as that game (an update on its own is
+            much smaller)
   --restore-metadata
             with convert: the output gets Sony's metadata for this version where the game's
             differs (needs the internet); the source is not changed. When that fails, a warning
@@ -235,6 +240,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
     let mut dlc = Vec::new();
     let mut patch_base = None;
     let mut patch_rebuild = false;
+    let mut whole_game = false;
     let mut strip_dlc_emu = false;
     let mut entitlement_key = None;
     let mut password_stdin = false;
@@ -252,6 +258,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
             "--strip-dlc-emu" => strip_dlc_emu = true,
             "--entitlement-key" => entitlement_key = Some(text(value("--entitlement-key")?)?),
             "--patch-rebuild" => patch_rebuild = true,
+            "--whole-game" => whole_game = true,
             "--patch-base" => patch_base = Some(PathBuf::from(value("--patch-base")?)),
             "--to" => to = Some(parse_format(&text(value("--to")?)?)?),
             "--inner" => inner = Some(parse_format(&text(value("--inner")?)?)?),
@@ -415,6 +422,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                     leave_out: Vec::new(),
                     patch_base,
                     patch_rebuild,
+                    whole_game,
                     strip_dlc_emu,
                     entitlement_key,
                 },
@@ -591,6 +599,7 @@ fn base_request(source: PathBuf, format: Format) -> ConvertRequest {
         leave_out: Vec::new(),
         patch_base: None,
         patch_rebuild: false,
+        whole_game: false,
         strip_dlc_emu: false,
         entitlement_key: None,
     }

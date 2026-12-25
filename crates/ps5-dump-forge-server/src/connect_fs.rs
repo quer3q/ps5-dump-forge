@@ -103,15 +103,125 @@ fn describe(m: &fs::Metadata) -> Option<FsStat> {
     })
 }
 
+/// A drive letter's root folder (tests: a temp folder).
+pub(crate) type DriveRoot = Arc<dyn Fn(char) -> PathBuf + Send + Sync>;
+
 /// The share root (canonical), and on the PS5 within it only `/data` and the drives plugged in.
+/// On Windows every drive instead: `""` lists them and every path names its own (`D:/x`).
 pub struct Share {
     pub root: PathBuf,
     reach: Option<crate::paths::Roots>,
+    drives: Option<Drives>,
+}
+
+struct Drives {
+    root: DriveRoot,
+    /// One probe at a time; a letter still in `stalled` is not probed again.
+    probe: Mutex<()>,
+    stalled: Arc<Mutex<HashSet<char>>>,
+}
+
+/// How long a listing waits for the drives to open.
+const DRIVES_WAIT: Duration = Duration::from_millis(1500);
+
+/// Opens of an empty drive fail at once instead of asking for a disk (`SEM_FAILCRITICALERRORS`).
+#[cfg(windows)]
+fn quiet_drive_errors() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetThreadErrorMode(new_mode: u32, old_mode: *mut u32) -> i32;
+    }
+    let mut old = 0;
+    // SAFETY: plain Win32 call; `old` is a valid out pointer.
+    unsafe { SetThreadErrorMode(0x0001, &mut old) };
+}
+
+impl Drives {
+    /// The drive's canonical root (a mapped network drive's is a UNC path).
+    fn real(&self, letter: char) -> io::Result<PathBuf> {
+        #[cfg(windows)]
+        quiet_drive_errors();
+        dunce::canonicalize((self.root)(letter))
+    }
+
+    /// The drives that open within `DRIVES_WAIT`, with their canonical roots.
+    fn open(&self) -> Vec<(char, PathBuf)> {
+        let _one = lock(&self.probe);
+        let (tx, rx) = std::sync::mpsc::channel();
+        for letter in 'A'..='Z' {
+            if !lock(&self.stalled).insert(letter) {
+                continue;
+            }
+            let (path, stalled, tx) = ((self.root)(letter), self.stalled.clone(), tx.clone());
+            std::thread::spawn(move || {
+                #[cfg(windows)]
+                quiet_drive_errors();
+                let real = fs::read_dir(&path).and_then(|_| dunce::canonicalize(&path));
+                lock(&stalled).remove(&letter);
+                let _ = tx.send(real.ok().map(|real| (letter, real)));
+            });
+        }
+        drop(tx);
+        let deadline = Instant::now() + DRIVES_WAIT;
+        let mut found = Vec::new();
+        while let Ok(drive) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            found.extend(drive);
+        }
+        found.sort();
+        found
+    }
 }
 
 impl Share {
     pub(crate) fn new(root: PathBuf, reach: Option<crate::paths::Roots>) -> Share {
-        Share { root, reach }
+        Share {
+            root,
+            reach,
+            drives: None,
+        }
+    }
+
+    pub(crate) fn with_drives(mut self, root: Option<DriveRoot>) -> Share {
+        self.drives = root.map(|root| Drives {
+            root,
+            probe: Mutex::default(),
+            stalled: Arc::default(),
+        });
+        self
+    }
+
+    /// `rel` split into its drive and the path on it; `None`: it names none.
+    fn drive<'a>(&self, rel: &'a str) -> Option<(&Drives, char, &'a str)> {
+        let drives = self.drives.as_ref()?;
+        let (first, rest) = rel.split_once('/').unwrap_or((rel, ""));
+        Some((drives, remote::drive_letter(first)?, rest))
+    }
+
+    /// `rel` as a local path, only spelled (not confined): for showing a peer's job.
+    pub(crate) fn spelled(&self, rel: &str) -> PathBuf {
+        let (mut p, rest) = match self.drive(rel) {
+            Some((drives, letter, rest)) => ((drives.root)(letter), rest),
+            None => (self.root.clone(), rel),
+        };
+        p.extend(rest.split('/').filter(|part| !part.is_empty()));
+        p
+    }
+
+    /// The local path `p` inside the share: its drive (Windows) and the path below that.
+    pub(crate) fn below(&self, p: &Path) -> Option<(Option<char>, PathBuf)> {
+        let under = |p: &Path, root: &Path| p.strip_prefix(root).ok().map(Path::to_path_buf);
+        let spelled = |p: &Path| match &self.drives {
+            None => Some((None, under(p, &self.root)?)),
+            Some(d) => ('A'..='Z').find_map(|l| Some((Some(l), under(p, &(d.root)(l))?))),
+        };
+        spelled(p).or_else(|| {
+            let real = crate::connect_jobs::resolved(p)?;
+            spelled(&real).or_else(|| {
+                // A mapped network drive's folder, spelled as the UNC path the pickers give.
+                let open = self.drives.as_ref()?.open();
+                (open.iter()).find_map(|(l, root)| Some((Some(*l), under(&real, root)?)))
+            })
+        })
     }
 
     fn above(&self, dir: &Path) -> Option<Vec<std::ffi::OsString>> {
@@ -124,13 +234,39 @@ impl Share {
 /// comes through here. ponytail: a path check, no openat walk: a folder swapped for a link
 /// between this check and the use is not caught.
 fn locate(root: Option<&Share>, rel: &str) -> Result<PathBuf, String> {
+    if root.is_some_and(|s| {
+        s.drives.is_some() && (rel.is_empty() || s.drive(rel).is_some_and(|d| d.2.is_empty()))
+    }) {
+        return Err(format!(
+            "{rel:?} is a drive or the list of them: only what is inside a drive is changed or read"
+        ));
+    }
     locate_as(root, rel, false)
 }
 
 /// [`locate`]; `browse` (stat, list) also lets through a folder above the PS5's roots.
 fn locate_as(share: Option<&Share>, rel: &str, browse: bool) -> Result<PathBuf, String> {
     let share = share.ok_or("this device shares no folder")?;
-    let root = share.root.as_path();
+    // Windows: `:` names a data stream, and a name of dots and spaces is dropped, leaving its folder.
+    let odd =
+        |n: &str| n.contains(':') || (!n.is_empty() && n.trim_end_matches(['.', ' ']).is_empty());
+    let (root, rel) = match share.drive(rel) {
+        Some((drives, letter, rest)) => {
+            let root = drives.real(letter);
+            (root.map_err(|e| io_text(Path::new(rel), &e))?, rest)
+        }
+        // The home drive's paths had no drive once: a second name for a file would pass the in-use checks.
+        None if share.drives.is_some() && !rel.is_empty() => {
+            return Err(format!(
+                "{rel:?} names no drive (C:/...): open it from the list of drives"
+            ));
+        }
+        None => (share.root.clone(), rel),
+    };
+    if share.drives.is_some() && rel.split('/').any(odd) {
+        return Err(format!("bad path {rel:?}"));
+    }
+    let root = root.as_path();
     let p = if rel.is_empty() {
         root.to_path_buf()
     } else {
@@ -195,6 +331,22 @@ pub fn local_file(root: Option<&Share>, rel: &str) -> Result<PathBuf, String> {
 
 /// A folder's entries by name; special files and non-UTF-8 names marked, never left out.
 pub fn list(root: Option<&Share>, rel: &str) -> Result<Vec<FsEntry>, String> {
+    if let Some(drives) = root.and_then(|s| s.drives.as_ref())
+        && rel.is_empty()
+    {
+        let entry = |(letter, _)| FsEntry {
+            name: format!("{letter}:"),
+            stat: FsStat {
+                dir: true,
+                size: 0,
+                mtime_ns: None,
+                link: false,
+            },
+            special: false,
+            bad_name: false,
+        };
+        return Ok(drives.open().into_iter().map(entry).collect());
+    }
     let dir = locate_as(root, rel, true)?;
     if !lstat(&dir)?.1.dir {
         return Err(format!("{} is not a folder", dir.display()));
@@ -785,7 +937,7 @@ fn write_all_at(f: &fs::File, bytes: &[u8], at: u64) -> io::Result<()> {
 
 /// `{free}`: the bytes free on the filesystem of the folder `rel`.
 fn free(root: Option<&Share>, rel: &str) -> Result<Value, String> {
-    let p = locate(root, rel)?;
+    let p = locate_as(root, rel, false)?;
     // `statfs` follows the folder's own name: on the PS5 where it leads must be reachable too.
     if let Some(reach) = root.and_then(|s| s.reach.as_ref()) {
         let real = dunce::canonicalize(&p).map_err(|e| io_text(&p, &e))?;
@@ -3077,18 +3229,20 @@ mod tests {
 
     /// `b` paired with `a`, which shares `share`: a control session from b to a.
     fn paired(tag: &str, share: &Path) -> (Connect, Connect, Rpc, Handshake, [PathBuf; 2]) {
-        paired_within(tag, share, None)
+        paired_within(tag, share, None, None)
     }
 
-    /// [`paired`], `a` reaching only `reach` within its share (as the PS5 does).
+    /// [`paired`], `a` reaching only `reach` within its share (as the PS5 does), or sharing
+    /// `drives` too (as a Windows PC does).
     fn paired_within(
         tag: &str,
         share: &Path,
         reach: Option<crate::paths::Roots>,
+        drives: Option<DriveRoot>,
     ) -> (Connect, Connect, Rpc, Handshake, [PathBuf; 2]) {
         let dirs = [temp_dir(&format!("{tag}-a")), temp_dir(&format!("{tag}-b"))];
         let share = Some(share.to_path_buf());
-        let a = Connect::start_confined(&dirs[0], 0, share, reach).unwrap();
+        let a = Connect::start_confined(&dirs[0], 0, share, reach, drives).unwrap();
         let b = Connect::start_rooted(&dirs[1], 0, None).unwrap();
         let sa = a.state();
         let o =
@@ -3100,6 +3254,109 @@ mod tests {
 
     fn call(rpc: &mut Rpc, method: &str, path: &str) -> io::Result<Value> {
         rpc.call(method, serde_json::json!({ "path": path }))
+    }
+
+    /// A Windows PC's drives, temp folders here: listed, addressed, confined, never changed.
+    #[test]
+    fn a_windows_share_reaches_every_drive_and_stays_inside_it() {
+        let base = temp_dir("drives");
+        for d in ["C/Users", "D/Games", "outside"] {
+            fs::create_dir_all(base.join(d)).unwrap();
+        }
+        let base = dunce::canonicalize(&base).unwrap();
+        fs::write(base.join("C/Users/home.txt"), b"home").unwrap();
+        fs::write(base.join("D/Games/x.pkg"), b"package").unwrap();
+        fs::write(base.join("outside/secret"), b"no").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(base.join("outside"), base.join("D/out")).unwrap();
+        let at = base.clone();
+        let drives: DriveRoot = Arc::new(move |l| at.join(l.to_string()));
+        let share = Share::new(base.join("C"), None).with_drives(Some(drives.clone()));
+        let s = Some(&share);
+
+        let names: Vec<String> = (list(s, "").unwrap().into_iter()).map(|e| e.name).collect();
+        assert_eq!(names, ["C:", "D:"]);
+        for drive in ["", "D:"] {
+            assert!(stat(s, drive).unwrap().dir);
+            assert!(free(s, drive).unwrap()["free"].as_u64().is_some());
+            assert!(locate(s, drive).is_err(), "{drive}");
+        }
+        assert_eq!(list(s, "D:/Games").unwrap()[0].name, "x.pkg");
+        let pkg = base.join("D").join("Games").join("x.pkg");
+        assert_eq!(locate(s, "D:/Games/x.pkg").unwrap(), pkg);
+        let home = base.join("C").join("Users").join("home.txt");
+        assert_eq!(locate(s, "C:/Users/home.txt").unwrap(), home);
+        for bad in [
+            "Z:/x",
+            "Users/home.txt",
+            "d:/Games",
+            "Z:",
+            "D:foo",
+            "D:/../outside/secret",
+            "D:/Games/D:",
+            "D:/D:/Games",
+            "Games/D:/x",
+            "D:/Games/x.pkg:stream",
+            "C:/Users/home.txt:stream",
+            "D:/...",
+            "D:/.. ",
+            "D:\\Games",
+            "D://Games",
+        ] {
+            assert!(locate_as(s, bad, true).is_err(), "{bad}");
+        }
+        #[cfg(unix)]
+        assert!(locate_as(s, "D:/out/secret", true).is_err());
+
+        // A local path names its drive, the home one too, and comes back the same.
+        let relative = |p: &Path| crate::connect_jobs::relative(&share, p.to_str().unwrap());
+        assert_eq!(relative(&pkg).unwrap(), "D:/Games/x.pkg");
+        assert_eq!(relative(&home).unwrap(), "C:/Users/home.txt");
+        assert_eq!(share.spelled("D:/Games/x.pkg"), pkg);
+        assert_eq!(relative(&base.join("outside/secret")), None);
+        // A drive whose root resolves elsewhere (a mapped one's UNC path), by that path.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(base.join("outside"), base.join("N")).unwrap();
+            let net = relative(&base.join("outside/secret"));
+            assert_eq!(net.unwrap(), "N:/secret");
+            assert_eq!(locate(s, "N:/secret").unwrap(), base.join("outside/secret"));
+        }
+
+        // Over the wire: a drive is never deleted, moved, renamed over, made, created or read.
+        let (a, b, mut rpc, _, dirs) = paired_within("drives", &base.join("C"), None, Some(drives));
+        let touched = Arc::new(AtomicUsize::new(0));
+        let (del, mov) = (touched.clone(), touched.clone());
+        a.set_delete_move(
+            Arc::new(move |_| {
+                del.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }),
+            Arc::new(move |_, _, _| {
+                mov.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }),
+        );
+        for drive in ["", "D:", "d:", "D:/"] {
+            for method in ["delete_path", "mkdir", "create", "read_open", "remove"] {
+                assert!(call(&mut rpc, method, drive).is_err(), "{method} {drive}");
+            }
+            for (from, to) in [(drive, "D:/new"), ("D:/Games", drive)] {
+                let body = serde_json::json!({ "from": from, "to": to });
+                assert!(rpc.call("move_path", body).is_err(), "{from} {to}");
+            }
+        }
+        assert_eq!(touched.load(Ordering::SeqCst), 0);
+        call(&mut rpc, "delete_path", "D:/Games").unwrap();
+        assert_eq!(touched.load(Ordering::SeqCst), 1);
+        call(&mut rpc, "read_open", "D:/Games/x.pkg").unwrap();
+        drop(rpc);
+        for c in [a, b] {
+            c.shutdown();
+        }
+        for d in dirs.iter().chain([&base]) {
+            fs::remove_dir_all(d).unwrap();
+        }
     }
 
     /// Waits until the serving side has released `peer`'s speed lanes: a cancelled `speed_down`
@@ -3265,7 +3522,7 @@ mod tests {
             (share.join("mnt/usb1"), true),
         ];
         let reach = crate::paths::Roots::fake(&roots, crate::paths::fake_statfs);
-        let (a, b, mut rpc, _hs, dirs) = paired_within("reach", &share, Some(reach));
+        let (a, b, mut rpc, _hs, dirs) = paired_within("reach", &share, Some(reach), None);
         let names = |rpc: &mut Rpc, path: &str| -> Vec<FsEntry> {
             let v = call(rpc, "fs_list", path).unwrap();
             serde_json::from_value(v["entries"].clone()).unwrap()

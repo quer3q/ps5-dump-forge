@@ -8,11 +8,12 @@ import { Bookmarks, BookmarkToggle } from "./bookmarks";
 import {
   ARCHIVE_EXTENSIONS,
   ChooseMenu,
-  dirname,
+  dirname as localDirname,
   Dots,
   FreeSpace,
   IMAGE_EXTENSIONS,
   isMac,
+  isPeer,
   isWithin,
   joinPath,
   notifyDeleted,
@@ -23,7 +24,7 @@ import { confirmDelete, type DeletedFile } from "./delete";
 import { DeviceTabs, tabPanelProps, type DeviceTab } from "./DeviceTabs";
 import { queueInstall } from "./installQueue";
 import type { Action } from "./jobs";
-import { readable } from "./peers";
+import { listsDrives, readable } from "./peers";
 import { confirmReplace } from "./replace";
 import { MAX_ROWS, NameInput } from "./Edit";
 import { FILES_TABS, LOCAL, useFilesDevices, useRowDrag, type FilesDevice } from "./FilesTabs";
@@ -41,6 +42,8 @@ interface Crumb {
 const isNet = (p: string) => /^(smb|ftp|nfs|flink):\/\//i.test(p);
 /** Another device's paths always take `/` (a Windows app's `joinPath` takes `\`). */
 const join = (dir: string, name: string) => (isNet(dir) ? `${dir.replace(/\/+$/, "")}/${name}` : joinPath(dir, name));
+/** `localDirname` would keep the `/` after a Windows PC's `D:`. */
+const dirname = (path: string) => (isNet(path) ? path.replace(/\/[^/]*\/*$/, "") : localDirname(path));
 
 const extOf = (name: string) => {
   const i = name.lastIndexOf(".");
@@ -349,8 +352,8 @@ function Explorer(props: {
   // A load that succeeds clears the error, so one shown is always newer than the listing kept.
   const error = listError && listError.key === key ? listError.text : null;
   const listing = !error && listed && listed.key === key ? listed.listing : null;
-  // The PS5's browse roots, or an SMB/NFS root's shares or exports: nothing to change there.
-  const roots = here !== null && (here.path === null || (!!device?.fixedRoot && here.path === device.root));
+  // The PS5's browse roots, an SMB/NFS root's shares or exports, or a Windows PC's drives: nothing to change there.
+  const roots = here !== null && (here.path === null || (!!device && here.path === device.root && (device.fixedRoot || (isPeer(device.root) && !!listing && listsDrives(listing.entries)))));
   const query = filter.trim().toLowerCase();
   const all = listing?.entries ?? [];
   const entries = query ? all.filter((e) => e.name.toLowerCase().includes(query)) : all;

@@ -419,19 +419,25 @@ impl Connect {
             let roots = crate::PS5_ROOTS.map(PathBuf::from);
             crate::paths::Roots::new(crate::Platform::Ps5, &roots).0
         });
-        Connect::start_confined(dir, port, default_share_root(), reach)
+        // A Windows PC: every drive (issue #136).
+        let drives = cfg!(windows).then(|| -> crate::connect_fs::DriveRoot {
+            Arc::new(|letter| PathBuf::from(format!("{letter}:\\")))
+        });
+        Connect::start_confined(dir, port, default_share_root(), reach, drives)
     }
 
     pub fn start_rooted(dir: &Path, port: u16, share_root: Option<PathBuf>) -> io::Result<Connect> {
-        Connect::start_confined(dir, port, share_root, None)
+        Connect::start_confined(dir, port, share_root, None, None)
     }
 
-    /// `start_rooted` with the PS5's reach within the share root (`None`: all of it).
+    /// `start_rooted` with the PS5's reach within the share root (`None`: all of it) and a
+    /// Windows PC's drives.
     pub(crate) fn start_confined(
         dir: &Path,
         port: u16,
         share_root: Option<PathBuf>,
         reach: Option<crate::paths::Roots>,
+        drives: Option<crate::connect_fs::DriveRoot>,
     ) -> io::Result<Connect> {
         let identity = Identity::load_or_create(dir)?;
         let peers = Peers::load(dir)?;
@@ -471,7 +477,7 @@ impl Connect {
             next_conn: AtomicU64::new(0),
             stop: AtomicBool::new(false),
             share: (share_root.and_then(|r| dunce::canonicalize(r).ok()))
-                .map(|root| crate::connect_fs::Share::new(root, reach)),
+                .map(|root| crate::connect_fs::Share::new(root, reach).with_drives(drives)),
             lane_nonces: Mutex::default(),
             reads: Default::default(),
             writes: Default::default(),
@@ -815,7 +821,7 @@ impl Connect {
         *lock(&self.inner.install) = Some(install);
     }
 
-    /// Asks the paired PS5 to install the package at `path` (inside this share root, or
+    /// Asks the paired PS5 to install the package at `path` (inside this share, or
     /// `flink://<key_id>/<rel>` on that PS5: `install_here`); the PS5's job id.
     pub fn install(&self, key_id: &str, path: &Path) -> Result<JobId, String> {
         let there = (path.to_str()).and_then(|s| s.strip_prefix(&format!("flink://{key_id}/")));
@@ -831,9 +837,9 @@ impl Connect {
             };
             return (reply["job"].as_u64()).ok_or_else(|| "the device answered no job".to_string());
         }
-        let root = (self.inner.share_root()).ok_or("this device shares no files")?;
+        let share = (self.inner.share.as_ref()).ok_or("this device shares no files")?;
         let rel = (path.to_str())
-            .and_then(|s| crate::connect_jobs::relative(root, s))
+            .and_then(|s| crate::connect_jobs::relative(share, s))
             .filter(|r| !r.is_empty())
             .ok_or_else(|| format!("{}: not on this device's shared disk", path.display()))?;
         let reply = (self.call(key_id, "install", serde_json::json!({ "path": rel })))
@@ -1328,7 +1334,7 @@ impl Inner {
     /// going is skipped. `wait`: until every push ends.
     fn push_jobs(self: &Arc<Self>, wait: bool) {
         let paired = |k: &str| lock(&self.peers).get(k).is_some();
-        let root = self.share_root();
+        let root = self.share.as_ref();
         let pushes = self.jobs.due(&self.me.key_id, root, &paired);
         let mut threads = Vec::new();
         for push in pushes {
@@ -1495,10 +1501,10 @@ impl Inner {
             })),
             // The peer's jobs that use this device (`connect_jobs`); the ids to cancel.
             "jobs" => {
-                let (me, root) = (&self.me.key_id, self.share_root());
+                let me = &self.me.key_id;
                 self.jobs.received(&hs.peer.key_id, &r.body, me, root)
             }
-            // A package on the peer (`path` relative to its share root) installed here.
+            // A package on the peer (`path` relative to its share) installed here.
             "install" => {
                 let path = (r.body["path"].as_str()).ok_or("install needs a \"path\" string")?;
                 let hook = lock(&self.install).clone().ok_or(CANT_INSTALL)?;
@@ -1538,8 +1544,7 @@ fn plain_path(path: &str) -> Result<String, String> {
 
 // ---- The share root ----------------------------------------------------------------------------
 
-/// `/`, on Windows the root of the home folder's drive.
-/// ponytail: one drive on Windows; a root listing the drives would reach the others.
+/// `/`, on Windows the root of the home folder's drive (the drives are `Share`'s).
 pub fn default_share_root() -> Option<PathBuf> {
     if cfg!(windows) {
         let home = std::env::home_dir().filter(|h| h.is_absolute())?;

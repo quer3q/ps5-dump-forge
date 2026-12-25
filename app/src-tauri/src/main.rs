@@ -691,13 +691,23 @@ fn host_env(cmd: &mut std::process::Command) {
     cmd.env_remove("FORGE_HOST_VARS");
 }
 
-/// AppImage: WebKitGTK's DMA-BUF renderer off unless the user set it (blank windows), and on Wayland the host's libwayland-client preloaded by a re-exec (the bundled one can crash against the host's driver stack); `FORGE_HOST_VARS` marks the re-exec'd run.
+/// AppImage: WebKitGTK's DMA-BUF renderer off unless the user set it (blank windows), the bundled `fonts.conf` unless the user set one, and on Wayland the host's libwayland-client preloaded by a re-exec (the bundled one can crash against the host's driver stack); `FORGE_HOST_VARS` marks the re-exec'd run.
 #[cfg(target_os = "linux")]
 fn appimage_start() {
     use std::os::unix::process::CommandExt;
     use std::process::Command;
     let ours = ["WEBKIT_DISABLE_DMABUF_RENDERER", "LD_PRELOAD"];
-    if std::env::var_os("APPDIR").is_none() || std::env::var_os("FORGE_HOST_VARS").is_some() {
+    let Some(appdir) = std::env::var_os("APPDIR") else {
+        return;
+    };
+    // No COLRv1 emoji fonts (issue #133); `host_env` drops it for children, as any path under APPDIR.
+    // Before the return below: a self-update's relaunch keeps the mark but drops this path.
+    let fonts = Path::new(&appdir).join("usr/share/ps5-dump-forge/fonts.conf");
+    if std::env::var_os("FONTCONFIG_FILE").is_none() && fonts.is_file() {
+        // SAFETY: as below.
+        unsafe { std::env::set_var("FONTCONFIG_FILE", fonts) };
+    }
+    if std::env::var_os("FORGE_HOST_VARS").is_some() {
         return;
     }
     // SAFETY: the first thing main does, while the process has one thread.

@@ -15,6 +15,7 @@ import { useOutput } from "../target";
 import { backportStep } from "./backport";
 import { fromWorkbenchStep } from "./fromWorkbench";
 import { ps4UpdateStep } from "./ps4Update";
+import { asWholeGame, couldBeWhole, ps4WholeStep } from "./ps4Whole";
 import { optionsStep, type OptionsState } from "./options";
 import { packsStep, ResultSlot, type PacksState } from "./packs";
 import "./build.css";
@@ -23,7 +24,7 @@ import type { ToolId } from "../workbench/parts";
 import { useCheck, useHandoff, type Handoff } from "../workbench/store";
 
 /** In screen order: a step reads the facts of those before it. */
-const STEPS: AnyStep[] = [fromWorkbenchStep, ps4UpdateStep, packsStep, backportStep, optionsStep];
+const STEPS: AnyStep[] = [ps4WholeStep, fromWorkbenchStep, ps4UpdateStep, packsStep, backportStep, optionsStep];
 
 const KRAKEN_LEVEL: Record<KrakenLevel, number> = { stored: 0, fast: 1, balanced: 2, smallest: 3 };
 
@@ -230,6 +231,8 @@ export function Build(props: {
         isImage = opened.ins.kind !== "folder";
         setSourceIsImage(isImage);
         const base = baseCtx(path, isImage, opened.ins, sent?.source === path ? sent : null);
+        // The later steps read the request's choices off the source as the switch shows it.
+        if (r.whole_game) base.ins = asWholeGame(opened.ins);
         const next = { ...statesNow.current };
         for (const st of STEPS) if (st.fromRequest) next[st.id] = st.fromRequest(r, next[st.id], base);
         statesNow.current = next;
@@ -349,11 +352,13 @@ export function Build(props: {
 
   // Why Build can't start: each of the source's own, then each step's (the card lists none: all are here).
   const hard = ins ? ins.findings.filter((l) => classify(l).kind === "block") : [];
-  const blocks: string[] = ins?.patch
-    ? [t.patchBlocked]
+  // The source as the steps see it: a whole game behind an update's CATEGORY is no patch.
+  const seen = derived.ins;
+  const blocks: string[] = seen?.patch
+    ? [couldBeWhole(seen) ? bm.ps4WholeBlocked : t.patchBlocked]
     : [...hard.map((h) => t.blocked(h, 0)), ...active.flatMap((s) => s.findings?.(ctx, states[s.id]) ?? [])];
   // The source's other findings lead the summary: warnings in warn, news muted.
-  const sourceLines: SummaryLine[] = (ins?.patch ? [] : (ins?.findings ?? []))
+  const sourceLines: SummaryLine[] = (seen?.patch ? [] : (seen?.findings ?? []))
     .map((l) => ({ l, kind: classify(l).kind }))
     .filter((f) => f.kind !== "block")
     .map((f) => ({ text: f.l, tone: f.kind === "warn" ? "warn" : "muted" }));
@@ -386,8 +391,8 @@ export function Build(props: {
   const summary: SummaryLine[] = ins ? [...checkLines, ...sourceLines, ...summaryOf(active, ctx, states), ...lost] : [];
   // Its own job now, in Workbench: said where the DLC step was.
   // With the emulator left out the Summary says it instead.
-  const stripping = (states[optionsStep.id] as OptionsState).stripDlcEmu && !ins?.ps4_kind;
-  const dlcLine = fmt === "pkg" && !!ins && !ins.patch && ins.dlcs.some(buildable) && !stripping;
+  const stripping = (states[optionsStep.id] as OptionsState).stripDlcEmu && !seen?.ps4_kind;
+  const dlcLine = fmt === "pkg" && !!seen && !seen.patch && seen.dlcs.some(buildable) && !stripping;
 
   const { target } = out;
 
@@ -533,7 +538,7 @@ export function Build(props: {
           onPick={(path, isImage) => void pickSource(path, isImage)}
           busy={inspecting}
           error={insError}
-          ins={ins}
+          ins={seen}
           prefix="b"
           findings={false}
           onUnlock={() => source && void open(source, sourceIsImage, true, null)}
@@ -592,13 +597,13 @@ export function Build(props: {
                     </span>
                   </p>
                 ))}
-                {ins?.patch && source && (
+                {seen?.patch && source && (
                   <button type="button" className="small" onClick={() => props.openWorkbench("edit", source)}>
                     <Icon name="pencil" />
                     {t.openInEdit}
                   </button>
                 )}
-                {ins?.patch && source && (
+                {seen?.patch && source && (
                   <button type="button" className="small" onClick={() => props.openWorkbench("patch", source)}>
                     <Icon name="package" />
                     {wb.tools.patch.name}

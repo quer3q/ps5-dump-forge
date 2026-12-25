@@ -4,12 +4,12 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 
 import { api, errorText, prettyBytes, web, type DirEntry, type DirListing } from "./api";
-import { basename, Dots, joinPath, usePeerPath } from "./common";
+import { basename, Dots, isPeer, joinPath, usePeerPath } from "./common";
 import { Bookmarks, BookmarkToggle } from "./bookmarks";
 import { MAX_ROWS } from "./Edit";
 import { useMessages } from "./i18n";
 import { Icon, type IconName } from "./icons";
-import { readable } from "./peers";
+import { listsDrives, readable } from "./peers";
 import "./transfer.css";
 
 interface Crumb {
@@ -45,7 +45,7 @@ export function transferDropTarget(x: number, y: number): { pane: string; path: 
 }
 
 /** A device's pane. `root` null: this device. `onHere`: the folder things land in, null at a device root
- * that is no folder (the PS5's `/`, a NAS host's shares; an `ftp://` root is one). `dropAt`: ringed. */
+ * that is no folder (the PS5's `/`, a NAS host's shares, a Windows PC's drives; an `ftp://` root is one). `dropAt`: ringed. */
 export function TransferPane(props: {
   id: string;
   label: string;
@@ -116,8 +116,8 @@ export function TransferPane(props: {
   const error = listError && listError.key === key ? listError.text : null;
   const listing = !error && listed && listed.key === key ? listed.listing : null;
   const pending = !error && !listing;
-  // Not the server's roots, nor an SMB/NFS root listing shares or exports (a peer's or FTP server's root is a folder).
-  const atDeviceRoot = props.root !== null && listing !== null && listing.parent === null && !/^(ftp|flink):\/\//i.test(props.root);
+  // Not the server's roots, nor an SMB/NFS root listing shares or exports, nor a Windows PC's drives (any other peer's or FTP server's root is a folder).
+  const atDeviceRoot = props.root !== null && listing !== null && listing.parent === null && (!/^(ftp|flink):\/\//i.test(props.root) || (isPeer(props.root) && listsDrives(listing.entries)));
   const hereFolder = listing && listing.path !== null && !atDeviceRoot ? listing.path : null;
   const onHere = useRef(props.onHere);
   onHere.current = props.onHere;

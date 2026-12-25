@@ -1455,6 +1455,11 @@ const fr: Messages = {
     wbDeletes: (n: number) =>
       `« Supprimer la source » supprime aussi définitivement ${plural(n, { one: `le ${num(n)} fichier exclu`, other: `les ${num(n)} fichiers exclus` })} : aucune sortie ne les contient.`,
     wbLeftOut: (size: string) => `${size} de langues exclues`,
+    // ps4Whole.tsx
+    ps4WholeTitle: "Jeu extrait avec sa mise à jour",
+    ps4WholeSwitch: "C’est le jeu complet, avec sa mise à jour installée",
+    ps4WholeHint: "Activez ceci seulement si la source contient le jeu complet : une mise à jour seule est bien plus petite que le jeu.",
+    ps4WholeBlocked: "Création impossible : la source est marquée comme mise à jour PS4. Si c’est le jeu complet avec sa mise à jour installée, activez l’interrupteur ci-dessus ; sinon, ouvrez-la dans « Modifier » pour en extraire les fichiers.",
     // ps4Update.tsx
     ps4UpdateTitle: "Appliquer la mise à jour",
     ps4UpdateNone: "Pas de mise à jour : la compilation est le jeu tel quel.",

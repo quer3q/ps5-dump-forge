@@ -1462,6 +1462,11 @@ const pt: Messages = {
     wbDeletes: (n: number) =>
       `"Excluir a origem" também exclui de vez ${plural(n, { one: `o ${num(n)} arquivo deixado de fora`, other: `os ${num(n)} arquivos deixados de fora` })}: nenhuma saída os contém.`,
     wbLeftOut: (size: string) => `${size} de idiomas deixados de fora`,
+    // ps4Whole.tsx
+    ps4WholeTitle: "Jogo extraído com a atualização",
+    ps4WholeSwitch: "Este é o jogo completo, com a atualização instalada",
+    ps4WholeHint: "Ative somente se a origem tiver o jogo completo: uma atualização sozinha é muito menor que o jogo.",
+    ps4WholeBlocked: "Não é possível criar: está marcado como atualização de PS4. Se for o jogo completo com a atualização instalada, ative a chave acima; caso contrário, abra em “Editar” para extrair os arquivos.",
     // ps4Update.tsx
     ps4UpdateTitle: "Aplicar atualização",
     ps4UpdateNone: "Sem atualização: a compilação é o jogo como está.",

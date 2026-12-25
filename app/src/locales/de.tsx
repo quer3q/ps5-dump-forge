@@ -1446,6 +1446,11 @@ const de: Messages = {
     wbDeletes: (n: number) =>
       `„Quelle löschen“ löscht auch die ${plural(n, { one: `${num(n)} weggelassene Datei`, other: `${num(n)} weggelassenen Dateien` })} endgültig: Keine Ausgabe enthält sie.`,
     wbLeftOut: (size: string) => `${size} an Sprachen weggelassen`,
+    // ps4Whole.tsx
+    ps4WholeTitle: "Spiel mit Update gedumpt",
+    ps4WholeSwitch: "Das ist das ganze Spiel mit installiertem Update",
+    ps4WholeHint: "Nur einschalten, wenn die Quelle das ganze Spiel enthält: Ein Update allein ist viel kleiner als das Spiel.",
+    ps4WholeBlocked: "Kann nicht gebaut werden: Die Quelle ist als PS4-Update markiert. Ist es das ganze Spiel mit installiertem Update, schalte den Schalter oben ein; sonst öffne sie in „Bearbeiten“, um die Dateien zu extrahieren.",
     // ps4Update.tsx
     ps4UpdateTitle: "Update anwenden",
     ps4UpdateNone: "Kein Update: Der Build ist das Spiel, wie es ist.",

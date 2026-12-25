@@ -1398,6 +1398,11 @@ const ja: Messages = {
     wbSummary: (n: number, size: string, names: string) => `${num(n)} 個の言語（${size}）を除外：${names}`,
     wbDeletes: (n: number) => `「ソースを削除」は除外した ${num(n)} 個のファイルも完全に削除します。出力には含まれません。`,
     wbLeftOut: (size: string) => `除外した言語 ${size}`,
+    // ps4Whole.tsx
+    ps4WholeTitle: "アップデート込みでダンプしたゲーム",
+    ps4WholeSwitch: "これはアップデートを適用済みのゲーム全体です",
+    ps4WholeHint: "ソースにゲーム全体が入っている場合のみオンにしてください。アップデート単体はゲームよりずっと小さいサイズです。",
+    ps4WholeBlocked: "ビルドできません。PS4 のアップデートとして記録されています。アップデート適用済みのゲーム全体なら、上のスイッチをオンにしてください。そうでなければ「編集」で開いてファイルを抽出してください。",
     // ps4Update.tsx
     ps4UpdateTitle: "アップデートを適用",
     ps4UpdateNone: "アップデートなし: ビルドはゲームそのままです。",

@@ -69,6 +69,7 @@ fn request(source: &Path, format: Format, output: &Path) -> ConvertRequest {
         leave_out: Vec::new(),
         patch_base: None,
         patch_rebuild: false,
+        whole_game: false,
         strip_dlc_emu: false,
         entitlement_key: None,
     }

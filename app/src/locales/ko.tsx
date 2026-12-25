@@ -1394,6 +1394,11 @@ const ko: Messages = {
     wbSummary: (n: number, size: string, names: string) => `언어 ${num(n)}개(${size}) 제외: ${names}`,
     wbDeletes: (n: number) => `"소스 삭제"는 제외한 파일 ${num(n)}개도 완전히 삭제합니다. 출력에는 들어 있지 않습니다.`,
     wbLeftOut: (size: string) => `제외한 언어 ${size}`,
+    // ps4Whole.tsx
+    ps4WholeTitle: "업데이트와 함께 덤프한 게임",
+    ps4WholeSwitch: "업데이트가 설치된 전체 게임입니다",
+    ps4WholeHint: "소스에 전체 게임이 들어 있을 때만 켜세요. 업데이트만 있으면 게임보다 훨씬 작습니다.",
+    ps4WholeBlocked: "빌드할 수 없습니다: PS4 업데이트로 표시되어 있습니다. 업데이트가 설치된 전체 게임이라면 위의 스위치를 켜세요. 아니라면 ‘편집’에서 열어 파일을 추출하세요.",
     // ps4Update.tsx
     ps4UpdateTitle: "업데이트 적용",
     ps4UpdateNone: "업데이트 없음: 빌드는 게임 그대로입니다.",

@@ -1455,6 +1455,11 @@ const it: Messages = {
     wbDeletes: (n: number) =>
       `«Elimina la sorgente» elimina per sempre anche ${plural(n, { one: `il ${num(n)} file escluso`, other: `i ${num(n)} file esclusi` })}: nessun risultato li contiene.`,
     wbLeftOut: (size: string) => `${size} di lingue escluse`,
+    // ps4Whole.tsx
+    ps4WholeTitle: "Gioco estratto con l'aggiornamento",
+    ps4WholeSwitch: "È il gioco completo, con l'aggiornamento installato",
+    ps4WholeHint: "Attiva solo se la sorgente contiene il gioco completo: un aggiornamento da solo è molto più piccolo del gioco.",
+    ps4WholeBlocked: "Impossibile creare: è contrassegnato come aggiornamento PS4. Se è il gioco completo con l'aggiornamento installato, attiva l'interruttore qui sopra; altrimenti aprilo in “Modifica” per estrarne i file.",
     // ps4Update.tsx
     ps4UpdateTitle: "Applica aggiornamento",
     ps4UpdateNone: "Nessun aggiornamento: la build è il gioco così com'è.",

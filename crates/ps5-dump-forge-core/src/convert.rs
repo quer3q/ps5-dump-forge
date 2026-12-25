@@ -737,6 +737,15 @@ fn other_modes(req: &ConvertRequest) -> bool {
     job_modes(req) || req.recover_metadata.is_some() || req.check || req.compare.is_some()
 }
 
+/// Why `whole_game` can't go with this request; the source's CATEGORY is checked once it is open.
+fn whole_game_refusal(req: &ConvertRequest) -> Option<&'static str> {
+    let other = other_modes(req)
+        || req.patch_base.is_some()
+        || req.patch_rebuild
+        || Kind::of(&req.source).is_ok_and(|k| k == Kind::Pkg);
+    (req.whole_game && other).then_some(crate::ps4::WHOLE_GAME_ONLY)
+}
+
 /// Why `patch_base` can't go with this request (a conversion of a local LIH patch only; a
 /// folder over its base, `make_patch`, is `patch_build`'s).
 fn patch_base_refusal(req: &ConvertRequest, make_patch: bool) -> Option<&'static str> {
@@ -810,6 +819,7 @@ pub(crate) fn convert(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobRepo
         && Kind::of(&req.source).is_ok_and(|k| k == Kind::Folder)
         && !crate::ps4::is_update(&req.source);
     if let Some(why) = mode_refusal(req)
+        .or_else(|| whole_game_refusal(req))
         .or_else(|| crate::patch_build::refusal(req, make_patch))
         .or_else(|| patch_base_refusal(req, make_patch))
         .or_else(|| strip_dlc_refusal(req))
@@ -993,6 +1003,22 @@ pub(crate) fn build(
         (true, _) => None,
         (_, true) => Some(Ps4Kind::Game),
         _ => crate::ps4::kind(&req.source, source.as_mut()),
+    };
+    // The user's word that this "update" is the whole game: CATEGORY `gp` reads as `gd`.
+    let ps4 = if req.whole_game {
+        if ps4 != Some(Ps4Kind::Patch) {
+            return Err(preflight_failed(vec![
+                crate::ps4::WHOLE_GAME_NOT_UPDATE.to_string(),
+            ]));
+        }
+        source = Box::new(
+            ps5upload_fpkg::ps4_merge::Ps4WholeGame::new(source)
+                .map_err(|e| anyhow::anyhow!("{}: {e}", req.source.display()))?,
+        );
+        ctx.log("PS4: the whole game with its update installed (param.sfo CATEGORY gp made gd)");
+        Some(Ps4Kind::Game)
+    } else {
+        ps4
     };
     if let Some(k) = ps4
         && let Some(why) = crate::ps4::refusal(req, k)

@@ -306,6 +306,9 @@ pub struct ConvertRequest {
     /// image block layout not kept; for A/B on a console), same files and versions.
     #[serde(default)]
     pub patch_rebuild: bool,
+    /// A PS4 folder or image marked as an update (CATEGORY `gp`) is the whole game with it installed.
+    #[serde(default)]
+    pub whole_game: bool,
     /// For an FPKG of a game: leave out the DLC emulator (`dlc_emu.ini`, its `fakelib` modules and
     /// the folders of the DLC `dlc::package` packages).
     #[serde(default)]

@@ -21,10 +21,15 @@ use crate::{ConvertRequest, JobReport, VerifyMode, VerifySummary};
 
 pub(crate) const STAGES: [&str; 4] = crate::extract_paths::STAGES;
 
-/// The name `path` gets in the destination: its last component (of the path on its device).
+/// The name `path` gets in the destination: its last component (of the path on its device);
+/// none for a root or a Windows peer's drive.
 pub(crate) fn name_of(path: &Path) -> Option<String> {
     let inner = if is_remote(path) {
-        PathBuf::from(FlinkPath::parse(path).ok()?.path)
+        let at = FlinkPath::parse(path).ok()?;
+        if at.is_drive() {
+            return None;
+        }
+        PathBuf::from(at.path)
     } else {
         path.to_path_buf()
     };
@@ -599,6 +604,10 @@ mod tests {
             run(&request(std::slice::from_ref(&src), &src.join("x"))).unwrap_err(),
             "is inside",
         );
+        // A Windows peer's drive is a root, not an item.
+        let on = |p: &str| PathBuf::from(format!("flink://{}/{p}", "a".repeat(32)));
+        assert_eq!(super::name_of(&on("D:")), None);
+        assert_eq!(super::name_of(&on("D:/Games")).as_deref(), Some("Games"));
         // A missing folder inside the source is refused too, and not made.
         has(
             run(&request(

@@ -43,6 +43,15 @@ pub(crate) fn addressable(name: &str) -> bool {
     !matches!(name, "" | "." | "..") && !name.contains(['/', '\\'])
 }
 
+/// The letter of a name that is exactly a Windows drive as a share lists it (`D:`, never `d:`: one
+/// spelling per path, which the in-use checks compare).
+pub fn drive_letter(name: &str) -> Option<char> {
+    match name.as_bytes() {
+        [l, b':'] if l.is_ascii_uppercase() => Some(*l as char),
+        _ => None,
+    }
+}
+
 /// Another device's files; every call is one request and may block on the network.
 pub trait Remote: Send + Sync {
     fn stat(&self, path: &FlinkPath) -> io::Result<RemoteStat>;
@@ -352,6 +361,11 @@ impl FlinkPath {
         Some(up)
     }
 
+    /// Whether this is a Windows peer's drive (`flink://<key>/D:`): a root, as the share's own is.
+    pub(crate) fn is_drive(&self) -> bool {
+        self.scheme == Scheme::Flink && drive_letter(&self.path).is_some()
+    }
+
     pub fn join(&self, name: &str) -> Self {
         let mut down = self.clone();
         down.path = if self.path.is_empty() {
@@ -411,9 +425,9 @@ fn listing(remote: &dyn Remote, at: &FlinkPath) -> anyhow::Result<crate::Listing
     })
 }
 
-/// `at` as its parent lists it (so a link shows as one); the root by a stat.
+/// `at` as its parent lists it (so a link shows as one); a root or a drive by a stat.
 pub(crate) fn entry(remote: &dyn Remote, at: &FlinkPath) -> io::Result<RemoteEntry> {
-    let Some(up) = at.parent() else {
+    let Some(up) = at.parent().filter(|_| !at.is_drive()) else {
         let s = remote.stat(at)?;
         return Ok(RemoteEntry {
             name: String::new(),

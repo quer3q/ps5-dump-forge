@@ -1377,6 +1377,11 @@ const zh: Messages = {
     wbSummary: (n: number, size: string, names: string) => `排除 ${num(n)} 种语言（${size}）：${names}`,
     wbDeletes: (n: number) => `“删除源”也会永久删除被排除的 ${num(n)} 个文件：任何输出中都没有它们。`,
     wbLeftOut: (size: string) => `已排除语言 ${size}`,
+    // ps4Whole.tsx
+    ps4WholeTitle: "连同更新一起转储的游戏",
+    ps4WholeSwitch: "这是已安装更新的完整游戏",
+    ps4WholeHint: "仅当来源包含完整游戏时才打开:单独的更新远小于游戏本体。",
+    ps4WholeBlocked: "无法构建:它被标记为 PS4 更新。如果这是已安装更新的完整游戏,请打开上方的开关;否则请在“编辑”中打开它以提取其中的文件。",
     // ps4Update.tsx
     ps4UpdateTitle: "应用更新",
     ps4UpdateNone: "无更新:构建结果即游戏原样。",

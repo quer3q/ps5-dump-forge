@@ -75,6 +75,8 @@ appdir=$stage/squashfs-root
 # The app binary AppRun starts: the .desktop file's Exec (ps5-dump-forge-gui, see above).
 exe=$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$appdir"/*.desktop | head -n1)
 [[ -n $exe ]] || { echo "release-linux.sh: no Exec= in $name's .desktop file" >&2; exit 1; }
+[[ -f $appdir/usr/share/ps5-dump-forge/fonts.conf ]] ||
+  { echo "release-linux.sh: $name has no fonts.conf (COLRv1 emoji would crash it)" >&2; exit 1; }
 elf_native "$appdir/usr/bin/$exe" || { echo "release-linux.sh: usr/bin/$exe is not a $arch ELF" >&2; exit 1; }
 
 # The GUI from another working directory; it must still be running after 10 s (timeout's 124).

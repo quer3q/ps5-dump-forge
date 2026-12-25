@@ -36,6 +36,11 @@ export function nasPath(path: string, list: SavedNas[] = nas): string | null {
   return m && name ? `${name}: ${path.slice(m[0].length) || "/"}` : null;
 }
 
+/** Whether a peer's root lists a Windows PC's drives (`C:`, `D:`): opened only, as an SMB server's shares. */
+export function listsDrives(entries: { name: string; dir: boolean }[]): boolean {
+  return entries.length > 0 && entries.every((e) => e.dir && /^[A-Z]:$/.test(e.name));
+}
+
 /** Backend text with each saved device's address shown as its name ("<name>: /<path>"); an unknown one stays. */
 export function readable(text: string): string {
   if (devices.length) {

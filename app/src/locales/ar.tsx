@@ -1545,6 +1545,11 @@ const ar: Messages = {
     wbSummary: (n: number, size: string, names: string) => `يستبعد ${count(n, { ...LANGS, two: "لغتين" })} (${size}): ${names}`,
     wbDeletes: (n: number) => `«حذف المصدر» يحذف نهائيًا أيضًا ${count(n, FILES_GEN)} مستبعدة: لا يحتويها أي ناتج.`,
     wbLeftOut: (size: string) => `${size} من اللغات المستبعدة`,
+    // ps4Whole.tsx
+    ps4WholeTitle: "لعبة مستخرجة مع تحديثها",
+    ps4WholeSwitch: "هذه هي اللعبة كاملة، مع تحديثها المثبّت",
+    ps4WholeHint: "لا تفعّل هذا إلا إذا كان المصدر يحتوي على اللعبة كاملة: التحديث وحده أصغر بكثير من اللعبة.",
+    ps4WholeBlocked: `تعذّر البناء: المصدر مُعلَّم على أنه تحديث ${iso("PS4")}. إذا كان هو اللعبة كاملة مع تحديثها المثبّت ففعّل المفتاح أعلاه؛ وإلا فافتحه في «تعديل» لاستخراج ملفاته.`,
     // ps4Update.tsx
     ps4UpdateTitle: "تطبيق التحديث",
     ps4UpdateNone: "بلا تحديث: البناء هو اللعبة كما هي.",

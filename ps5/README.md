@@ -197,7 +197,7 @@ Windows PC's port 5357 for its name. A saved NAS is online while a TCP connect t
 networks only (`connect::is_local`: private and link-local IPv4, 100.64/10, loopback, IPv6 ULA and
 link-local; a non-local `dial` is refused, a non-local inbound peer dropped; a NAS is not limited). FLINK frames are
 MACed with BLAKE3 but **not encrypted** (plaintext on the LAN). A paired peer reaches this console's `/`
-(the share root; a computer's is `/` too, a Windows PC's the drive holding its home folder), on the PS5 (by user
+(the share root; a computer's is `/` too, a Windows PC's its list of drives, `C:`, `D:`), on the PS5 (by user
 request) only `/data` and the drives mounted within it: `/` lists `data` (and `mnt` while a drive is mounted),
 `mnt` the mounted drives, and every RPC refuses another path. On the PS5 the name is the console's nickname
 (`sceRegMgrGetStr` 0x02050000). Pairing is approved on the device asked (FLINK v2: X25519 with a commitment, a six-digit check number both screens show). Session adds

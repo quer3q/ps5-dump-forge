@@ -237,7 +237,10 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `test-entry.sh`; `shim/` + `x86_64-ps5-freebsd.json` + `prepare-rust-std.py` are ps5-ai-cli's, byte-identical.
 - `app/`: React/TS/Vite UI; `app/src-tauri` is the `ps5-dump-forge-gui` crate (binary `Forge`,
   bundled as "PS5 Dump Forge" via `mainBinaryName`; Linux's `tauri.linux.conf.json` names it
-  `ps5-dump-forge-gui` so the AppImage step can't overwrite the CLI's `ps5-dump-forge`).
+  `ps5-dump-forge-gui` so the AppImage step can't overwrite the CLI's `ps5-dump-forge`) and puts `linux/fonts.conf` in the
+  AppImage: `appimage_start` (a relaunch after a self-update too) points `FONTCONFIG_FILE` at it unless the user set one, hiding COLRv1 emoji fonts, which abort the
+  bundled WebKit (built on Ubuntu 22.04) where the host's FreeType is 2.13 or newer (issue #133, by user decision over a
+  24.04 build, which would drop glibc 2.35).
   `npm run build:http` (Vite mode `http`) builds the web UI into `app/dist-http`: `transport-http.tsx`
   replaces `transport-tauri.tsx`, `main-http.tsx` runs `launcher.ts`
   (start the payload via elfldr) and `appcache.ts` first.
@@ -692,7 +695,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
 - Build (by user decision, Convert and Pack merged; `app/src/build/`): Source (no findings on its card: each is a Summary line, a blocking one a "Can't build" note; a source
   that can't be read, or that reads as no game (no title, no title ID: `inspectSource` throws its findings), an
   error card with Pick; a packed game's `zstd`/`LZ4` tag after its kind pill on every game card), then the steps in `STEPS`
-  (`Build.tsx`: `fromWorkbenchStep` (From Workbench, first, only with a hand-off), `ps4UpdateStep` (`ps4Update.tsx`, Apply update: only for a local PS4 game `.pkg`, an optional update `.pkg` merged through `patch_base`; while one is picked the generated name is made from the update (`BuildCtx.nameSource`: its version; folder and a typed name kept)), `packsStep` (Target), `backportStep` (Backport), `optionsStep` (Options); no DLC step (Workbench's); no step numbers), then
+  (`Build.tsx`: `ps4WholeStep` (`ps4Whole.tsx`, first, only for a PS4 folder, image or archive with CATEGORY `gp`: a switch, off by default, that sends `whole_game`; on, the later steps see a PS4 game (`asWholeGame`)), `fromWorkbenchStep` (From Workbench, only with a hand-off), `ps4UpdateStep` (`ps4Update.tsx`, Apply update: only for a local PS4 game `.pkg`, an optional update `.pkg` merged through `patch_base`; while one is picked the generated name is made from the update (`BuildCtx.nameSource`: its version; folder and a typed name kept)), `packsStep` (Target), `backportStep` (Backport), `optionsStep` (Options); no DLC step (Workbench's); no step numbers), then
   the summary, the space line and one button, in a bar that sticks to the bottom with the output name (`.build-bar`). `steps.ts` is the
   contract (`BuildStep`, `defineStep`): `available`, `context` (facts for the later steps, `DeriveCtx`),
   `onSource` (a new source, or the page emptied after a start: choices that stick kept), `Body`, `request`,
@@ -1019,6 +1022,10 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   a PS4 `.pkg` written on another device, a PS4 game `.pkg` without a root `eboot.bin`, `delete_source` with any PS4 source (`KEEP_SOURCE`: the outputs drop the container's licence, PlayGo and icons). A PS4 add-on `.pkg` whose image holds no files (a licence-style AC) says so (`NO_FILES`). Merge: `ConvertRequest.patch_base` with a PS4 update source (a `.pkg`, or a folder on this device whose `param.sfo` CATEGORY is `gp`: `ps4::is_update`) and the game's local `.pkg` as the base (`BASE_PKG`: a folder or image base is refused; `ps4::open_merged`; stamps both; Workbench's Apply patch and Build's Apply update step; the vendored `Ps4Merged::new` refuses when the title ids differ or the update isn't newer), then any target. A `param.sfo` Forge writes for a PS4 game (the merge's, a plain conversion's into a folder or image (`ps4::with_param_json`, log `PS4: blanked malformed ...`), the PS4 package writer's) has each
   `SERVICE_ID_ADDCONT_ADD_n` that is neither empty nor `AA9999-AAAA99999_00` blanked in place, zero-filled (issue #124: ps4mount's
   `sfo_check` refuses it, and line breaks there powered a console off; vendor patch 0035); a merge logs the blanked keys. The PS4 package reports the `.pkg` stages (check, plan, compress = image write (compressed: the blocks zlib'd, then copied down signed and encrypted, both passes on one bar, the compress pass its first half), write = image hash, verify, finalize); on FreeBSD it probes the destination and `sync_retry`s after the write, but the vendored writer's own `set_len`/`sync_all` get no U4 retries and no `SyncEvery`.
+  Whole game (issue #135, by user decision a switch, never a guess): a game dumped with its update installed says CATEGORY `gp` like
+  an update alone, so the user says which it is (`ConvertRequest.whole_game`, CLI `--whole-game`, Build's switch): a PS4 folder, image or
+  archive is wrapped in the vendored `Ps4WholeGame` (CATEGORY `gd`, nothing else changed) and converted as a game; refused with a `.pkg`,
+  `patch_base` or another job (`WHOLE_GAME_ONLY`) and for a source that isn't a PS4 update (`WHOLE_GAME_NOT_UPDATE`).
   DLC is not merged: an add-on stays its own package (own content id, installed under `/user/addcont`), installed with Install, which
   already took PS4 packages.
 - Storage (the screen after Edit, `app/src/Storage.tsx`; by user decision the Library view and its backend
@@ -1068,7 +1075,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   outside the folder shown; dropped only for a new root, folders off the chain pruned), the current one
   `aria-current`, any opened by a click (focus stays in the tree; one tab stop, arrows/Home/End move); the
   crumbs hide there (Up stays). Below 880px no tree. Root: the tab's device's (Device tabs, below): a peer's
-  share root, a NAS's `nasRoot` (an SMB or NFS root lists shares or exports: nothing there changes), on the
+  share root, a NAS's `nasRoot` (an SMB or NFS root lists shares or exports, a Windows PC's its drives (`peers.ts` `listsDrives`, the Transfer pane too): nothing there changes), on the
   PS5's This device the server's browse roots (`list_dir` `null`; nothing to change there). Row actions: Rename (pencil; inline `NameInput`, F2),
   Move to (the folder picker from the folder shown; `<picked>/<name>`; its own folder refused; for both a
   name of the same kind already there is replaced, a folder merged, once the user confirms (Replace,
@@ -1142,7 +1149,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   additional content), fed from the File explorer's `.pkg` row, the Transfer screen's
   **Install on <PS5>** (below) and Connect's **Install pkg** (an online paired PS5's row in the Devices list: the packages picked join the queue with that PS5
   chosen); on a computer the screen asks the chosen PS5 for each package (on this device, inside its share root) (Tauri `connect_install {keyId, path}`, server `POST /api/connect/install
-  {key_id, path}` → `{job}`; FLINK RPC `install {path}`, relative to the caller's share root, plain names
+  {key_id, path}` → `{job}`; FLINK RPC `install {path}`, relative to the caller's share root (a Windows PC's with its drive, `D:/x.pkg`), plain names
   only, answered only where the PS5's server set `Connect::set_install`, else `this device can't install
   packages`), which reads it over FLINK; the job is mirrored here. A `path` of `flink://<that key_id>/<rel>`
   (a package on that PS5 itself, the Transfer screen's right pane) sends FLINK RPC `install_here {path:
@@ -1296,7 +1303,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   (ponytail: an offline one included); the desktop app has no NAS source button (removed by user request): a
   NAS game is picked on its tab while the NAS is online).
   **A peer's files** (by user decision: streamed, never copied first): `flink://<key_id>/<path>`, relative to the
-  peer's share root (`/`; a Windows PC its home folder's drive, by user request; on the PS5, by user request,
+  peer's share root (`/`; a Windows PC every drive, read and write, by user decision (issue #136): Windows drives, below; on the PS5, by user request,
   only `/data` and mounted drives within it: `/` lists `data`, and `mnt` while a drive is mounted), read in place like a NAS (core `remote.rs`, `net.rs`;
   `connect_fs::ConnectRemote` registered with `core::remote::set` by `Connect::start`, server and Tauri alike):
   Build, inspect, covers, `list_dir` (`flink://<key_id>` is the share root), Edit's browse, Extract and
@@ -1337,7 +1344,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   file, nor another peer's unrenamed file, and refused as this device's own replace is
   (`Connect::set_replace_check(jobs.replace_check)`: jobs, protected paths, ShadowMount+, an undo journal);
   an older peer ignores it and refuses the taken name), `remove`, `free` (on the PS5 where its folder
-  leads must be reachable too), `delete_path`/`move_path` (above), `install` (Install, above), every path confined to the share root (`join_checked`, the
+  leads must be reachable too), `delete_path`/`move_path` (above), `install` (Install, above), every path confined to the share root, on Windows to the drive it names (`join_checked`, the
   parent canonicalized inside it, then on the PS5 `Roots::reach`: `/data` or a mounted drive, `/` and `/mnt`
   for stat and list only; all in `locate`), links never followed, special files and non-UTF-8 names marked so the
   reader refuses them); writes only to files this session created (exclusive, then a no-replace rename, or with
@@ -1360,6 +1367,15 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `DataHead.stat`) and `Remote::put_new` (a lane `put {tmp, path}`: created, written, synced, renamed; the
   writer holds a file in memory until it passes 8 MiB); a 10k-file game moved ~2.3x faster on the console.
   The peer's RPCs are answered as soon as they finish (no polling).
+  Windows drives (`connect_fs::Share::with_drives`, a letter -> root closure, temp folders in the tests): `""` lists the drives
+  that open within 1.5 s as `C:`, `D:` (a thread each, a stalled letter not probed again until it answers); `D:/x` is on
+  that drive, a path naming none (or `d:`) is refused, so a file has one address for the in-use checks (a bookmark an older Forge
+  made on the home drive has to be made again). A local path goes out as `D:/x`, the
+  home drive's too (`Share::below`; a mapped drive's UNC path by the drive whose canonical root holds it), so an older PS5 hands it
+  back unchanged. A drive and the list are only stat'ed, listed and asked for free space (`locate` refuses the rest); a `:` past the
+  drive (a data stream) and a name of only dots and spaces are refused. A drive has no name to copy it under (`FlinkPath::is_drive`,
+  `transfer::name_of`). ponytail: two letters mapped to one network share are two addresses to the in-use checks, as two links to a
+  folder are elsewhere; a Unix peer's root folder named `D:` reads as a drive.
   Transfers survive a stall (by user request, after a ~30 GB transfer between a PC and the PS5 stopped mid-way): while a
   lane's read, write or `put` works the disk, the peer sends a `Ping` on the lane every `PING_EVERY`
   (`pinging`; the lane reader skips them), so a disk stall past FLINK's 12 s silence limit doesn't end the

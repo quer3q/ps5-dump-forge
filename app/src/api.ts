@@ -127,6 +127,8 @@ export interface ConvertRequest {
   replace_ampr_emu?: boolean;
   /** A patch `.pkg` or PS4 update (`.pkg` or folder) source: the base `.pkg` (this device only); another folder source: a Make patch. */
   patch_base?: string | null;
+  /** A PS4 folder or image marked as an update is the whole game with its update installed. */
+  whole_game?: boolean;
   /** With `patch_base` and a folder source: rebuild the whole patch (CLI only; the UI never sets it). */
   patch_rebuild?: boolean;
   /** An FPKG of a game: leave out dlc_emu.ini, its emulator modules and the DLC folders. */

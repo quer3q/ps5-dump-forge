@@ -1464,6 +1464,11 @@ const en = {
     wbDeletes: (n: number) =>
       `Delete the source also deletes the ${plural(n, { one: `${num(n)} left-out file`, other: `${num(n)} left-out files` })} for good: no output has them.`,
     wbLeftOut: (size: string) => `${size} of languages left out`,
+    // ps4Whole.tsx
+    ps4WholeTitle: "Game dumped with its update",
+    ps4WholeSwitch: "This is the whole game, with its update installed",
+    ps4WholeHint: "Turn this on only if the source holds the whole game: an update on its own is much smaller than the game.",
+    ps4WholeBlocked: "Can’t build: this is marked as a PS4 update. If it is the whole game with its update installed, turn on the switch above; otherwise open it in Edit to extract its files.",
     // ps4Update.tsx
     ps4UpdateTitle: "Apply update",
     ps4UpdateNone: "No update: the build is the game as it is.",

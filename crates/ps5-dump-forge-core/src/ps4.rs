@@ -15,7 +15,9 @@ use crate::jobs::Ctx;
 use crate::preflight::{self, GameInfo};
 use crate::{ConvertRequest, Format, JobReport, KrakenLevel};
 
-pub(crate) const UPDATE_ALONE: &str = "a PS4 update holds only the files it changed: merge it into its game (Workbench's Apply patch, or --patch-base <game>)";
+pub(crate) const UPDATE_ALONE: &str = "a PS4 update holds only the files it changed: merge it into its game (Workbench's Apply patch, or --patch-base <game>); if this folder or image is the whole game with its update installed, say so (Build's switch, or --whole-game)";
+pub(crate) const WHOLE_GAME_ONLY: &str = "the whole game with its update installed is converted from a folder, image or archive: not from a .pkg, with a base game, or by another job";
+pub(crate) const WHOLE_GAME_NOT_UPDATE: &str = "the whole game with its update installed is for a PS4 source whose param.sfo says it is an update (CATEGORY gp)";
 pub(crate) const PKG_ONLY_GAME: &str =
     "only a PS4 game becomes a PS4 package (an add-on goes into a folder)";
 pub(crate) const ADDON_FOLDER: &str = "a PS4 add-on's files go into a folder only";
@@ -802,6 +804,36 @@ mod tests {
         let mut req = request(&folder, "pkg", &folder.join("in.pkg"));
         req.patch_base = Some(base);
         refused(&req, "is inside the source folder");
+    }
+
+    #[test]
+    fn whole_game_converts_a_gp_folder_and_only_that() {
+        let dir = crate::test_dir("ps4-whole");
+        let src = dir.join("src");
+        game(&src, "01.01", "gp", &[("eboot.bin", data(3, 70_000))]);
+        let before = tree(&src);
+        refused(&request(&src, "folder", &dir.join("no")), UPDATE_ALONE);
+        let whole = |source: &Path, format: &str, out: &Path| {
+            let mut req = request(source, format, out);
+            req.whole_game = true;
+            req
+        };
+        let category = |out: &Path| {
+            let params = ps5upload_pkg::sfo_params(&tree(out)["sce_sys/param.sfo"]).unwrap();
+            ps4_pkg::sfo_text(&params, "CATEGORY").unwrap()
+        };
+        run(&whole(&src, "folder", &dir.join("out"))).unwrap();
+        assert_eq!(category(&dir.join("out")), "gd");
+        run(&whole(&src, "pkg", &dir.join("out.pkg"))).unwrap();
+        run(&request(&dir.join("out.pkg"), "folder", &dir.join("back"))).unwrap();
+        assert_eq!(category(&dir.join("back")), "gd");
+        assert_eq!(tree(&src), before);
+
+        let mut req = whole(&src, "folder", &dir.join("base"));
+        req.patch_base = Some(dir.join("out.pkg"));
+        refused(&req, WHOLE_GAME_ONLY);
+        let gd = whole(&dir.join("out"), "folder", &dir.join("gd"));
+        refused(&gd, WHOLE_GAME_NOT_UPDATE);
     }
 
     #[test]

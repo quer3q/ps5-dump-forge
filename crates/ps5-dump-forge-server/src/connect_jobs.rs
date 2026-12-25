@@ -11,6 +11,7 @@ use ps5_dump_forge_core::remote::{FlinkPath, Scheme, is_flink};
 use ps5_dump_forge_core::{ConvertRequest, Event, JobId};
 use serde_json::{Value, json};
 
+use crate::connect_fs::Share;
 use crate::table::Table;
 
 pub(crate) const PUSH_EVERY: Duration = Duration::from_secs(2);
@@ -115,45 +116,44 @@ fn peers_of(request: &Value) -> HashSet<String> {
     keys
 }
 
-/// A local absolute path inside `root` as this device's `flink://<me>/...`; `None` otherwise.
-// ponytail: a path outside the share root (Windows: another drive) goes as it is, shown on the
-// peer as a plain path of this device's (display only: the peer never opens it).
-fn to_flink(me: &str, root: &Path, s: &str) -> Option<String> {
-    let rel = relative(root, s)?;
+/// A local absolute path inside `share` as this device's `flink://<me>/...`; `None` otherwise.
+// ponytail: a path outside the share (Windows: a network folder on no drive) goes as it is, shown
+// on the peer as a plain path of this device's (display only: the peer never opens it).
+fn to_flink(me: &str, share: &Share, s: &str) -> Option<String> {
+    let rel = relative(share, s)?;
     Some(match rel.is_empty() {
         true => format!("flink://{me}"),
         false => format!("flink://{me}/{rel}"),
     })
 }
 
-/// A path inside `root` as `/`-joined names relative to it; `None` outside it or not UTF-8.
-pub(crate) fn relative(root: &Path, s: &str) -> Option<String> {
+/// A path inside `share` as `/`-joined names relative to it (Windows: its drive first, `D:/x`);
+/// `None` outside it or not UTF-8.
+pub(crate) fn relative(share: &Share, s: &str) -> Option<String> {
     let p = Path::new(s);
     if !p.is_absolute() {
         return None;
     }
-    let rel = match p.strip_prefix(root) {
-        Ok(rel) => rel.to_path_buf(),
-        Err(_) => resolved(p)?.strip_prefix(root).ok()?.to_path_buf(),
-    };
-    let parts = (rel.components())
-        .map(|c| match c {
-            std::path::Component::Normal(n) => n.to_str(),
-            _ => None,
-        })
+    let (drive, rel) = share.below(p)?;
+    let names = rel.components().map(|c| match c {
+        std::path::Component::Normal(n) => n.to_str().map(str::to_string),
+        _ => None,
+    });
+    let parts = (drive.map(|l| Some(format!("{l}:"))).into_iter())
+        .chain(names)
         .collect::<Option<Vec<_>>>()?;
     Some(parts.join("/"))
 }
 
 /// `p` resolved, or its folder resolved when `p` isn't there (yet).
-fn resolved(p: &Path) -> Option<PathBuf> {
+pub(crate) fn resolved(p: &Path) -> Option<PathBuf> {
     dunce::canonicalize(p)
         .ok()
         .or_else(|| Some(dunce::canonicalize(p.parent()?).ok()?.join(p.file_name()?)))
 }
 
-/// This device's `flink://<me>/...` (from a peer) as the local path in `root`.
-fn from_flink(me: &str, root: &Path, s: &str) -> Option<String> {
+/// This device's `flink://<me>/...` (from a peer) as the local path in `share`.
+fn from_flink(me: &str, share: &Share, s: &str) -> Option<String> {
     let p = Path::new(s);
     if !is_flink(p) {
         return None;
@@ -162,9 +162,7 @@ fn from_flink(me: &str, root: &Path, s: &str) -> Option<String> {
     if f.scheme != Scheme::Flink || f.key_id != me {
         return None;
     }
-    let mut out = root.to_path_buf();
-    out.extend(f.path.split('/').filter(|part| !part.is_empty()));
-    Some(out.to_string_lossy().into_owned())
+    Some(share.spelled(&f.path).to_string_lossy().into_owned())
 }
 
 impl Mirror {
@@ -185,7 +183,7 @@ impl Mirror {
 
     /// The pushes due now: each paired peer gets the jobs that use it (finished ones for
     /// `KEEP_FINISHED`), paths in `root` spelled as `flink://<me>/...`.
-    pub fn due(&self, me: &str, root: Option<&Path>, paired: &dyn Fn(&str) -> bool) -> Vec<Push> {
+    pub fn due(&self, me: &str, root: Option<&Share>, paired: &dyn Fn(&str) -> bool) -> Vec<Push> {
         let jobs = lock(&self.table).recent(KEEP_FINISHED);
         let mut by_peer: HashMap<String, Push> = HashMap::new();
         for mut job in jobs {
@@ -262,7 +260,7 @@ impl Mirror {
         key_id: &str,
         body: &Value,
         me: &str,
-        root: Option<&Path>,
+        root: Option<&Share>,
     ) -> Result<Value, String> {
         let list = body["jobs"].as_array().ok_or("jobs: not a list")?;
         // Unfinished jobs first, so finished ones never push a running one past the cap.
@@ -439,7 +437,7 @@ mod tests {
     fn a_received_list_is_checked_and_capped() {
         let m = Mirror::default();
         let me = "0".repeat(32);
-        let root = Path::new("/r");
+        let root = &Share::new("/r".into(), None);
         assert!(
             m.received("k", &json!({ "jobs": 1 }), &me, Some(root))
                 .is_err()
