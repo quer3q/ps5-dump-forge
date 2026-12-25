@@ -1857,6 +1857,11 @@ FORGE_DEBUG_API=1 ps5/build.sh                 # bring-up build with POST /api/d
 
 ## Preferences
 - Do not commit, push or stage unless asked.
+- README translations: `README.md` (English) is the source; `README.ru.md`, `README.zh.md` (Simplified Chinese) and
+  `README.fa.md` (Persian, right-to-left) are full translations of it. A change to `README.md` goes into all three in the
+  same change: same sections and order, links and versions, code blocks byte for byte (comments included). UI names
+  are spelled as in that language's `app/src/locales/<lang>.tsx`, with the English name in parentheses at first
+  mention. The language line under the logo is identical in all four files.
 - Rust 2024 edition, one pinned release everywhere (by user decision, after 1.100 broke CI): `rust-toolchain.toml`'s
   channel (1.100.0), `rust-version`, `ps5/Dockerfile`'s image and `RUSTUP_TOOLCHAIN`, `scripts/test-freebsd.sh`; bumped
   together. Every CI and release job that builds Rust on a runner installs exactly it (no `rustup update`), fuzz too

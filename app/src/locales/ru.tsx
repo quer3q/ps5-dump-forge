@@ -1299,7 +1299,7 @@ const ru: Messages = {
     settings: "Настройки",
     queue: "Очередь",
     transfer: "Передача",
-    install: "Установить",
+    install: "Установка",
     collapse: "Свернуть меню",
     expand: "Развернуть меню",
   },

@@ -1,15 +1,15 @@
 <p align="center"><img src="app/src-tauri/icons/128x128@2x.png" width="128" alt="لوگوی PS5 Dump Forge"></p>
 
-<p align="center" dir="ltr">🇬🇧 <a href="README.md">English</a> | 🇮🇷 <a href="README.fa.md">فارسی</a></p>
+<p align="center" dir="ltr"><a href="README.md">English</a> | <a href="README.ru.md">Русский</a> | <a href="README.zh.md">简体中文</a> | <a href="README.fa.md">فارسی</a></p>
 
 <div dir="rtl" align="right">
 
 <p dir="rtl" align="right">یادداشت: نسخهٔ انگلیسی <span dir="ltr"><code>README.md</code></span> مرجع اصلی و به‌روز این مستندات است؛ ممکن است ترجمهٔ فارسی با تغییرات جدید پروژه با کمی تأخیر به‌روزرسانی شود.</p>
 
-روی <span dir="ltr">PS5</span>، <span dir="ltr">Windows</span>، <span dir="ltr">macOS</span> و <span dir="ltr">Linux</span> اجرا می‌شود و همهٔ فرمت‌ها را تبدیل و ویرایش می‌کند: پوشه‌های بازی (<span dir="ltr">`folders`</span>)، <span dir="ltr">`exfat`</span>، <span dir="ltr">`ffpkg`</span>، <span dir="ltr">`ffpfs`</span>، <span dir="ltr">`ffpfsc`</span> و بسته‌های <span dir="ltr">`FPKG (pkg)`</span>.
-منبع می‌تواند مستقیماً یک آرشیو <span dir="ltr">`zip`</span>، <span dir="ltr">`7z`</span> یا <span dir="ltr">`rar`</span> هم باشد. همچنین بازی‌ها را در بسته‌های دارایی (<span dir="ltr">asset pack</span>) از نوع <span dir="ltr">`zstd`</span> و <span dir="ltr">`LZ4`</span> بسته‌بندی می‌کند.
+<span dir="ltr">PS5 Dump Forge</span> روی <span dir="ltr">PS5</span>، <span dir="ltr">Windows</span>، <span dir="ltr">macOS</span> و <span dir="ltr">Linux</span> اجرا می‌شود. بازی‌ها را در همهٔ فرمت‌ها تبدیل و ویرایش می‌کند: پوشه‌ها، <span dir="ltr">`exfat`</span>، <span dir="ltr">`ffpkg`</span>، <span dir="ltr">`ffpfs`</span>، <span dir="ltr">`ffpfsc`</span> و بسته‌های <span dir="ltr">`FPKG`</span> (<span dir="ltr">`.pkg`</span>).
+همچنین بازی‌ها را مستقیماً از آرشیوهای <span dir="ltr">`zip`</span>، <span dir="ltr">`7z`</span> و <span dir="ltr">`rar`</span> می‌خواند و دارایی‌های بازی را در بسته‌های <span dir="ltr">`zstd`</span> و <span dir="ltr">`LZ4`</span> بسته‌بندی می‌کند.
 
-افزون بر این، روی همهٔ پلتفرم‌ها فایل‌ها را بین دستگاه‌ها انتقال می‌دهد و تبدیل را در حین انتقال (<span dir="ltr">on the fly</span>) انجام می‌دهد. رابط کاربری آن نیز به 11 زبان در دسترس است.
+فایل‌ها را بین دستگاه‌ها انتقال می‌دهد و می‌تواند یک بازی را در حین انتقال (<span dir="ltr">on the fly</span>) از یک دستگاه به دستگاه دیگر تبدیل کند. رابط کاربری به 12 زبان در دسترس است.
 
 | پلتفرم | محیط اجرا | آنچه دریافت می‌کنید |
 |---:|---:|---:|
@@ -20,40 +20,41 @@
 
 ## ویژگی‌ها
 
-- **هر منبع به هر مقصد**: داده‌ها مستقیماً و بدون ساخت نسخهٔ موقت جریان می‌یابند، حتی برای ایمیج داخل یک <span dir="ltr">`.ffpfsc`</span> یا بازی داخل یک آرشیو.
+- **هر منبع به هر مقصد**: داده‌ها بدون ساخت نسخهٔ موقت جریان می‌یابند، حتی برای ایمیج داخل یک <span dir="ltr">`.ffpfsc`</span> یا بازی داخل یک آرشیو.
 - **آرشیو به‌عنوان منبع**: یک <span dir="ltr">`.zip`</span>، <span dir="ltr">`.7z`</span> یا <span dir="ltr">`.rar`</span> که یک بازی در آن باشد، درست مانند پوشه مرور، تبدیل یا بسته‌بندی می‌شود.
 - **بسته‌بندی (<span dir="ltr">Pack</span>)**: دارایی‌های بازی را در زبانهٔ **ساخت** (<span dir="ltr">Build</span>) در بسته‌های <span dir="ltr">zstd</span> یا <span dir="ltr">LZ4</span> فشرده می‌کند و می‌تواند آن‌ها را دوباره باز کند. بازی بسته‌بندی‌شده مانند هر بازی دیگری به همهٔ فرمت‌ها تبدیل می‌شود.
-- **بازی‌های <span dir="ltr">PS4</span>**: یک <span dir="ltr">`.pkg`</span> ساختگی (<span dir="ltr">fake</span>)، پوشه یا ایمیج <span dir="ltr">PS4</span> نیز منبع به شمار می‌آید و به‌روزرسانی در بازی خودش ادغام می‌شود (پایین‌تر را ببینید).
-- **ذخیره‌سازی (<span dir="ltr">Storage</span>)**: یک **مدیر فایل** (<span dir="ltr">File explorer</span>) برای تغییر نام، انتقال و حذف فایل‌ها و پوشه‌ها (روی رایانه، و همچنین روی <span dir="ltr">PS5</span> جفت‌شده یا <span dir="ltr">NAS</span>).
-- **زبانهٔ نصب (<span dir="ltr">Install</span>)**: بسته‌های <span dir="ltr">`.pkg`</span>، **از جمله بسته‌های <span dir="ltr">PS4</span>**، را گردآوری می‌کند و پس از یک تأیید همه را نصب می‌کند؛ چه روی خود <span dir="ltr">PS5</span> و چه، از طریق رایانه، روی یک <span dir="ltr">PS5</span> جفت‌شده که بسته‌ها را از شبکه می‌خواند.
-- **میز کار (<span dir="ltr">Workbench</span>)**: **ویرایش فایل‌ها**ی (<span dir="ltr">Edit files</span>) یک بازی یا ایمیج (مرور، تغییر نام، حذف، افزودن یا جایگزینی فایل‌ها و پوشه‌ها، سپس اعمال تغییرات در همان‌جا یا با بازسازی ایمیج؛ و استخراج فایل‌ها و پوشه‌ها از هر منبعی)، به‌علاوهٔ **بررسی بازی** (<span dir="ltr">Dump check</span>)، **مقایسه** (<span dir="ltr">Compare</span>)، **زبان‌ها** (<span dir="ltr">Languages</span>)، **بازیابی فراداده** (<span dir="ltr">Restore metadata</span>)، **ساخت پچ** (<span dir="ltr">Make patch</span>)، **اعمال پچ** (<span dir="ltr">Apply patch</span>) و **بسته‌های <span dir="ltr">DLC</span>** (<span dir="ltr">DLC packages</span>). کارت بازی، تصویر جلد، عنوان، فریم‌ور موردنیاز، فریم‌ور بک‌پورت (<span dir="ltr">`fakelib/`</span>)، <span dir="ltr">DLC</span> تعبیه‌شده و <span dir="ltr">`param.json`</span> را نشان می‌دهد. اگر از کارهای ناتمام فایل <span dir="ltr">`.part`</span> مانده باشد، زیر همان کارت فهرست می‌شود.
-- **اتصال، انتقال و تبدیل در حین انتقال**: یک <span dir="ltr">Forge</span> دیگر یا یک <span dir="ltr">NAS</span> (<span dir="ltr">SMB</span>، <span dir="ltr">FTP</span>، <span dir="ltr">NFS</span>) که با **کشف خودکار** (<span dir="ltr">Autodiscovery</span>) پیدا شود، هم منبع است و هم خروجی. مستقیماً بین دستگاه‌ها تبدیل کنید یا فایل‌ها را کپی کنید؛ چیزی به‌طور موقت روی این دستگاه ذخیره نمی‌شود.
-- **محتوای الحاقی (<span dir="ltr">Additional content</span>)**: یک <span dir="ltr">DLC</span> یا به‌روزرسانی (بدون <span dir="ltr">`eboot.bin`</span> و با <span dir="ltr">`param.json`</span> معتبر) در همه‌جا برچسب می‌خورد، قابل ویرایش است و در یک <span dir="ltr">debug FPKG</span> بسته‌بندی می‌شود.
+- **بازی‌های <span dir="ltr">PS4</span>**: یک <span dir="ltr">`.pkg`</span>، پوشه یا ایمیج <span dir="ltr">PS4</span> نیز منبع به شمار می‌آید و به‌روزرسانی در بازی خودش ادغام می‌شود (پایین‌تر را ببینید).
+- **ذخیره‌سازی (<span dir="ltr">Storage</span>)**: یک **مدیر فایل** (<span dir="ltr">File explorer</span>) برای تغییر نام، انتقال و حذف فایل‌ها و پوشه‌ها روی <span dir="ltr">PS5</span>، یک دستگاه جفت‌شده یا یک <span dir="ltr">NAS</span>.
+- **زبانهٔ نصب (<span dir="ltr">Install</span>)**: بسته‌های <span dir="ltr">`.pkg`</span>، **از جمله بسته‌های <span dir="ltr">PS4</span>**، را گردآوری می‌کند و پس از یک تأیید همه را نصب می‌کند. این کار روی خود <span dir="ltr">PS5</span> انجام می‌شود، یا از رایانه روی یک <span dir="ltr">PS5</span> جفت‌شده که بسته‌ها را از شبکه می‌خواند.
+- **میز کار (<span dir="ltr">Workbench</span>)**: **ویرایش فایل‌ها** (<span dir="ltr">Edit files</span>) فایل‌های یک بازی یا ایمیج را تغییر می‌دهد، یا بخشی از آن‌ها را از هر منبعی استخراج می‌کند. ابزارهای دیگر عبارت‌اند از **بررسی بازی** (<span dir="ltr">Dump check</span>)، **مقایسه** (<span dir="ltr">Compare</span>)، **زبان‌ها** (<span dir="ltr">Languages</span>)، **بازیابی فراداده** (<span dir="ltr">Restore metadata</span>)، **ساخت پچ** (<span dir="ltr">Make patch</span>)، **اعمال پچ** (<span dir="ltr">Apply patch</span>) و **بسته‌های <span dir="ltr">DLC</span>** (<span dir="ltr">DLC packages</span>). کارت بازی تصویر جلد، عنوان، فرم‌ور موردنیاز، فرم‌ور بک‌پورت (<span dir="ltr">`fakelib/`</span>)، <span dir="ltr">DLC</span> تعبیه‌شده و <span dir="ltr">`param.json`</span> را نشان می‌دهد و فایل‌های <span dir="ltr">`.part`</span> باقی‌مانده از کارهای قطع‌شده را فهرست می‌کند.
+- **اتصال، انتقال و تبدیل در حین انتقال**: یک <span dir="ltr">Forge</span> دیگر یا یک <span dir="ltr">NAS</span> (<span dir="ltr">SMB</span>، <span dir="ltr">FTP</span>، <span dir="ltr">NFS</span>) که با **کشف خودکار** (<span dir="ltr">Autodiscovery</span>) پیدا می‌شود، هم منبع است و هم خروجی. مستقیماً بین دستگاه‌ها تبدیل کنید یا فایل‌ها را کپی کنید، بدون ساخت نسخهٔ موقت روی این دستگاه.
+- **محتوای اضافی (<span dir="ltr">Additional content</span>)**: یک <span dir="ltr">DLC</span> یا به‌روزرسانی (بدون <span dir="ltr">`eboot.bin`</span> و با <span dir="ltr">`param.json`</span> معتبر) در همه‌جا برچسب می‌خورد، قابل ویرایش است و به پوشه یا <span dir="ltr">debug FPKG</span> تبدیل می‌شود.
 - **سریع**: (و خشن).
 
 ## بازی‌های <span dir="ltr">PS4</span>
 
-یک <span dir="ltr">`.pkg`</span> ساختگی <span dir="ltr">PS4</span>، یا پوشه یا ایمیج یک بازی <span dir="ltr">PS4</span> (که <span dir="ltr">`sce_sys/param.sfo`</span> داشته باشد)، درست مانند یک بازی <span dir="ltr">PS5</span> منبع به شمار می‌آید.
-چنین منبعی به پوشه، <span dir="ltr">`exfat`</span>، <span dir="ltr">`ffpkg`</span>، <span dir="ltr">`ffpfs`</span> یا <span dir="ltr">`ffpfsc`</span> تبدیل می‌شود و **<span dir="ltr">FPKG</span>** از آن یک بستهٔ ساختگی <span dir="ltr">PS4</span> می‌سازد.
-بستهٔ به‌روزرسانی در مرحلهٔ **اعمال به‌روزرسانی** (<span dir="ltr">Apply update</span>) از زبانهٔ ساخت (یا با **اعمال پچ** (<span dir="ltr">Apply patch</span>) در میز کار) در بازی خودش ادغام می‌شود. این بسته به‌تنهایی تبدیل نمی‌شود، چون فقط فایل‌هایی را در خود دارد که تغییر داده است.
+یک <span dir="ltr">`.pkg`</span> <span dir="ltr">PS4</span>، یا پوشه یا ایمیج یک بازی <span dir="ltr">PS4</span> (که <span dir="ltr">`sce_sys/param.sfo`</span> داشته باشد)، درست مانند یک بازی <span dir="ltr">PS5</span> منبع به شمار می‌آید.
+چنین منبعی به پوشه، <span dir="ltr">`exfat`</span>، <span dir="ltr">`ffpkg`</span>، <span dir="ltr">`ffpfs`</span> یا <span dir="ltr">`ffpfsc`</span> تبدیل می‌شود و **<span dir="ltr">FPKG</span>** از آن یک بستهٔ <span dir="ltr">PS4</span> (<span dir="ltr">`.pkg`</span>) می‌سازد.
 محتوای الحاقی (<span dir="ltr">add-on</span>) بازی <span dir="ltr">PS4</span> بستهٔ مستقل خودش باقی می‌ماند: آن را با **نصب** (<span dir="ltr">Install</span>) نصب کنید.
 بسته‌های دارایی، بک‌پورت، محیط اجرایی <span dir="ltr">AMPR</span> و فرادادهٔ <span dir="ltr">Sony</span> مخصوص <span dir="ltr">PS5</span> هستند و برای بازی <span dir="ltr">PS4</span> ارائه نمی‌شوند.
 
+به‌روزرسانی <span dir="ltr">PS4</span> را نمی‌توان به‌تنهایی تبدیل کرد، چون فقط فایل‌هایی را در خود دارد که تغییر داده است. آن را در مرحلهٔ **اعمال به‌روزرسانی** (<span dir="ltr">Apply update</span>) از زبانهٔ ساخت یا با **اعمال پچ** (<span dir="ltr">Apply patch</span>) در میز کار، در <span dir="ltr">`.pkg`</span> بازی خودش ادغام کنید. **اعمال پچ** به‌روزرسانیِ دامپ‌شده به‌صورت پوشه را هم می‌پذیرد.
+
 ## انتقال و تبدیل در حین انتقال
 
-یک <span dir="ltr">Forge</span> جفت‌شده (رایانه یا <span dir="ltr">PS5</span>) و یک <span dir="ltr">NAS</span> ثبت‌شده (<span dir="ltr">SMB</span>، <span dir="ltr">FTP</span> یا <span dir="ltr">NFS</span>)، مانند یک پوشهٔ محلی، هم منبع هستند و هم خروجی.
+یک <span dir="ltr">Forge</span> جفت‌شده (رایانه یا <span dir="ltr">PS5</span>) و یک <span dir="ltr">NAS</span> ذخیره‌شده (<span dir="ltr">SMB</span>، <span dir="ltr">FTP</span> یا <span dir="ltr">NFS</span>)، مانند یک پوشهٔ محلی، هم منبع هستند و هم خروجی.
 
-- **تبدیل در حین انتقال**: عملیات تبدیل (<span dir="ltr">Convert</span>) پوشه یا ایمیج بازی را از یک دستگاه می‌خواند و ایمیج یا پوشهٔ جدید را از راه شبکه و به‌صورت جریانی روی دستگاهی دیگر می‌نویسد. پیش از آن چیزی روی این دستگاه کپی نمی‌شود و این شامل <span dir="ltr">debug FPKG</span> هم هست. ایمیج ابتدا به‌صورت <span dir="ltr">`.part`</span> نوشته می‌شود، برای راستی‌آزمایی از راه شبکه بازخوانی می‌شود و سپس با تغییر نام در جای نهایی قرار می‌گیرد؛ پوشه فایل‌به‌فایل نوشته می‌شود. منبع <span dir="ltr">`.pkg`</span> یا آرشیو باید روی همین دستگاه باشد.
-- **انتقال فایل** (<span dir="ltr">File Transfer</span>، در زبانهٔ انتقال (<span dir="ltr">Transfer</span>)) فایل‌ها و پوشه‌ها را از هر دستگاهی به پوشه‌ای روی هر دستگاه دیگر کپی می‌کند؛ یک کپی همتابه‌همتا (<span dir="ltr">peer-to-peer</span>) که از مسیر این دستگاه عبور می‌کند. این کار هم‌زمان با یک تبدیل هم اجرا می‌شود و هر فایل پس از رسیدن به مقصد از نظر اندازه بررسی می‌شود. اگر نامی از قبل در مقصد باشد، فقط پس از تأیید شما جایگزین می‌شود.
-- **تلفن‌ها و مرورگرها**: در رابط کاربری وب، انتقال فایل می‌تواند فایل‌ها را از دستگاهی که مرورگر روی آن است بارگذاری کند یا فایلی را روی همان دستگاه دانلود کند.
+- **تبدیل در حین انتقال**: **ساخت** (<span dir="ltr">Build</span>) پوشه یا ایمیج بازی را از یک دستگاه می‌خواند و ایمیج، پوشه یا <span dir="ltr">debug FPKG</span> جدید را از راه شبکه روی دستگاهی دیگر می‌نویسد، بدون اینکه اول بازی روی این دستگاه کپی شود. ایمیج به‌صورت <span dir="ltr">`.part`</span> نوشته می‌شود، برای راستی‌آزمایی از راه شبکه بازخوانی می‌شود و سپس با تغییر نام در جای نهایی قرار می‌گیرد؛ پوشه فایل‌به‌فایل نوشته می‌شود. منبع <span dir="ltr">`.pkg`</span> یا آرشیو باید روی همین دستگاه باشد و <span dir="ltr">`.pkg`</span> <span dir="ltr">PS4</span> هم فقط روی همین دستگاه نوشته می‌شود.
+- **انتقال فایل** (<span dir="ltr">File Transfer</span>، زبانهٔ **انتقال** (<span dir="ltr">Transfer</span>)) فایل‌ها و پوشه‌ها را از هر دستگاهی به پوشه‌ای روی هر دستگاه دیگر کپی می‌کند و داده‌ها از مسیر این دستگاه عبور می‌کنند. می‌تواند هم‌زمان با یک تبدیل اجرا شود و اندازهٔ هر فایل پس از رسیدن به مقصد بررسی می‌شود. اگر نامی از قبل در مقصد باشد، فقط پس از تأیید شما جایگزین می‌شود.
+- **تلفن‌ها و مرورگرها**: در رابط کاربری وب، زبانهٔ **انتقال** فایل‌ها را از دستگاهی که مرورگر روی آن است بارگذاری می‌کند یا فایل‌ها را روی همان دستگاه دانلود می‌کند.
 
 ## بسته‌بندی: بسته‌های دارایی <span dir="ltr">zstd</span> و <span dir="ltr">LZ4</span>
 
-در زبانهٔ **ساخت** (<span dir="ltr">Build</span>)، گزینهٔ **بسته‌ها** (<span dir="ltr">Packs</span>) دارایی‌های بازی را در بسته‌های <span dir="ltr">zstd</span> یا <span dir="ltr">LZ4</span> فشرده می‌کند. محیط اجرایی‌ای که <span dir="ltr">Forge</span> در <span dir="ltr">`fakelib/libSceAmpr.sprx`</span> نصب می‌کند (<span dir="ltr">ampr-emu-ng</span>) این بسته‌ها را هنگام اجرای بازی روی کنسول می‌خواند. این روش برای هر بازی‌ای کار می‌کند.
+در زبانهٔ **ساخت** (<span dir="ltr">Build</span>)، گزینهٔ **بسته‌ها** (<span dir="ltr">Packs</span>) دارایی‌های بازی را در بسته‌های <span dir="ltr">zstd</span> یا <span dir="ltr">LZ4</span> فشرده می‌کند. <span dir="ltr">Forge</span> همچنین یک محیط اجرایی (<span dir="ltr">ampr-emu-ng</span>، در <span dir="ltr">`fakelib/libSceAmpr.sprx`</span>) نصب می‌کند که این بسته‌ها را هنگام اجرای بازی روی کنسول می‌خواند. این روش برای هر بازی <span dir="ltr">PS5</span> کار می‌کند.
 
 ## ذخیره‌سازی
 
-زبانهٔ **ذخیره‌سازی** (<span dir="ltr">Storage</span>) یک **مدیر فایل** (<span dir="ltr">File explorer</span>) است: بازی را در میز کار یا ساخت باز می‌کند و پس از تأیید شما آن را حذف می‌کند.
+زبانهٔ **ذخیره‌سازی** (<span dir="ltr">Storage</span>) یک **مدیر فایل** (<span dir="ltr">File explorer</span>) است. بازی را در میز کار یا ساخت باز می‌کند و پس از تأیید شما آن را حذف می‌کند.
 
 گزینهٔ **نصب** (<span dir="ltr">Install</span>) روی یک <span dir="ltr">`.pkg`</span> (در مدیر فایل، در زبانهٔ انتقال یا روی یک <span dir="ltr">PS5</span> جفت‌شده در زبانهٔ اتصال) آن را به زبانهٔ **نصب** اضافه می‌کند. آن زبانه کل فهرست را پس از یک تأیید نصب می‌کند.
 
@@ -65,30 +66,33 @@
 پیش از زدن اعمال، ویرایش فایل‌ها مشخص می‌کند که تغییرات چگونه انجام خواهند شد:
 
 - **در همان‌جا** (<span dir="ltr">In place</span>): تغییرات مستقیماً داخل ایمیج نوشته می‌شوند. <span dir="ltr">`.exfat`</span> و <span dir="ltr">`.ffpkg`</span> هر تغییری را که در فضای آزاد ایمیج جا شود می‌پذیرند (ایمیج هرگز بزرگ‌تر نمی‌شود).
-- **بازسازی** (<span dir="ltr">Rebuild</span>): ایمیجی جدید با همان فرمت، از روی ایمیج اصلی به‌علاوهٔ تغییرات شما، در کنار ایمیج اصلی نوشته می‌شود، راستی‌آزمایی می‌شود و سپس جای آن را می‌گیرد.
+- **بازسازی** (<span dir="ltr">Rebuild</span>): ایمیجی جدید با همان فرمت و همراه با تغییرات شما در کنار ایمیج اصلی نوشته و راستی‌آزمایی می‌شود و سپس جای آن را می‌گیرد. اگر **نگه‌داشتن اصل** (<span dir="ltr">Keep the original</span>) روشن باشد، به‌جای جایگزینی، به‌صورت فایلی جدید ذخیره می‌شود.
 - **تغییر مستقیم** (<span dir="ltr">Changed directly</span>): پوشهٔ بازی فایل‌به‌فایل تغییر می‌کند و راهی برای برگرداندن آن نیست.
 
 ## اتصال
 
-زبانهٔ **اتصال** (<span dir="ltr">Connect</span>) این <span dir="ltr">Forge</span> را با <span dir="ltr">Forge</span> دیگری در شبکهٔ محلی جفت می‌کند (با **کشف خودکار** (<span dir="ltr">Autodiscovery</span>) که در هر بار شروع برنامه هم اجرا می‌شود، یا با وارد کردن نشانی در **افزودن دستگاه** (<span dir="ltr">Add a device</span>)). وقتی هر دو صفحه کد تأیید یکسانی نشان دادند، روی دستگاه دیگر اجازهٔ اتصال می‌دهید.
-یک <span dir="ltr">NAS</span> (<span dir="ltr">SMB</span>، <span dir="ltr">FTP</span>، <span dir="ltr">NFS</span>) نیز به همین روش ثبت می‌شود؛ اگر <span dir="ltr">NAS</span> با <span dir="ltr">IP</span> ثبت شده باشد و بعداً با همان نام اما با <span dir="ltr">IP</span> جدید شناسایی شود، برنامه نشانی ثبت‌شدهٔ آن را به‌طور خودکار به‌روزرسانی می‌کند.
-دستگاه‌های جفت‌شده و ذخیره‌شده تا وقتی آنلاین هستند به‌صورت زبانه در انتخابگرهای فایل دیده می‌شوند: بازی‌هایشان تبدیل می‌شود و پوشه‌هایشان خروجی می‌پذیرند، اما در ویرایش فقط می‌توان آن‌ها را مرور و از آن‌ها استخراج کرد.
+زبانهٔ **اتصال** (<span dir="ltr">Connect</span>) این <span dir="ltr">Forge</span> را با <span dir="ltr">Forge</span> دیگری در شبکهٔ محلی جفت می‌کند. **کشف خودکار** (<span dir="ltr">Autodiscovery</span>) آن را پیدا می‌کند (در هر بار شروع برنامه هم اجرا می‌شود)، یا می‌توانید نشانی آن را در **افزودن دستگاه** (<span dir="ltr">Add a device</span>) وارد کنید. سپس وقتی هر دو صفحه همان شمارهٔ بررسی را نشان دادند، روی دستگاه دیگر اجازهٔ جفت‌سازی بدهید.
+یک <span dir="ltr">NAS</span> (<span dir="ltr">SMB</span>، <span dir="ltr">FTP</span>، <span dir="ltr">NFS</span>) نیز به همین روش ذخیره می‌شود، اما بدون جفت‌سازی. اگر <span dir="ltr">NAS</span> با <span dir="ltr">IP</span> ذخیره شده باشد و بعداً با همان نام اما با نشانی جدید شناسایی شود، <span dir="ltr">Forge</span> نشانی ذخیره‌شده را به‌روزرسانی می‌کند.
+
+دستگاه‌های جفت‌شده و ذخیره‌شده تا وقتی آنلاین هستند به‌صورت زبانه در انتخابگرهای فایل دیده می‌شوند. بازی‌هایشان قابل تبدیل است و پوشه‌هایشان می‌توانند خروجی بپذیرند، اما **ویرایش فایل‌ها** (<span dir="ltr">Edit files</span>) فقط امکان مرور آن‌ها و استخراج فایل از آن‌ها را فراهم می‌کند.
 **انتقال فایل** (<span dir="ltr">File Transfer</span>) فایل‌ها و پوشه‌ها را بین هر دو دستگاه از این مجموعه کپی می‌کند.
 گزینهٔ **نصب <span dir="ltr">pkg</span>** (<span dir="ltr">Install pkg</span>) در یک <span dir="ltr">PS5</span> جفت‌شده، فایل‌های <span dir="ltr">`.pkg`</span> این رایانه را به زبانهٔ نصب برای آن کنسول اضافه می‌کند و کنسول آن‌ها را از شبکه می‌خواند.
-در مرورگر، کد <span dir="ltr">QR</span> این زبانه همان صفحه را روی تلفن باز می‌کند و انتقال فایل می‌تواند به دستگاهی که صفحه را ارائه می‌دهد بارگذاری یا از آن دانلود کند.
 
-در برنامهٔ دسکتاپ، بخش **<span dir="ltr">Dump Forge</span> روی <span dir="ltr">PS5</span>** (<span dir="ltr">Dump Forge on PS5</span>) برنامهٔ <span dir="ltr">Dump Forge</span> را با یک کلیک روی کنسول نصب می‌کند: نشانی کنسول را وارد کنید و **نصب روی <span dir="ltr">PS5</span>** (<span dir="ltr">Install on PS5</span>) را بزنید. برنامه نسخهٔ منتشرشده‌ای را که با نسخهٔ همین برنامه مطابقت دارد (یا جدیدترین نسخه) را از <span dir="ltr">GitHub</span> دانلود می‌کند و به بارگذار <span dir="ltr">ELF</span> کنسول می‌فرستد تا آن را اجرا کند (کنسول به اینترنت نیاز ندارد).
+در مرورگر، کد <span dir="ltr">QR</span> این زبانه همان صفحه را روی تلفن باز می‌کند و در آنجا می‌توانید با انتقال فایل، فایل‌ها را روی دستگاهی که صفحه را ارائه می‌دهد بارگذاری کنید یا از آن دانلود کنید.
+
+در برنامهٔ دسکتاپ، بخش **<span dir="ltr">Dump Forge</span> روی <span dir="ltr">PS5</span>** (<span dir="ltr">Dump Forge on PS5</span>) برنامهٔ <span dir="ltr">Dump Forge</span> را با یک کلیک روی کنسول نصب می‌کند: نشانی کنسول را وارد کنید و **نصب روی <span dir="ltr">PS5</span>** (<span dir="ltr">Install on PS5</span>) را بزنید. برنامه نسخهٔ منتشرشده‌ای را که با نسخهٔ خودش مطابقت دارد (یا جدیدترین نسخه) از <span dir="ltr">GitHub</span> دانلود می‌کند و به بارگذار <span dir="ltr">ELF</span> کنسول می‌فرستد تا آن را اجرا کند. کنسول به اینترنت نیاز ندارد.
 گزینهٔ **ارسال <span dir="ltr">payload</span>** (<span dir="ltr">Send a payload</span>) هر فایل <span dir="ltr">ELF</span> دیگری را به همین روش از رایانه می‌فرستد. هر دو به یک بارگذار <span dir="ltr">ELF</span> نیاز دارند که روی شبکه گوش دهد (درگاه 9021).
 
 ## دانلود و اجرا
 
 هر دانلود در صفحهٔ <span dir="ltr">Releases</span> یک تک‌فایل است، نه آرشیو: برنامهٔ مناسب سیستم و معماری شما (<span dir="ltr">arm64</span> یا <span dir="ltr">x86-64</span>)، یا ابزار خط فرمان مستقل <span dir="ltr">`ps5-dump-forge-cli-<version>-<os>-<arch>`</span>.
-چیزی برای نصب وجود ندارد و برنامه فقط داده‌های <span dir="ltr">WebView</span> خودش را می‌نویسد.
-برنامه و صفحهٔ کنسول در هر بار شروع، <span dir="ltr">GitHub</span> را برای نسخهٔ جدیدتر بررسی می‌کنند و آن را پیشنهاد می‌دهند: **به‌روزرسانی** (<span dir="ltr">Update</span>) برنامهٔ دسکتاپ را در همان‌جا جایگزین و دوباره راه‌اندازی می‌کند (اگر پوشه قابل نوشتن نباشد، به‌جای آن دانلود را در مرورگر باز می‌کند)؛ روی <span dir="ltr">PS5</span> هم <span dir="ltr">payload</span> جدید را دانلود می‌کند و به بارگذار <span dir="ltr">ELF</span> می‌سپارد.
+چیزی برای نصب وجود ندارد. برنامه جز فایل‌هایی که خودتان می‌خواهید، فقط داده‌های <span dir="ltr">WebView</span> خودش و داده‌های زبانهٔ اتصال (کلید این دستگاه و دستگاه‌های ذخیره‌شده) را می‌نویسد.
+
+برنامه و صفحهٔ کنسول در هر بار شروع، <span dir="ltr">GitHub</span> را برای نسخهٔ جدیدتر بررسی می‌کنند و آن را پیشنهاد می‌دهند. **به‌روزرسانی** (<span dir="ltr">Update</span>) برنامهٔ دسکتاپ را در همان‌جا جایگزین و دوباره راه‌اندازی می‌کند (اگر پوشه قابل نوشتن نباشد، به‌جای آن دانلود را در مرورگر باز می‌کند). روی <span dir="ltr">PS5</span> هم <span dir="ltr">payload</span> جدید را دانلود می‌کند و به بارگذار <span dir="ltr">ELF</span> می‌سپارد.
 
 ### <span dir="ltr">PS5</span> (جیلبریک‌شده، با یک بارگذار <span dir="ltr">ELF</span>)
 
-- **بارگذاری** با هر بارگذار <span dir="ltr">ELF</span>: فایل <span dir="ltr">`ps5-dump-forge-<version>-ps5.elf`</span> را به درگاه 9021 از <span dir="ltr">elfldr</span> بفرستید (<span dir="ltr">`nc -w 3 <ps5-ip> 9021 < ps5-dump-forge-<version>-ps5.elf`</span>)، یا مسیر فایل را در <span dir="ltr">`autoload.txt`</span> بارگذار خودکار (<span dir="ltr">autoloader</span>) قرار دهید، یا از **نصب روی <span dir="ltr">PS5</span>** (<span dir="ltr">Install on PS5</span>) در زبانهٔ اتصال برنامهٔ دسکتاپ استفاده کنید. یک اعلان خبر می‌دهد که <span dir="ltr">Dump Forge</span> اجرا شده است؛ آن را از آیکنش باز کنید.
+- **بارگذاری** با هر بارگذار <span dir="ltr">ELF</span>: فایل <span dir="ltr">`ps5-dump-forge-<version>-ps5.elf`</span> را به درگاه 9021 از <span dir="ltr">elfldr</span> بفرستید (<span dir="ltr">`nc -w 3 <ps5-ip> 9021 < ps5-dump-forge-<version>-ps5.elf`</span>)، یا مسیر فایل را در <span dir="ltr">`autoload.txt`</span> بارگذار خودکار (<span dir="ltr">autoloader</span>) قرار دهید، یا از **نصب روی <span dir="ltr">PS5</span>** (<span dir="ltr">Install on PS5</span>) در زبانهٔ اتصال برنامهٔ دسکتاپ استفاده کنید. یک اعلان خبر می‌دهد که <span dir="ltr">Dump Forge</span> اجرا شده است؛ سپس آن را از آیکنش باز کنید.
 - **به‌روز نگه داشتن با <span dir="ltr">[ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager)</span>:** نشانی <span dir="ltr">`https://github.com/quer3q/ps5-dump-forge/releases/latest/download/payloads.json`</span> را به‌عنوان مخزن سفارشی اضافه کنید. هر نسخهٔ منتشرشده این کاتالوگ را همراه دارد (فایل <span dir="ltr">`.elf`</span> و <span dir="ltr">SHA-256</span> آن، که مدیر در هر دانلود بررسی می‌کند)؛ <span dir="ltr">`latest`</span> جدیدترین نسخه‌ای است که پیش‌انتشار (<span dir="ltr">pre-release</span>) نباشد. **به‌روزرسانی** (<span dir="ltr">Update</span>) خود <span dir="ltr">Dump Forge</span> نسخهٔ موجود در مدیر را تغییر نمی‌دهد: اگر مدیر، <span dir="ltr">Dump Forge</span> را هنگام بوت بارگذاری می‌کند، همان نسخه‌ای را اجرا می‌کند که آخرین بار خودش نصب کرده است؛ پس آن را در مدیر هم به‌روزرسانی کنید.
 - **باز کردن رابط کاربری** از آیکن <span dir="ltr">Dump Forge</span>، یا در هر مرورگری روی همان شبکه: <span dir="ltr">`http://<ps5-ip>:8095`</span>. در مرورگر کنسول، **<span dir="ltr">L2</span>** / **<span dir="ltr">R2</span>** بین زبانه‌ها جابه‌جا می‌شوند.
 
@@ -115,12 +119,12 @@
 فایل <span dir="ltr">`ps5-dump-forge-<version>-windows-x86-64.exe`</span> یا <span dir="ltr">`...-windows-arm64.exe`</span> را اجرا کنید. برنامه از <span dir="ltr">Microsoft Edge WebView2 Runtime</span> استفاده می‌کند که <span dir="ltr">Windows 11</span> و بیشتر رایانه‌های <span dir="ltr">Windows 10</span> از قبل آن را دارند.
 آن را در پوشه‌ای نگه دارید که اجازهٔ نوشتن در آن را دارید (نه <span dir="ltr">Program Files</span> و نه یک اشتراک شبکه)، چون داده‌های <span dir="ltr">WebView</span> خود را در پوشهٔ <span dir="ltr">`data/webview`</span> در کنار خودش نگه می‌دارد.
 برنامه امضا نشده است، بنابراین <span dir="ltr">SmartScreen</span> ممکن است جلوی نخستین اجرا را بگیرد: روی **<span dir="ltr">More info</span>** و سپس **<span dir="ltr">Run anyway</span>** کلیک کنید.
-اگر <span dir="ltr">WebView2</span> موجود نباشد یا خراب باشد، برنامه به‌جای نمایش یک پنجرهٔ خالی می‌گوید چه باید کرد.
+اگر <span dir="ltr">WebView2</span> موجود نباشد یا خراب باشد، برنامه به شما می‌گوید چه باید کرد.
 
 
 ### <span dir="ltr">Linux</span> (<span dir="ltr">x86-64</span> یا <span dir="ltr">arm64</span>، با <span dir="ltr">glibc 2.35</span> یا بالاتر، مثلاً <span dir="ltr">Ubuntu 22.04</span> یا جدیدتر)
 
-دستور <span dir="ltr">`chmod +x ps5-dump-forge-<version>-linux-x86-64.AppImage`</span> (یا <span dir="ltr">`...-linux-arm64.AppImage`</span>) را اجرا کنید و سپس برنامه را از پوشه‌ای که اجازهٔ نوشتن در آن را دارید اجرا کنید؛ داده‌های <span dir="ltr">WebView</span> خود را در <span dir="ltr">`data/`</span> در کنار خودش نگه می‌دارد.
+دستور <span dir="ltr">`chmod +x ps5-dump-forge-<version>-linux-x86-64.AppImage`</span> (یا <span dir="ltr">`...-linux-arm64.AppImage`</span>) را اجرا کنید و سپس برنامه را از پوشه‌ای که اجازهٔ نوشتن در آن را دارید اجرا کنید؛ داده‌های <span dir="ltr">WebView</span> خود را در پوشهٔ <span dir="ltr">`data/webview`</span> در کنار خودش نگه می‌دارد.
 اگر <span dir="ltr">FUSE 2</span> (<span dir="ltr">`libfuse2`</span>) ندارید، آن را با <span dir="ltr">`--appimage-extract-and-run`</span> اجرا کنید.
 
 ### ابزار خط فرمان
@@ -128,6 +132,9 @@
 <span dir="ltr">`ps5-dump-forge-cli-<version>-<os>-<arch>`</span> (در <span dir="ltr">Windows</span> با پسوند <span dir="ltr">`.exe`</span>) دانلود جداگانهٔ خودش را دارد؛ در <span dir="ltr">macOS</span> و <span dir="ltr">Linux</span> برای آن <span dir="ltr">`chmod +x`</span> را اجرا کنید.
 نسخهٔ <span dir="ltr">Linux</span> به‌صورت ایستا (<span dir="ltr">static</span>) پیوند داده شده است، پس روی <span dir="ltr">NAS</span>، <span dir="ltr">Alpine</span> یا <span dir="ltr">glibc</span> قدیمی‌تر هم اجرا می‌شود.
 فرمان <span dir="ltr">`update --install`</span> آن را با جدیدترین نسخه جایگزین می‌کند.
+
+رابط کاربری وب کامل در آن گنجانده شده است، مثلاً برای <span dir="ltr">NAS</span> یا سروری بدون نمایشگر: <span dir="ltr">`ps5-dump-forge serve --root <folder>`</span> را اجرا کنید و <span dir="ltr">`http://<its-ip>:8095`</span> را در هر مرورگری باز کنید. <span dir="ltr">`--root`</span> پوشه‌ای است که مرورگر فایل از آن شروع می‌شود (برای پوشه‌های بیشتر آن را تکرار کنید) و <span dir="ltr">`--port`</span> پورت را تغییر می‌دهد. رمز عبوری در کار نیست، پس هر کسی در شبکه می‌تواند از آن استفاده کند.
+
 مثال‌ها (با نام فایل تغییریافته به <span dir="ltr">`ps5-dump-forge`</span>):
 
 <div dir="ltr" align="left">
