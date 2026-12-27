@@ -1044,7 +1044,7 @@ const ru: Messages = {
     /** The Queue's tags of a Dump check and a Compare job. */
     patchTag: "Патч",
     makePatchTag: "Создание патча",
-    makePatchType: "Пакет обновления для своей базовой игры: установите его поверх базы через Debug Settings › Package Installer. На консоли пока не проверялся.",
+    makePatchType: "Пакет обновления для своей базовой игры: установите его поверх базы через Debug Settings › Package Installer.",
     checkTag: "Проверка игры",
     compareTag: "Сравнение",
   },

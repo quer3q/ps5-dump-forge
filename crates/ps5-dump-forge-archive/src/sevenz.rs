@@ -234,7 +234,7 @@ fn dictionary(id: &[u8], props: &[u8]) -> Option<u64> {
         _ => None,
     }
 }
-/// What one block's LZMA2 decode workers may hold together, so a job stays inside 512 MiB.
+/// What one block's LZMA2 decode workers may hold together, so a job stays inside 728 MiB.
 const DECODE_BUDGET: u64 = 256 << 20;
 // ponytail: past this a solid block decodes on one thread (the walk is an extra read).
 const WALK_MAX: u64 = 1 << 30;

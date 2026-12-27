@@ -30,6 +30,8 @@ const COMPRESSED_META_GAP: u64 = 0x40_0000;
 /// finalized-image header carries excludes it (measured: the sample's three uroot files
 /// count as two).
 const PFS_VERSION_DAT: &str = "pfs-version.dat";
+/// What opens a Publishing Tools 2.79 image, in this order, before the keystone.
+const OWN_LEAD: [&str; 2] = ["sce_sys/about/right.sprx", "sce_sys/pfs-version.dat"];
 
 /// Inner inode numbers 0..=3 are the super-root and its three tables.
 pub const SUPER_ROOT_INODE: u32 = 0;
@@ -113,6 +115,8 @@ pub struct PlannedFile {
     /// An executable (SELF or ELF): `eboot.bin`, the `.prx`/`.sprx` modules. Set by
     /// [`Plan::mark_modules`], which reads the file's header.
     pub module: bool,
+    /// PlayGo chunk; 0 unless the build keeps the dump's own chunks.
+    pub chunk: u16,
 }
 
 impl Plan {
@@ -256,6 +260,10 @@ pub struct Plan {
     pub metadata: MetadataLayout,
     /// Directories below uroot plus every file: the count the header carries at `0x94`.
     pub content_inodes: u32,
+    /// The header's `0x98`.
+    pub afids: u32,
+    /// The header's `0xFC`: empty files numbered after the data; 0 without the game's own chunks.
+    pub empty_files: u32,
     /// App-payload (non-`sce_sys`, non-marker) file count for the header's `0xF0`.
     pub app_file_count: u32,
 }
@@ -339,7 +347,7 @@ pub fn build_with(input: &[SourceFile], spread: bool) -> Result<Plan> {
 /// Like [`build_with`], keeping `empty_dirs` (source-relative paths) as directories with
 /// nothing in them.
 pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> Result<Plan> {
-    plan_tree(input, empty_dirs, spread, None)
+    plan_tree(input, empty_dirs, spread, None, &|_| 0)
 }
 
 /// A base image's afid slots a delta build keeps (see [`crate::delta`]).
@@ -360,7 +368,18 @@ pub fn build_tree_delta(
     empty_dirs: &[String],
     slots: &Slots,
 ) -> Result<Plan> {
-    plan_tree(input, empty_dirs, true, Some(slots))
+    plan_tree(input, empty_dirs, true, Some(slots), &|_| 0)
+}
+
+/// Like [`build_tree`], with each file in chunk `chunk_of(path)`: afid order then lays the
+/// files out chunk by chunk (stable), the keystone in chunk 0 and first.
+pub fn build_tree_chunked(
+    input: &[SourceFile],
+    empty_dirs: &[String],
+    spread: bool,
+    chunk_of: &dyn Fn(&str) -> u16,
+) -> Result<Plan> {
+    plan_tree(input, empty_dirs, spread, None, chunk_of)
 }
 
 fn plan_tree(
@@ -368,6 +387,7 @@ fn plan_tree(
     empty_dirs: &[String],
     spread: bool,
     slots: Option<&Slots>,
+    chunk_of: &dyn Fn(&str) -> u16,
 ) -> Result<Plan> {
     let mut files: Vec<PlannedFile> = input
         .iter()
@@ -383,6 +403,7 @@ fn plan_tree(
             sce_sys: f.path.starts_with("sce_sys/"),
             generated: false,
             module: false,
+            chunk: chunk_of(&f.path),
         })
         .collect();
     if !files.iter().any(|f| f.path == KEYSTONE) {
@@ -398,6 +419,7 @@ fn plan_tree(
             sce_sys: true,
             generated: true,
             module: false,
+            chunk: 0,
         });
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -526,6 +548,31 @@ fn plan_tree(
         held.sort_by_key(|&fi| crate::playgo::placeholder_index(&files[fi].path));
         afid_order = game.into_iter().chain(held).collect();
     }
+    let own = files.iter().any(|f| f.chunk != 0);
+    if own {
+        // The files that lead the image are chunk 0's, whatever the map says: each chunk is one run.
+        for f in files
+            .iter_mut()
+            .filter(|f| f.path == KEYSTONE || OWN_LEAD.contains(&f.path.as_str()))
+        {
+            f.chunk = 0;
+        }
+        // Publishing Tools 2.79 keeps the project's file order inside a chunk (fix15's: names
+        // compared without case, files and folders mixed) and numbers the empty files last.
+        afid_order.sort_by_cached_key(|&fi| {
+            let f = &files[fi];
+            let lead = (OWN_LEAD.iter().chain([&KEYSTONE]))
+                .position(|p| *p == f.path)
+                .unwrap_or(3);
+            let name: Vec<String> = f.path.split('/').map(str::to_lowercase).collect();
+            (f.size == 0, lead, f.chunk, name)
+        });
+    }
+    let empty_files = match own {
+        true => files.iter().filter(|f| f.size == 0).count(),
+        false => 0,
+    };
+    let filled = files.len() - empty_files;
     // A delta build's reused files lead, in base afid order, which is also their base order.
     let base_of = |path: &str| slots.and_then(|s| s.reused.get(path).copied());
     let (mut kept, rest): (Vec<usize>, Vec<usize>) = afid_order
@@ -540,6 +587,8 @@ fn plan_tree(
     for (afid, &fi) in afid_order.iter().enumerate() {
         files[fi].afid = match base_of(&files[fi].path) {
             Some((at, _)) => at,
+            // The data end and the metadata base take the two afids before the empty files.
+            None if afid >= filled => afid as u32 + 2,
             None => (first_new + afid - reused) as u32,
         };
     }
@@ -562,7 +611,14 @@ fn plan_tree(
         // next 256 KiB window. Measured on a FW 5.10 Phat: nine such pairs in Minecraft gave
         // status 0x80010022 on each and an image nine windows too long, and the mount failed.
         // Spider-Man 2 has none. Moving the next file up by at most 15 bytes costs nothing.
-        if spread {
+        if own && files[fi].size == 0 {
+            files[fi].logical_offset = cursor;
+            files[fi].on_disk_offset = on_disk;
+            files[fi].parent_inode = dirs[parent_of(&dirs, &files[fi].path)?].inode;
+            continue;
+        }
+        // Publishing Tools 2.79 packs every file: `pfs-version.dat` and the keystone share a unit.
+        if spread && !own {
             if let Some(prev) = last_start {
                 if cursor / 16 == prev / 16 {
                     cursor = (prev / 16 + 1) * 16;
@@ -767,7 +823,15 @@ fn plan_tree(
     let ndblock = meta_base / BLOCK + metadata_blocks;
     layout.blocks = metadata_blocks;
 
-    let content_inodes = files.len() as u32 + dirs.len() as u32 - 1;
+    // Publishing Tools 2.79: `0x94` is the afid of the first empty file, `0x98` the afid count.
+    let content_inodes = match own {
+        true => filled as u32 + 2,
+        false => files.len() as u32 + dirs.len() as u32 - 1,
+    };
+    let afids = match own {
+        true => files.len() as u32 + 2,
+        false => content_inodes,
+    };
     let app_file_count = files
         .iter()
         .filter(|f| !f.sce_sys && file_name(&f.path) != PFS_VERSION_DAT)
@@ -787,6 +851,8 @@ fn plan_tree(
         metadata_blocks,
         metadata: layout,
         content_inodes,
+        afids,
+        empty_files: empty_files as u32,
         app_file_count,
     })
 }
@@ -1135,6 +1201,86 @@ mod tests {
 mod afid_tests {
     use super::*;
     use crate::source::SourceFile;
+
+    /// The own layout's order: the three lead files, each chunk's files by name without case,
+    /// then two free afids and the empty files, which the header counts apart.
+    #[test]
+    fn own_layout_numbers_empty_files_last() {
+        let paths = [
+            KEYSTONE,
+            OWN_LEAD[0],
+            OWN_LEAD[1],
+            "Upper",
+            "a/x",
+            "a.b",
+            "empty",
+            "late",
+        ];
+        let files: Vec<SourceFile> = (paths.iter())
+            .map(|p| SourceFile {
+                path: (*p).to_string(),
+                size: if *p == "empty" { 0 } else { 10 },
+            })
+            .collect();
+        let plan = build_tree_chunked(&files, &[], true, &|p| u16::from(p == "a/x")).unwrap();
+        let order: Vec<(&str, u32, u64)> = (plan.afid_order.iter())
+            .map(|&fi| &plan.files[fi])
+            .map(|f| (f.path.as_str(), f.afid, f.logical_offset))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                (OWN_LEAD[0], 0, 0),
+                (OWN_LEAD[1], 1, 10),
+                (KEYSTONE, 2, 20),
+                ("a.b", 3, 30),
+                ("late", 4, 40),
+                ("Upper", 5, 50),
+                ("a/x", 6, 60),
+                ("empty", 9, 70),
+            ]
+        );
+        assert_eq!(plan.afid_to_ino[8..10], [-1, -1]);
+        assert_eq!(
+            (plan.content_inodes, plan.afids, plan.empty_files),
+            (9, 10, 1)
+        );
+    }
+
+    /// The dump's chunks group afid order (stably, the keystone first); no chunk is `build_tree`.
+    #[test]
+    fn files_group_by_chunk() {
+        let files: Vec<SourceFile> = [KEYSTONE, "a", "b", "c", "d"]
+            .iter()
+            .map(|p| SourceFile {
+                path: (*p).to_string(),
+                size: if *p == KEYSTONE { KEYSTONE_LEN } else { 70_000 },
+            })
+            .collect();
+        let chunk_of = |p: &str| match p {
+            "a" => 2,
+            "b" | "d" => 1,
+            _ => 0,
+        };
+        let plan = build_tree_chunked(&files, &[], true, &chunk_of).unwrap();
+        let order: Vec<&str> = plan
+            .afid_order
+            .iter()
+            .map(|&fi| plan.files[fi].path.as_str())
+            .collect();
+        assert_eq!(order, [KEYSTONE, "c", "b", "d", "a"]);
+        let placed = |p: &Plan| {
+            p.afid_order
+                .iter()
+                .map(|&fi| (fi, p.files[fi].logical_offset, p.files[fi].on_disk_offset))
+                .collect::<Vec<_>>()
+        };
+        for spread in [false, true] {
+            let plain = build_tree(&files, &[], spread).unwrap();
+            let zero = build_tree_chunked(&files, &[], spread, &|_| 0).unwrap();
+            assert_eq!(placed(&plain), placed(&zero));
+        }
+    }
 
     /// An empty source directory stays a directory: Minecraft ships an empty `data/shaders`,
     /// and PSVIETHOA's working package keeps it.

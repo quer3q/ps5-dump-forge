@@ -991,7 +991,7 @@ const ja: Messages = {
     /** The Queue's tags of a Dump check and a Compare job. */
     patchTag: "パッチ",
     makePatchTag: "パッチ作成",
-    makePatchType: "ベースゲーム用のアップデートパッケージ: Debug Settings › Package Installer からベースの上にインストールします。コンソールではまだ試していません。",
+    makePatchType: "ベースゲーム用のアップデートパッケージ: Debug Settings › Package Installer からベースの上にインストールします。",
     checkTag: "ゲームチェック",
     compareTag: "比較",
   },

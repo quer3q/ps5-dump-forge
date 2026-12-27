@@ -375,6 +375,9 @@ fn an_additional_content_pkg_shows_its_entitlement_key() {
     let plain = root.join("plain.pkg");
     run(request(&src, Format::Pkg, &plain)).1.unwrap();
     assert_eq!(inspect(&plain).unwrap().entitlement_key, None);
+    // Its class flags hold the bit that marks a game's own PlayGo layout: its tables stay unlisted.
+    let tree = ps5_dump_forge_fpkg::FpkgSource::open(&plain, None).unwrap();
+    assert!(!tree.files().iter().any(|f| f.path.contains("playgo")));
 }
 
 #[test]
@@ -2012,6 +2015,79 @@ fn a_folder_over_its_base_makes_an_update_package() {
             .any(|n| n.contains(".target.pkg") || n.ends_with(".part")),
         "{names:?}"
     );
+}
+
+/// A package built with the game's own PlayGo layout keeps it as a source again, and takes a patch
+/// although its empty files are numbered past the file slots.
+#[test]
+fn an_own_layout_package_keeps_its_layout_and_takes_a_patch() {
+    use ps5upload_fpkg::{PkgFile, cnt, fih};
+    let tables = |pkg: &Path| -> Vec<(&str, Vec<u8>)> {
+        let mut file = PkgFile::open(pkg).unwrap();
+        let head = file.read_at(0, fih::HEADER_LEN).unwrap();
+        let c = cnt::read(&mut file, fih::parse(&head).unwrap().cnt_offset).unwrap();
+        [
+            (cnt::ids::PLAYGO_CHUNK, "playgo-chunk.dat"),
+            (cnt::ids::PLAYGO_HASH_TABLE, "playgo-hash-table.dat"),
+            (cnt::ids::PLAYGO_FICM, "playgo-ficm.dat"),
+            (cnt::ids::PLAYGO_SCENARIO_JSON, "playgo-scenario.json"),
+        ]
+        .map(|(id, name)| (name, c.payload(c.entry(id).unwrap()).to_vec()))
+        .into()
+    };
+    let kept = |events: &[Event]| {
+        events.iter().any(|e| {
+            matches!(e, Event::Log { line, .. } if line.contains("keeping the game's own layout: 3"))
+        })
+    };
+    let root = dir("own-layout");
+    let (src, patch) = (root.join("src"), root.join("patch"));
+    game(&src);
+    let param = br#"{"titleId":"PPSA01234","contentId":"UP0000-PPSA01234_00-TESTTESTTESTTEST","contentVersion":"01.000.000"}"#;
+    write(&src, "sce_sys/param.json", param);
+    for i in 0..8 {
+        write(&src, &format!("data/n{i:02}.bin"), &noise(200 * 1024, i));
+    }
+    // Three chunks in the generated layout; its tables are then the dump's own.
+    let defs = br#"<chunks><chunk id="2"/></chunks>"#;
+    write(&src, "sce_sys/playgo-chunkdefs.xml", defs);
+    let plain = root.join("plain.pkg");
+    run(request(&src, Format::Pkg, &plain)).1.unwrap();
+    for (name, data) in tables(&plain) {
+        write(&src, &format!("sce_sys/{name}"), &data);
+    }
+    let base = root.join("base.pkg");
+    let (events, result) = run(request(&src, Format::Pkg, &base));
+    result.unwrap();
+    assert!(kept(&events), "{events:?}");
+
+    let again = root.join("again.pkg");
+    let req = ConvertRequest {
+        full_verify: true,
+        ..request(&base, Format::Pkg, &again)
+    };
+    let (events, result) = run(req);
+    result.unwrap();
+    assert!(kept(&events), "{events:?}");
+    assert!(tables(&again) == tables(&base));
+
+    write(&patch, "data/n05.bin", &noise(200 * 1024, 99));
+    let update = root.join("update.pkg");
+    let req = ConvertRequest {
+        patch_base: Some(base.clone()),
+        ..request(&patch, Format::Pkg, &update)
+    };
+    run(req).1.unwrap();
+    let applied = root.join("applied");
+    let req = ConvertRequest {
+        patch_base: Some(base.clone()),
+        ..request(&update, Format::Folder, &applied)
+    };
+    run(req).1.unwrap();
+    let got: std::collections::HashMap<_, _> = tree_bytes(&applied).into_iter().collect();
+    assert_eq!(got["data/zero.bin"], b"");
+    assert_eq!(got["data/n05.bin"], noise(200 * 1024, 99));
+    assert_eq!(got["data/n04.bin"], noise(200 * 1024, 4));
 }
 
 /// `patch_rebuild`: the target is a plain rebuild, the update still opens over its base and carries blocks.

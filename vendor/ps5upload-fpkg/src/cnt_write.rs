@@ -67,6 +67,49 @@ pub const PRESENTATION: [(u32, &str, &str); 10] = [
     (ids::PIC2_DDS, "sce_sys/pic2.dds", "pic2.dds"),
 ];
 
+/// `icon0_NN`, `pic1_NN` and `pic2_NN` for languages 0 to 30 and `playgo-scenarioNN` for scenarios
+/// 0 to 15, `.png` and `.dds`.
+macro_rules! localized {
+    ($($n:literal $lang:literal),*; $($m:literal $scenario:literal),*) => {
+        &[
+            (0x100C, "sce_sys/shareoverlayimage.png", "shareoverlayimage.png"),
+            $(
+                (0x1201 + $n, concat!("sce_sys/icon0_", $lang, ".png"), concat!("icon0_", $lang, ".png")),
+                (0x1281 + $n, concat!("sce_sys/icon0_", $lang, ".dds"), concat!("icon0_", $lang, ".dds")),
+                (0x1241 + $n, concat!("sce_sys/pic1_", $lang, ".png"), concat!("pic1_", $lang, ".png")),
+                (0x12C1 + $n, concat!("sce_sys/pic1_", $lang, ".dds"), concat!("pic1_", $lang, ".dds")),
+                (0x2041 + $n, concat!("sce_sys/pic2_", $lang, ".png"), concat!("pic2_", $lang, ".png")),
+                (0x2061 + $n, concat!("sce_sys/pic2_", $lang, ".dds"), concat!("pic2_", $lang, ".dds")),
+            )*
+            $(
+                (
+                    0x3010 + $m,
+                    concat!("sce_sys/playgo-scenario", $scenario, ".png"),
+                    concat!("playgo-scenario", $scenario, ".png"),
+                ),
+                (
+                    0x3050 + $m,
+                    concat!("sce_sys/playgo-scenario", $scenario, ".dds"),
+                    concat!("playgo-scenario", $scenario, ".dds"),
+                ),
+            )*
+        ]
+    };
+}
+
+/// The localized and scenario images and the share overlay, container only like
+/// [`CONTAINER_ONLY`], ids as Publishing Tools 2.79 numbers them. Only a build that keeps the
+/// game's own PlayGo layout carries them so ([`CntParams::own_layout`]).
+pub const LOCALIZED: &[(u32, &str, &str)] = localized!(
+    0 "00", 1 "01", 2 "02", 3 "03", 4 "04", 5 "05", 6 "06", 7 "07", 8 "08", 9 "09", 10 "10", 11 "11", 12 "12", 13 "13", 14 "14", 15 "15", 16 "16", 17 "17", 18 "18", 19 "19", 20 "20", 21 "21", 22 "22", 23 "23", 24 "24", 25 "25", 26 "26", 27 "27", 28 "28", 29 "29", 30 "30";
+    0 "00", 1 "01", 2 "02", 3 "03", 4 "04", 5 "05", 6 "06", 7 "07", 8 "08", 9 "09", 10 "10", 11 "11", 12 "12", 13 "13", 14 "14", 15 "15"
+);
+
+/// Every unprotected file the container carries beside the icons and `param.json`.
+pub fn presentation() -> impl Iterator<Item = &'static (u32, &'static str, &'static str)> {
+    PRESENTATION.iter().chain(LOCALIZED)
+}
+
 /// Artwork and sound the image need not carry once the container does: the installer
 /// extracts the container's copies to `/user/appmeta/<title>/`, which is where the system
 /// reads them, and a Publishing Tools image leaves them out. `param.json`, the trophy and
@@ -355,10 +398,9 @@ pub fn protected_extras(read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Vec<Ex
         .collect()
 }
 
-/// The [`PRESENTATION`] entries `read` finds (a missing or empty file is skipped).
+/// The [`presentation`] entries `read` finds (a missing or empty file is skipped).
 pub fn presentation_extras(read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Vec<ExtraEntry> {
-    PRESENTATION
-        .iter()
+    presentation()
         .filter_map(|(id, path, name)| {
             let data = read(path).filter(|d| !d.is_empty())?;
             Some(ExtraEntry {
@@ -375,7 +417,9 @@ pub fn presentation_extras(read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Vec
 /// `param.json`, then the entries in the `0x2000` range ahead of the image digests; the
 /// PlayGo chunk table and the `0x1000`-range presentation entries follow them, and the two
 /// PlayGo tables close it. Measured on a Publishing Tools package with 26 entries.
-fn body_rank(id: u32) -> (u8, u32) {
+/// Publishing Tools 2.79 (`pt`) puts the protected entries ahead of the image digests and every
+/// other one behind them, by id.
+fn body_rank(id: u32, protected: bool, pt: bool) -> (u8, u32) {
     match id {
         ids::ENTRY_KEYS => (0, 0),
         ids::IMAGE_KEY => (1, 0),
@@ -385,6 +429,7 @@ fn body_rank(id: u32) -> (u8, u32) {
         ids::ENTRY_NAMES => (5, 0),
         ids::PARAM_JSON => (6, 0),
         ids::IMAGE_DIGESTS => (8, 0),
+        _ if pt => (if protected { 7 } else { 9 }, id),
         ids::PLAYGO_CHUNK => (9, 0),
         ids::PLAYGO_HASH_TABLE | ids::PLAYGO_FICM => (11, id),
         0x1000..=0x1FFF => (10, id),
@@ -426,6 +471,8 @@ pub struct CntParams<'a> {
     /// A patch target's base general digests (Content, Game): general slots 10 (`Origin`) and
     /// 12 (`OriginGame`).
     pub origin: Option<[[u8; 32]; 2]>,
+    /// The package keeps the game's own PlayGo layout: written as Publishing Tools 2.79 does.
+    pub own_layout: bool,
 }
 
 /// `PS5UPLOAD_FPKG_DRM_TYPE` (hex, e.g. `0x10`): a diagnostic override of the container's DRM
@@ -515,9 +562,13 @@ impl Body {
     }
 }
 
+/// An RSA encryption of a message under a modulus: [`rsa::pkcs1_encrypt`], or Publishing Tools'
+/// padding ([`crate::ps4_pkg_write::mt_wrap`]).
+type Wrap = fn(&[u8], &[u8]) -> Vec<u8>;
+
 /// The entry-keys slot: the seed digest, seven key digests and seven RSA wraps. Slot 0
 /// wraps the raw passcode, the others the passcode-derived keys.
-fn keys_entry(content_id: &str, passcode: &str) -> Vec<u8> {
+fn keys_entry(content_id: &str, passcode: &str, wrap: Wrap) -> Vec<u8> {
     let mut out = Vec::with_capacity(32 + 7 * 32 + 7 * 384);
     let mut cid = [0u8; 48];
     let n = content_id.len().min(48);
@@ -536,20 +587,20 @@ fn keys_entry(content_id: &str, passcode: &str) -> Vec<u8> {
     for (i, key) in keys.iter().enumerate() {
         let modulus = &keys::PASSCODE_MODULI[i * 384..(i + 1) * 384];
         let message: &[u8] = if i == 0 { passcode.as_bytes() } else { key };
-        out.extend_from_slice(&rsa::pkcs1_encrypt(modulus, message));
+        out.extend_from_slice(&wrap(modulus, message));
     }
     out
 }
 
 /// The image-key slot: 0x800 bytes of back-to-back RSA wraps of the EKPFS.
-fn image_key_entry(ekpfs: &[u8; 32]) -> Vec<u8> {
+fn image_key_entry(ekpfs: &[u8; 32], wrap: Wrap) -> Vec<u8> {
     let mut out = vec![0u8; 0x800];
     let mut at = 0usize;
     while at < out.len() {
-        let wrap = rsa::pkcs1_encrypt(&keys::MOUNT_IMAGE_MODULUS, ekpfs);
-        let n = wrap.len().min(out.len() - at);
-        out[at..at + n].copy_from_slice(&wrap[..n]);
-        at += wrap.len();
+        let block = wrap(&keys::MOUNT_IMAGE_MODULUS, ekpfs);
+        let n = block.len().min(out.len() - at);
+        out[at..at + n].copy_from_slice(&block[..n]);
+        at += block.len();
     }
     out
 }
@@ -559,13 +610,18 @@ fn general_digests(
     header_prefix: &[u8],
     mount_descriptor: &[u8],
     game_digest: &[u8; 32],
-    entry_digest: &dyn Fn(u32) -> Option<[u8; 32]>,
+    digests: &[(u32, [u8; 32])],
     origin: Option<[[u8; 32]; 2]>,
+    own_layout: bool,
 ) -> Vec<u8> {
+    let of = |ids: &dyn Fn(u32) -> bool| -> Vec<u8> {
+        let wanted = digests.iter().filter(|(id, _)| ids(*id));
+        wanted.flat_map(|(_, digest)| *digest).collect()
+    };
+    let mut set = GENERAL_DIGEST_SET;
     let mut out = vec![0u8; GENERAL_LEN];
     out[0x00..0x02].copy_from_slice(&0xD256u16.to_be_bytes());
     out[0x02..0x04].copy_from_slice(&0x0102u16.to_be_bytes());
-    be32_into(&mut out, 0x1C, GENERAL_DIGEST_SET);
     let mut slot = |i: usize, digest: &[u8; 32]| {
         out[0x20 + i * 32..0x40 + i * 32].copy_from_slice(digest);
     };
@@ -579,35 +635,29 @@ fn general_digests(
     pre.extend_from_slice(&header_prefix[0..0x40]);
     pre.extend_from_slice(mount_descriptor);
     slot(2, &sha3(&pre));
-    let mut system = Vec::with_capacity(ids::SYSTEM_DIGEST_IDS.len() * 32);
-    for id in ids::SYSTEM_DIGEST_IDS {
-        if let Some(digest) = entry_digest(id) {
-            system.extend_from_slice(&digest);
-        }
-    }
+    let system = of(&ids::in_system_digest);
     if !system.is_empty() {
         slot(3, &sha3(&system));
     }
-    if let Some(param) = entry_digest(ids::PARAM_JSON) {
-        slot(5, &param);
+    if let Some((_, param)) = digests.iter().find(|(id, _)| *id == ids::PARAM_JSON) {
+        slot(5, param);
     }
-    if let (Some(chunk), Some(hash), Some(ficm)) = (
-        entry_digest(ids::PLAYGO_CHUNK),
-        entry_digest(ids::PLAYGO_HASH_TABLE),
-        entry_digest(ids::PLAYGO_FICM),
-    ) {
-        let mut pre = Vec::with_capacity(96);
-        pre.extend_from_slice(&chunk);
-        pre.extend_from_slice(&hash);
-        pre.extend_from_slice(&ficm);
-        slot(6, &sha3(&pre));
+    // The scenario and its images follow the three tables in Publishing Tools 2.79's packages.
+    let tables = [ids::PLAYGO_CHUNK, ids::PLAYGO_HASH_TABLE, ids::PLAYGO_FICM];
+    let playgo = of(&|id| tables.contains(&id) || (own_layout && ids::is_scenario(id)));
+    slot(6, &sha3(&playgo));
+    let np = of(&|id| own_layout && matches!(id, ids::TROPHY | ids::UDS));
+    if !np.is_empty() {
+        slot(7, &sha3(&np));
+        set |= 1 << 8;
     }
     slot(11, game_digest);
     if let Some([content, game]) = origin {
         slot(10, &content);
         slot(12, &game);
-        be32_into(&mut out, 0x1C, GENERAL_DIGEST_SET | 1 << 11 | 1 << 13);
+        set |= 1 << 11 | 1 << 13;
     }
+    be32_into(&mut out, 0x1C, set);
     out
 }
 
@@ -634,7 +684,7 @@ pub struct Facts {
 }
 
 /// The entry table: the fixed set plus the extras, in id order.
-fn entry_list(extras: &[ExtraEntry]) -> Result<Vec<(u32, u32, &'static str)>> {
+fn entry_list(extras: &[ExtraEntry], own_layout: bool) -> Result<Vec<(u32, u32, &'static str)>> {
     let mut entries: Vec<(u32, u32, &'static str)> = ENTRIES.to_vec();
     for extra in extras {
         if entries.iter().any(|(id, _, _)| *id == extra.id) {
@@ -645,7 +695,9 @@ fn entry_list(extras: &[ExtraEntry]) -> Result<Vec<(u32, u32, &'static str)>> {
         } else {
             0x0800_0000
         };
-        entries.push((extra.id, flags1, extra.name));
+        // Publishing Tools 2.79 names neither the licence nor the title entry.
+        let unnamed = own_layout && (0x0400..=0x0402).contains(&extra.id);
+        entries.push((extra.id, flags1, if unnamed { "" } else { extra.name }));
     }
     entries.sort_by_key(|(id, _, _)| *id);
     Ok(entries)
@@ -661,7 +713,7 @@ pub fn write(p: &CntParams) -> Result<Container> {
     if p.content_id.len() != 36 || !p.content_id.is_ascii() {
         return format_err("content id must be 36 ASCII characters");
     }
-    let entries = entry_list(p.extras)?;
+    let entries = entry_list(p.extras, p.own_layout)?;
     let count = entries.len();
     let digest_table_len = count * 32;
     let ekpfs = derive_pfs_key(p.content_id, p.passcode, 1);
@@ -686,8 +738,13 @@ pub fn write(p: &CntParams) -> Result<Container> {
         reversed.reverse();
         imagedigs.extend_from_slice(&reversed);
     }
-    let keys = keys_entry(p.content_id, p.passcode);
-    let image_key = image_key_entry(&ekpfs);
+    let wrap: Wrap = if p.own_layout {
+        crate::ps4_pkg_write::mt_wrap
+    } else {
+        rsa::pkcs1_encrypt
+    };
+    let keys = keys_entry(p.content_id, p.passcode, wrap);
+    let image_key = image_key_entry(&ekpfs, wrap);
     let general_placeholder = vec![0u8; GENERAL_LEN];
     let table_placeholder = vec![0u8; digest_table_len];
     let payload_of = |id: u32| -> &[u8] {
@@ -713,13 +770,13 @@ pub fn write(p: &CntParams) -> Result<Container> {
         }
     };
     let mut order: Vec<u32> = entries.iter().map(|(id, _, _)| *id).collect();
-    order.sort_by_key(|id| body_rank(*id));
     let key_of = |id: u32| {
         p.extras
             .iter()
             .find(|e| e.id == id)
             .and_then(|e| e.key_index)
     };
+    order.sort_by_key(|id| body_rank(*id, key_of(*id).is_some(), p.own_layout));
     let mut body = Body::new();
     for id in order {
         match key_of(id) {
@@ -809,7 +866,10 @@ pub fn write(p: &CntParams) -> Result<Container> {
     head[0x40..0x64].copy_from_slice(p.content_id.as_bytes());
     be32_into(&mut head, 0x70, p.drm_type);
     be32_into(&mut head, 0x74, p.content_type);
-    be32_into(&mut head, 0x78, p.content_flags);
+    // Publishing Tools 2.79 sets this bit, and 1 at 0x9C, in every game package.
+    let upgradable = p.own_layout && p.content_type == 0x20;
+    let flags = p.content_flags | if upgradable { 0x0800_0000 } else { 0 };
+    be32_into(&mut head, 0x78, flags);
 
     let mut descriptor = vec![0u8; 0x80];
     be32_into(&mut descriptor, 0x00, 1);
@@ -824,10 +884,9 @@ pub fn write(p: &CntParams) -> Result<Container> {
     be64_into(&mut descriptor, 0x28, si_offset);
     be64_into(&mut descriptor, 0x30, si_offset);
     be32_into(&mut descriptor, 0x38, 0x1_0000);
-    let entry_digest = |id: u32| -> Option<[u8; 32]> {
-        let i = entries.iter().position(|(eid, _, _)| *eid == id)?;
-        Some(digests[i * 32..(i + 1) * 32].try_into().unwrap())
-    };
+    let entry_digests: Vec<(u32, [u8; 32])> = (entries.iter().zip(digests.as_chunks::<32>().0))
+        .map(|((id, _, _), digest)| (*id, *digest))
+        .collect();
     // The general digests hash the container's own header bytes, so write the header and
     // descriptor first and hash those.
     body.write_at(0, &head);
@@ -841,8 +900,9 @@ pub fn write(p: &CntParams) -> Result<Container> {
         &head_final,
         &descriptor_final,
         &p.game_digest,
-        &entry_digest,
+        &entry_digests,
         p.origin,
+        p.own_layout,
     );
     let general_at = body.span(ids::GENERAL_DIGESTS).0;
     body.write_at(general_at, &general);
@@ -892,6 +952,7 @@ pub fn write(p: &CntParams) -> Result<Container> {
     be32_into(&mut cnt, 0x7C, padded_end as u32);
     be32_into(&mut cnt, 0x80, 0x2024_0508);
     be32_into(&mut cnt, 0x84, 0x090F_BFC1);
+    be32_into(&mut cnt, 0x9C, u32::from(upgradable));
     cnt[0x200..0x224].copy_from_slice(&head[0x40..0x64]);
     cnt[0x4A0..0x4B0].copy_from_slice(&p.seed);
     // The container's own absolute offset and its region size. Every sample fills both;
@@ -920,7 +981,7 @@ pub fn write(p: &CntParams) -> Result<Container> {
     cnt[0x160..0x180].copy_from_slice(&body_digest);
     let package_digest = sha3(&cnt[..PACKAGE_DIGEST_AT]);
     cnt[PACKAGE_DIGEST_AT..SIGNATURE_AT].copy_from_slice(&package_digest);
-    let signature = rsa::pkcs1_encrypt(&keys::METADATA_MODULUS, &sha3(&cnt[..SIGNATURE_AT]));
+    let signature = wrap(&keys::METADATA_MODULUS, &sha3(&cnt[..SIGNATURE_AT]));
     cnt[SIGNATURE_AT..SIGNATURE_AT + signature.len()].copy_from_slice(&signature);
 
     let slot = |i: usize| -> [u8; 32] { general[0x20 + i * 32..0x40 + i * 32].try_into().unwrap() };
@@ -1008,6 +1069,7 @@ mod tests {
             content_flags: 0x0602_0000,
             inner_size: 0x50000,
             origin: None,
+            own_layout: false,
         }
     }
 
@@ -1291,10 +1353,61 @@ mod tests {
         // Trophy and UDS data are digested but are not part of the system digest.
         let gd = parsed.payload(parsed.entry(ids::GENERAL_DIGESTS).unwrap());
         let mut pre = Vec::new();
-        for eid in ids::SYSTEM_DIGEST_IDS {
-            pre.extend_from_slice(&sha3(parsed.payload(parsed.entry(eid).unwrap())));
+        for e in &parsed.entries {
+            if (0x1006..=0x12FF).contains(&e.id) || (0x2040..=0x207F).contains(&e.id) {
+                pre.extend_from_slice(&sha3(parsed.payload(e)));
+            }
         }
         assert_eq!(&gd[0x20 + 3 * 32..0x40 + 3 * 32], &sha3(&pre));
+
+        // The game's own layout: Publishing Tools 2.79's order, names, digests and flags.
+        let mut own = extras.clone();
+        own.extend(license_extras(id, None));
+        for (id, name) in [
+            (0x120B, "icon0_10.png"),
+            (0x3000, "playgo-scenario.json"),
+            (0x3010, "playgo-scenario00.png"),
+        ] {
+            own.push(ExtraEntry {
+                id,
+                name,
+                data: vec![id as u8; 50],
+                key_index: None,
+            });
+        }
+        p.extras = &own;
+        p.own_layout = true;
+        p.content_type = 0x20;
+        p.content_flags = 0x0202_0000;
+        let parsed = crate::cnt::Cnt::from_bytes(write(&p).unwrap().bytes).unwrap();
+        assert_eq!(parsed.bytes[0x78..0x7C], [0x0A, 0x02, 0, 0]);
+        assert_eq!(parsed.bytes[0x9C..0xA0], [0, 0, 0, 1]);
+        let mut by_offset = parsed.entries.clone();
+        by_offset.sort_by_key(|e| e.offset);
+        let body: Vec<u32> = by_offset.iter().map(|e| e.id).collect();
+        assert_eq!(
+            body,
+            [
+                0x0010, 0x0020, 0x0080, 0x0100, 0x0001, 0x0200, 0x2000, 0x0400, 0x0401, 0x040A,
+                0x1001, 0x1006, 0x100D, 0x1200, 0x120B, 0x1220, 0x1240, 0x1280, 0x12A0, 0x12C0,
+                0x1480, 0x14A0, 0x2010, 0x2011, 0x2040, 0x2060, 0x3000, 0x3010,
+            ]
+        );
+        assert_eq!(parsed.entry(0x0400).unwrap().name_off, 0);
+        let checks = parsed.general_digests(&[3u8; 32]);
+        assert!(checks.iter().all(|(_, ok)| *ok), "{checks:?}");
+        let gd = parsed.payload(parsed.entry(ids::GENERAL_DIGESTS).unwrap());
+        let hashed = |ids: &[u32]| {
+            let pre: Vec<u8> = (ids.iter())
+                .flat_map(|id| sha3(parsed.payload(parsed.entry(*id).unwrap())))
+                .collect();
+            sha3(&pre)
+        };
+        let playgo = [0x1001, 0x2010, 0x2011, 0x3000, 0x3010];
+        assert_eq!(gd[0x20 + 6 * 32..][..32], hashed(&playgo));
+        assert_eq!(gd[0x20 + 7 * 32..][..32], hashed(&[0x1480, 0x14A0]));
+        assert_eq!(gd[0x1C..0x20], [0, 0, 0x11, 0xDE]);
+        p.own_layout = false;
         // A duplicate id is refused rather than written twice.
         let twice = [extras[0].clone(), extras[0].clone()];
         p.extras = &twice;

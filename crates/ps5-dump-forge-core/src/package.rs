@@ -597,6 +597,7 @@ pub(crate) fn run(
     for line in back.conflicts() {
         ctx.log(format!("package reader: {line}"));
     }
+    back.drop_playgo_tables();
     checks.extend(verify::compare(&expected, &mut back, ctx, mode)?);
     drop(back);
     checks.push(CONSOLE.to_string());

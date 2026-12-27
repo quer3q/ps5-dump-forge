@@ -230,6 +230,7 @@ fn kraken_sample() -> Res<KrakenSample> {
                 .collect(),
             delta: [0, 1].map(|i| halves.get(i).is_some_and(Half::is_delta)),
             owner,
+            integrity: None,
         });
         for h in &halves {
             image.extend_from_slice(h.bytes());

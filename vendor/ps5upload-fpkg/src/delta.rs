@@ -252,6 +252,10 @@ pub(crate) fn plan(
     for f in &base.files {
         // A file slot (not the data end or the metadata base) whose boundary is the file's start.
         let at = f.afid as usize;
+        // An own-layout base numbers its empty files past every slot: the target adds them anew.
+        if f.size == 0 && at >= count {
+            continue;
+        }
         if at + 2 >= count || base_fidx[at].0 != f.logical || !afids.insert(at) {
             return format_err(format!(
                 "the base's file table disagrees with its layout descriptor at {}",

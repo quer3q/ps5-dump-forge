@@ -152,6 +152,7 @@ fn build_table(
     next: &mut u64,
     out: &mut Vec<IndirectTable>,
     naps: bool,
+    parent_first: bool,
 ) -> u64 {
     if level == 0 {
         let block = *next;
@@ -167,13 +168,22 @@ fn build_table(
     let per_child = PER_INDIRECT.saturating_pow(level) as u64;
     let mut children = Vec::new();
     let mut at = first_data;
+    // Publishing Tools 2.79 puts a table of tables before the tables it names.
+    let ahead = parent_first.then(|| std::mem::replace(next, *next + 1));
     while at < first_data + data {
         let take = per_child.min(first_data + data - at);
-        children.push(build_table(level - 1, at, take, next, out, naps));
+        children.push(build_table(
+            level - 1,
+            at,
+            take,
+            next,
+            out,
+            naps,
+            parent_first,
+        ));
         at += take;
     }
-    let block = *next;
-    *next += 1;
+    let block = ahead.unwrap_or_else(|| std::mem::replace(next, *next + 1));
     out.push(IndirectTable {
         block,
         children: Some(children),
@@ -185,7 +195,7 @@ fn build_table(
 
 /// The tables the dinode needs to cover `inner_blocks`, laid out from `first_table`.
 pub fn indirect_layout(inner_blocks: u64, first_table: u64) -> Result<IndirectLayout> {
-    cover(inner_blocks, first_table, false)
+    cover(inner_blocks, first_table, false, false)
 }
 
 /// The tables the layout descriptor's own blocks need. Empty while its twelve direct slots
@@ -194,11 +204,11 @@ pub fn naps_indirect_layout(naps_blocks: u64, first_table: u64) -> Result<Indire
     if naps_blocks <= DIRECT_SLOTS as u64 {
         return Ok(IndirectLayout::default());
     }
-    cover(naps_blocks, first_table, true)
+    cover(naps_blocks, first_table, true, false)
 }
 
 /// The dinode's indirect levels over `blocks` blocks of one kind, from `first_table`.
-fn cover(blocks: u64, first_table: u64, naps: bool) -> Result<IndirectLayout> {
+fn cover(blocks: u64, first_table: u64, naps: bool, parent_first: bool) -> Result<IndirectLayout> {
     let mut next = first_table;
     let mut out = Vec::new();
     let mut slots = Vec::new();
@@ -219,7 +229,13 @@ fn cover(blocks: u64, first_table: u64, naps: bool) -> Result<IndirectLayout> {
         let span = (PER_INDIRECT as u64).saturating_pow(level + 1);
         let take = span.min(remaining);
         slots.push(build_table(
-            level, first_data, take, &mut next, &mut out, naps,
+            level,
+            first_data,
+            take,
+            &mut next,
+            &mut out,
+            naps,
+            parent_first,
         ));
         first_data += take;
         remaining -= take;
@@ -234,6 +250,12 @@ fn cover(blocks: u64, first_table: u64, naps: bool) -> Result<IndirectLayout> {
 /// asked for, so a map table in the image's final block reads past the end there; a
 /// directory block, read from its start, does not.
 pub fn layout(inner_blocks: u64, naps_len: u64) -> Result<Layout> {
+    layout_with(inner_blocks, naps_len, false)
+}
+
+/// [`layout`]; `parent_first` numbers each table of tables before its children, as Publishing
+/// Tools 2.79 does.
+pub fn layout_with(inner_blocks: u64, naps_len: u64, parent_first: bool) -> Result<Layout> {
     if inner_blocks == 0 || inner_blocks > max_inner_blocks() {
         return format_err(format!(
             "an inner image of {inner_blocks} blocks is past what a dinode can describe"
@@ -250,7 +272,7 @@ pub fn layout(inner_blocks: u64, naps_len: u64) -> Result<Layout> {
         ));
     }
     let after_naps = inner_blocks + naps_blocks;
-    let indirect = indirect_layout(inner_blocks, after_naps + 4)?;
+    let indirect = cover(inner_blocks, after_naps + 4, false, parent_first)?;
     let naps_indirect =
         naps_indirect_layout(naps_blocks, after_naps + 4 + indirect.tables.len() as u64)?;
     let uroot_block =
@@ -508,6 +530,8 @@ pub fn metadata_blocks(
     push(&mut out, lay.table_block, table);
     push(&mut out, lay.root_block, root_bytes);
     push(&mut out, lay.flt_block, padded(flt_bytes)?);
+    // A table numbered before its children was built after them.
+    table_blocks.sort_by_key(|t| t.0);
     for (index, block) in table_blocks {
         push(&mut out, index, block);
     }
@@ -678,6 +702,18 @@ mod tests {
         );
         assert_eq!(lay.naps_indirect.tables[0].first_data, DIRECT_SLOTS as u64);
         assert!(lay.naps_indirect.tables[0].naps);
+    }
+
+    /// Publishing Tools 2.79's order: a table of tables takes the block before its children.
+    #[test]
+    fn a_table_of_tables_can_come_first() {
+        let blocks = DIRECT_SLOTS as u64 + PER_INDIRECT as u64 + 5;
+        let old = cover(blocks, 100, false, false).unwrap();
+        let new = cover(blocks, 100, false, true).unwrap();
+        assert_eq!(old.slots, [100, 102]);
+        assert_eq!(old.tables[2].children, Some(vec![101]));
+        assert_eq!(new.slots, [100, 101]);
+        assert_eq!(new.tables[2].children, Some(vec![102]));
     }
 
     /// An image past the twelve direct slots exercises the indirect tables.

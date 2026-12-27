@@ -985,7 +985,7 @@ const ko: Messages = {
     /** The Queue's tags of a Dump check and a Compare job. */
     patchTag: "패치",
     makePatchTag: "패치 만들기",
-    makePatchType: "기본 게임용 업데이트 패키지: Debug Settings › Package Installer에서 기본 위에 설치합니다. 콘솔에서는 아직 시험하지 않았습니다.",
+    makePatchType: "기본 게임용 업데이트 패키지: Debug Settings › Package Installer에서 기본 위에 설치합니다.",
     checkTag: "게임 검사",
     compareTag: "비교",
   },

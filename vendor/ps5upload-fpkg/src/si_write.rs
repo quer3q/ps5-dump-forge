@@ -34,6 +34,80 @@ pub fn naps_meta_300(inner_size: u64) -> Vec<u8> {
     d
 }
 
+/// One record of the PlayGo install descriptor `naps_meta_300/301/302/308` (and the
+/// `pgpl`/`pgil`/`pgpi`/`pgpu` records of `naps_meta_18`): a chunk id and the stored range of the
+/// inner image its data occupies, `(id, offset, length)`.
+pub type PgRecord = (u64, u64, u64);
+
+/// The id of the descriptor's last record: the zeros after the data to the end of the stored image.
+pub const META_CHUNK: u64 = 0x3E9;
+
+/// `naps_meta_300/301/302/308` with a record per range: three `u64` (zero, zero, the first
+/// record's offset) and `(id, offset, length)` per record, little-endian (Publishing Tools 2.79's).
+pub fn naps_meta_300_records(records: &[PgRecord]) -> Vec<u8> {
+    let mut d = Vec::with_capacity(24 + records.len() * 24);
+    d.extend_from_slice(&0u64.to_le_bytes());
+    d.extend_from_slice(&0u64.to_le_bytes());
+    d.extend_from_slice(&records.first().map_or(0, |r| r.1).to_le_bytes());
+    for (id, at, len) in records {
+        d.extend_from_slice(&id.to_le_bytes());
+        d.extend_from_slice(&at.to_le_bytes());
+        d.extend_from_slice(&len.to_le_bytes());
+    }
+    d
+}
+
+/// The descriptor's records: one per chunk span `(chunk, first stored byte, end)` widened to whole
+/// 64 KiB units, in chunk order, then [`META_CHUNK`] from `tail_at` (unit-rounded down) to `image_len`.
+pub fn pg_records(spans: &[(u16, u64, u64)], tail_at: u64, image_len: u64) -> Vec<PgRecord> {
+    let mut out: Vec<PgRecord> = spans
+        .iter()
+        .map(|&(k, at, end)| {
+            let at = at / BLOCK * BLOCK;
+            let end = end.max(at + 1).next_multiple_of(BLOCK);
+            (u64::from(k), at, end - at)
+        })
+        .collect();
+    out.sort_by_key(|r| r.0);
+    let tail = (tail_at / BLOCK * BLOCK).min(image_len.saturating_sub(BLOCK));
+    out.push((META_CHUNK, tail, image_len - tail));
+    out
+}
+
+/// [`pg_records`] for a compressed image: each chunk past 0's stored bytes, and the first block
+/// past the data (the zeros', else the metadata's).
+pub fn kraken_pg_records(
+    image: &crate::kraken_image::KrakenImage,
+    plan: &crate::plan::Plan,
+) -> Vec<PgRecord> {
+    use crate::kraken_image::Owner;
+    let mut spans: std::collections::BTreeMap<u16, (u64, u64)> = Default::default();
+    let mut tail_at = image.image_len;
+    for b in &image.blocks {
+        match b.owner {
+            Owner::File(afid) => {
+                let k = plan.files[plan.afid_order[afid]].chunk;
+                if k > 0 {
+                    let e = spans.entry(k).or_insert((u64::MAX, 0));
+                    e.0 = e.0.min(b.stored_at);
+                    e.1 = e.1.max(b.stored_at + b.stored_len());
+                }
+            }
+            _ => tail_at = tail_at.min(b.stored_at),
+        }
+    }
+    let spans: Vec<(u16, u64, u64)> = spans.into_iter().map(|(k, (a, e))| (k, a, e)).collect();
+    pg_records(&spans, tail_at, image.image_len)
+}
+
+/// The SI member Publishing Tools 2.79 adds after the CRC table: the container's scenario entry.
+pub fn scenario_member(content_id: &str, json: &[u8]) -> (String, Vec<u8>) {
+    (
+        format!("config/{content_id}/playgo-scenario.json"),
+        json.to_vec(),
+    )
+}
+
 /// One record of the `naps_meta_18` TLV stream: the tag bytes reversed, a version byte,
 /// three zero bytes, a little-endian u64 length and the payload.
 fn tlv(out: &mut Vec<u8>, tag: &[u8; 4], payload: &[u8]) {
@@ -117,6 +191,7 @@ impl InnerDigests {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn naps_meta_18(
     inner_size: u64,
     digests: &InnerDigests,
@@ -125,6 +200,7 @@ pub fn naps_meta_18(
     data_end: u64,
     meta_base: u64,
     game_digest: &[u8; 32],
+    descriptor: &[u8],
 ) -> Result<Vec<u8>> {
     // The block map: one entry per file, then the data-region holes, then the metadata.
     // co, cs, ps, c0, c1, flag, owner (afid index for file blocks, `None` otherwise).
@@ -155,6 +231,7 @@ pub fn naps_meta_18(
         &blocks,
         meta_base,
         game_digest,
+        descriptor,
     )
 }
 
@@ -170,6 +247,7 @@ pub fn naps_meta_18_blocks(
     blocks: &[Block],
     meta_base: u64,
     game_digest: &[u8; 32],
+    descriptor: &[u8],
 ) -> Result<Vec<u8>> {
     let inner_size = mount_size;
     let inner_blocks = stored_size.div_ceil(BLOCK) as u32;
@@ -304,9 +382,8 @@ pub fn naps_meta_18_blocks(
     tlv(&mut out, b"obdg", &obdg);
 
     // The four descriptor records, then the 16-byte pad.
-    let descriptor = naps_meta_300(inner_size);
     for tag in [b"pgpl", b"pgil", b"pgpi", b"pgpu"] {
-        tlv(&mut out, tag, &descriptor);
+        tlv(&mut out, tag, descriptor);
     }
     let pad = (16 - out.len() % 16) % 16;
     tlv(&mut out, b"zero", &vec![0u8; pad]);
@@ -322,6 +399,156 @@ pub fn naps_meta_18_blocks(
     // decrypts at this sector number and reads as garbage at 0.
     xts.encrypt(keys::NAPS_META_18_TWEAK_SECTOR, &mut out);
     Ok(out)
+}
+
+/// What Publishing Tools 2.79's `naps_meta_18` records of a block's logical bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Integrity {
+    pub digest: [u8; 32],
+    pub checksum: u64,
+    pub rolling: u64,
+}
+
+impl Integrity {
+    /// With `s` the byte sum and `w` the sum of its running values: the checksum is `s` and
+    /// `len + w`, 32 bits each, over all bytes; the rolling hash `s ^ w << 25` in 64 bits over the
+    /// first 64 KiB, short data as if zero-padded to it.
+    pub fn of(bytes: &[u8]) -> Self {
+        let (mut s, mut w) = (0u64, 0u64);
+        let mut sum = |part: &[u8]| {
+            for &b in part {
+                s += u64::from(b);
+                w = w.wrapping_add(s);
+            }
+            (s, w)
+        };
+        let (head, tail) = bytes.split_at(bytes.len().min(BLOCK as usize));
+        let (hs, hw) = sum(head);
+        let (s, w) = sum(tail);
+        let padded = hw + (BLOCK - head.len() as u64) * hs;
+        let high = w.wrapping_add(bytes.len() as u64);
+        Self {
+            digest: sha3(bytes),
+            checksum: s & 0xFFFF_FFFF | high << 32,
+            rolling: hs ^ padded << 25,
+        }
+    }
+}
+
+/// A half's kind in an `i2ob` flag word: raw 9, LZ 5 (4 in the odd half), 2 more with delta
+/// literals, a bare entropy array 1.
+fn half_kind(len: u32, lz: bool, delta: bool, logical: u32, odd: bool) -> u32 {
+    match (lz, len == logical) {
+        (true, _) => 5 - u32::from(odd) + 2 * u32::from(delta),
+        (false, true) => 9,
+        (false, false) => 1,
+    }
+}
+
+/// `naps_meta_18.dat` as Publishing Tools 2.79 writes it: in the clear, version-2 `file` records,
+/// each block with its own digests and PlayGo chunk. `files` are in afid order, `obdg` and `obcc`
+/// the stored blocks' SHA3 and CRC-32C, `descriptor` is `naps_meta_300`'s. `None` when the blocks
+/// were not measured. It marks a few blocks of its own encoder's (flag `0x8...`, a 1 in the second
+/// `ibcl`); none here.
+pub fn naps_meta_18_own(
+    image: &crate::kraken_image::KrakenImage,
+    plan: &crate::plan::Plan,
+    files: &[(String, u64, u64)],
+    obdg: &[[u8; 32]],
+    obcc: &[u8],
+    descriptor: &[u8],
+) -> Option<Vec<u8>> {
+    use crate::kraken_image::Owner;
+    let le = |out: &mut Vec<u8>, words: &[u32]| {
+        out.extend(words.iter().flat_map(|w| w.to_le_bytes()));
+    };
+    let le64 = |out: &mut Vec<u8>, words: &[u64]| {
+        out.extend(words.iter().flat_map(|w| w.to_le_bytes()));
+    };
+    let planned = |afid: usize| &plan.files[plan.afid_order[afid]];
+    let stored_blocks = image.image_len.div_ceil(BLOCK) as u32;
+    let [mut file, mut ftyp, mut ibcl, mut i2ob, mut i2op, mut ihsh, mut rhsh, mut fstr] =
+        <[Vec<u8>; 8]>::default();
+    for (n, b) in image.blocks.iter().enumerate() {
+        let (chunk, module) = match b.owner {
+            Owner::File(afid) => (u64::from(planned(afid).chunk), planned(afid).module),
+            _ => (META_CHUNK, false),
+        };
+        // A file is listed at its first block, so an empty one is not; the zeros are no file.
+        if b.owner != Owner::Gap && (n == 0 || image.blocks[n - 1].owner != b.owner) {
+            let count = (image.blocks[n..].iter())
+                .take_while(|o| o.owner == b.owner)
+                .count();
+            let (name, size) = match b.owner {
+                Owner::File(afid) => (files[afid].0.as_str(), files[afid].2),
+                _ => ("*PFSmetadata", image.mount_size - image.meta_base),
+            };
+            le64(&mut file, &[size]);
+            le(
+                &mut file,
+                &[n as u32, count as u32, chunk as u32, u32::from(module)],
+            );
+            le64(&mut ftyp, &[1, size, size, count as u64, 0, 0, 0]);
+            fstr.extend_from_slice(name.as_bytes());
+            fstr.push(0);
+        }
+        ibcl.push(if module { 0x01 } else { 0x0F });
+        let half = crate::kraken::HALF as u32;
+        let (c0, lz0) = b.halves[0];
+        let (c1, lz1) = b.halves.get(1).copied().unwrap_or((0, false));
+        let mut flag = 0x4000_0000 | half_kind(c0, lz0, b.delta[0], b.len.min(half), false) << 16;
+        if b.halves.len() > 1 {
+            flag |= half_kind(c1, lz1, b.delta[1], b.len - half, true) << 20;
+        }
+        let unit = b.stored_at / BLOCK;
+        le64(&mut i2ob, &[b.stored_at]);
+        le(
+            &mut i2ob,
+            &[c0 + c1, b.len, c0, c1, unit as u32, 0, 1, flag],
+        );
+        le64(&mut i2op, &[b.stored_at, unit]);
+        let measured = b.integrity?;
+        le64(&mut ihsh, &[measured.checksum]);
+        ihsh.extend_from_slice(&measured.digest);
+        le64(&mut ihsh, &[chunk]);
+        le64(&mut rhsh, &[measured.rolling]);
+    }
+    let mut phdr = Vec::new();
+    le(
+        &mut phdr,
+        &[1, 0x50, stored_blocks, UBLOCK as u32, 1, BLOCK as u32],
+    );
+    let mut twek = Vec::new();
+    le(&mut twek, &[0, stored_blocks, 0, 0, 0]);
+
+    let mut out = Vec::new();
+    tlv(&mut out, b"phdr", &phdr);
+    let version = out.len() + 4;
+    tlv(&mut out, b"file", &file);
+    out[version] = 2;
+    tlv(&mut out, b"ftyp", &ftyp);
+    tlv(&mut out, b"ibcl", &ibcl);
+    tlv(&mut out, b"ibcl", &vec![0u8; ibcl.len()]);
+    tlv(&mut out, b"i2ob", &i2ob);
+    tlv(&mut out, b"i2op", &i2op);
+    tlv(&mut out, b"ihsh", &ihsh);
+    tlv(&mut out, b"rhsh", &rhsh);
+    tlv(&mut out, b"fstr", &fstr);
+    tlv(&mut out, b"twek", &twek);
+    tlv(&mut out, b"obdg", obdg.as_flattened());
+    tlv(&mut out, b"obcc", obcc);
+    for tag in [b"pgpl", b"pgil", b"pgpi", b"pgpu"] {
+        tlv(&mut out, tag, descriptor);
+    }
+    tlv(&mut out, b"gitt", b"v1.5.0\0");
+    tlv(
+        &mut out,
+        b"gith",
+        b"7553c74caeba25754fbd4bee717652da631c08e4\0",
+    );
+    let pad = out.len().next_multiple_of(16) - out.len();
+    tlv(&mut out, b"zero", &vec![0u8; pad]);
+    Some(out)
 }
 
 /// A STORED ZIP over the given members, in order, with a fixed DOS timestamp.
@@ -392,7 +619,7 @@ fn dos_time(unix_seconds: i64) -> (u16, u16) {
 }
 
 /// Howard Hinnant's civil-from-days.
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
+pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -408,6 +635,66 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn meta_300_carries_the_inner_geometry() {
+        let m = naps_meta_300(5 * BLOCK);
+        assert_eq!(m.len(), 48);
+        let q = |i: usize| u64::from_le_bytes(m[i * 8..i * 8 + 8].try_into().unwrap());
+        assert_eq!(
+            (q(2), q(3), q(4), q(5)),
+            (4 * BLOCK, 0x3E9, 4 * BLOCK, BLOCK)
+        );
+    }
+
+    #[test]
+    fn meta_300_names_each_chunks_stored_range() {
+        // It Takes Two as Publishing Tools 2.79 built it.
+        let spans: Vec<(u16, u64, u64)> = (1..100u16)
+            .map(|k| {
+                let at = 0xa_2c34_0000 + u64::from(k - 1) * BLOCK;
+                (k, at, at + 0x123)
+            })
+            .rev()
+            .collect();
+        let m = naps_meta_300_records(&pg_records(&spans, 0xa_2c97_0000, 0xa_2c9d_0000));
+        assert_eq!(m.len(), 2424);
+        let q = |i: usize| u64::from_le_bytes(m[i * 8..i * 8 + 8].try_into().unwrap());
+        assert_eq!((q(0), q(1), q(2)), (0, 0, 0xa_2c34_0000));
+        assert_eq!((q(3), q(4), q(5)), (1, 0xa_2c34_0000, BLOCK));
+        assert_eq!((q(297), q(298), q(299)), (99, 0xa_2c96_0000, BLOCK));
+        assert_eq!(
+            (q(300), q(301), q(302)),
+            (META_CHUNK, 0xa_2c97_0000, 0x6_0000)
+        );
+        let m = naps_meta_300_records(&pg_records(&[], 0x5_0123, 0x9_0000));
+        assert_eq!(m.len(), 48);
+        let q = |i: usize| u64::from_le_bytes(m[i * 8..i * 8 + 8].try_into().unwrap());
+        assert_eq!(
+            (q(2), q(3), q(4), q(5)),
+            (0x5_0000, 0x3E9, 0x5_0000, 0x4_0000)
+        );
+    }
+
+    /// Publishing Tools' own values: a block of zeros as in every package of its, and a block
+    /// past 64 KiB.
+    #[test]
+    fn block_reductions_are_publishing_tools() {
+        let of = |bytes: &[u8]| {
+            let i = Integrity::of(bytes);
+            (i.checksum, i.rolling)
+        };
+        assert_eq!(of(&[0; 0x4_0000]), (0x4_0000 << 32, 0));
+        let pattern = |n: usize| -> Vec<u8> { (0..n).map(|i| (i * 7 + 3) as u8).collect() };
+        assert_eq!(
+            of(&pattern(200_000)),
+            (0xb030_cf00_0185_1660, 0x7f7a_fa00_007f_8000)
+        );
+        assert_eq!(
+            of(&pattern(1000)),
+            (0x03c3_0040_0001_edec, 0x03d4_4b34_f001_edec)
+        );
+    }
 
     #[test]
     fn zip_round_trips_through_a_member_scan() {

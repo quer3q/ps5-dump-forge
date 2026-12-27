@@ -326,7 +326,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   the game). Multi-part: `.partN.rar`, `.rar`+`.rNN`,
   `.7z.NNN`/`.zip.NNN`, split `.z01`…`.zip`; first part only, missing parts named. 7z Deflate is refused: its
   `deflate` feature would switch the workspace's `flate2` to zlib-rs, replacing `.ffpfsc`'s miniz_oxide.
-  Memory (by user decision): a job stays within 512 MiB except for the archive's own dictionary,
+  Memory (by user decision): a job stays within 728 MiB, on the PS5 too, except for the archive's own dictionary,
   which the decoder allocates whole: RAR is accepted up to 4 GiB and 7z up to 1 GiB, so an archive
   packed with a dictionary over ~256 MiB goes past the cap. 7z LZMA2 decodes on several threads
   only in a job's session (`Sink::streams`; small reads stay on one) and for a block that is a lone
@@ -456,7 +456,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   and logs are left out (the journal's file ids follow the old index's record order), with a kept index they stay
   (Pack jobs always leave them out). `index_state` reads no index bigger than `index_bound` (4 × a fresh index for
   the listing + 1 MiB: `Stale` unread) nor over 64 MiB (`MAX_INDEX_CHECK`: `Damaged` unread), so the check
-  stays well within a job's 512 MiB.
+  stays well within a job's 728 MiB.
   Into a `.pkg` no index is built here and the builder writes none (ampr-emu-ng builds its own; vendor patch 0026):
   the journal and logs are left out and the builder drops the source's `ampr_emu.index`. A packed source
   (LZ4 or zstd) gets the runtime action and keeps its index, manifest, journal and logs byte for byte; a replaced
@@ -999,10 +999,9 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
     folders beside files are added as the target's empty directories. The patch holds the changed and new files' compressed blocks, the new inner and the
     outer metadata and `param.json` with a bumped `contentVersion` (the folder's own if above the base's, else
     `AA.BBB.CCC` -> `AA.(BBB+1).000`; same content id); no deletes. Verified by `open_patched(lih, base)`: it must
-    list exactly the target's files and sizes (`full_verify`: bytes too), else the job fails. ponytail: never
-    installed on a console; the PS5's acceptance of the coalesced layout (inode -1 slots, `sce_sys` no longer
-    first, old copies left in the image) and of the tables (`naps_meta_301/302/304` read from one Sony sample) is
-    inferred.
+    list exactly the target's files and sizes (`full_verify`: bytes too), else the job fails. ponytail: the
+    coalesced layout has inode -1 slots, `sce_sys` no longer first and old copies left in the image; the tables
+    (`naps_meta_301/302/304`) follow one Sony sample.
 - **PS4 packages** (user request; core `ps4.rs`, the format work the vendored upstream `ps4_pkg` reader, `ps4_pkg_write` writer and
   `ps4_merge` `Ps4Merged`): a source is PS4 when a local `.pkg` starts with a bare `\x7FCNT` (`is_ps4_pkg`; `kind` from the peek), or a
   folder/image holds `sce_sys/param.sfo` with a TITLE_ID (else CONTENT_ID's) that isn't `PPSA` and no `param.json` naming a `PPSA` `titleId` (a PS5 game's: never PS4; a PS4 id, ours generated, stays PS4; Dump check skips its missing-`param.json` finding) (`kind` from CATEGORY, `Ps4Kind`: `game`,
@@ -1593,13 +1592,26 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `titlechunks.json` name + 1, at most 255 and no more than the image's 64 KiB units, as equal slices; a
   `warning:` line when the package gets fewer than the game uses; every chunk initial in the scenario. No 100-chunk
   floor and no 1 MiB placeholder files (upstream's #1122; `BuildRequest::production` sets `playgo_placeholders`
-  off). A game asking PlayGo about a chunk id the package lacks waits forever. ponytail: files aren't put back in
-  their original chunks (fix15's hash-table remap), the source's chunk labels aren't carried.
+  off). A game asking PlayGo about a chunk id the package lacks waits forever. A dump whose `sce_sys` holds valid
+  `playgo-chunk.dat` + `-hash-table.dat` + `-ficm.dat` (patch 0037, issue #103) is packaged as fix15's Publishing Tools
+  2.79 does: its chunks, labels, language masks, scenarios and file map kept, files laid out chunk by chunk, modules
+  stored raw, no container entry (`param.json`, trophies, npbind, localized icons) also in the image, Publishing
+  Tools' container, digests and install records (`naps_meta_18` with each block's chunk); its verifier opens the
+  package. Else (a table with every game file in chunk 0 too) the build is as above, byte for byte, with one
+  `PlayGo:` log line when a table is there but isn't used (a `playgo-scenario.json` over 256 KiB too). PlayGo
+  placeholders don't count as game files. Localized images over the 256 MiB read whole all stay in the image. A
+  chunk with no data stays empty (no mchunk). Such a `.pkg` as a source lists its four tables as `sce_sys/playgo-*`
+  (`ps5-dump-forge-fpkg`, a game's (content type 0x20) container flag 0x08000000 without the patch bit), so a
+  rebuild keeps the layout; job verify drops them (the builder rewrites them). A patch and its target carry
+  generated tables and list none; Make patch over such a base adds its empty files anew.
+  `right.sprx` stays the dump's (fix15 adds Sony's). ponytail:
+  non-ASCII paths may miss the map, Kraken builds only, about 50 MiB more memory than the generated layout (462 MiB
+  at 39 GiB of game, level `fast`, on a Mac; either layout grows with the game).
   Vendor patch 0029 (issue #105): each empty file opens a layout record too, so a compressed image also starts
-  a fresh ublock after 24 files of any size (non-empty files: 16); not yet seen on a console.
+  a fresh ublock after 24 files of any size (non-empty files: 16).
   A source without `eboot.bin` is built, not refused (vendor patch 0019; its content class: above).
   Vendor patch 0025: `*/saved/config/*/*.ini` left out, past level 2 the size class is level 3 (`attributePub` 4 +
-  `kernel.appSizeInGib` 256..320; ponytail: not yet seen installing), and `warning:` log lines for a content ID off
+  `kernel.appSizeInGib` 256..320), and `warning:` log lines for a content ID off
   the PS5 pattern, a presentation PNG in the wrong color mode and a UDS `.ucp` that is sealed or has a stale SHA-1
   digest. The other leftovers left out (`entitlements.txt`, `entitlement_key.dat`, `decrypted/`, `.gp5-assets/`,
   `playgo-languages/`) and the generated `playgo-scenario.json` listing the game's own languages (log

@@ -40,24 +40,16 @@ pub mod ids {
     pub const PIC2_DDS: u32 = 0x2060;
     pub const PLAYGO_SCENARIO_JSON: u32 = 0x3000;
 
-    /// The presentation entries the "system" general digest covers, in the id order it
-    /// hashes them. Derived from a Publishing Tools package with eight of them: the slot is the
-    /// `SHA3` of their digests concatenated. Trophy and UDS data are not in it, and a
-    /// package with only the two icons reduces to the icon-only formula the samples show.
-    /// `pic1.png` and `pic2.png` are in it too, in id order: a third-party package that carries
-    /// all ten has a system digest that matches only with both.
-    pub const SYSTEM_DIGEST_IDS: [u32; 10] = [
-        PIC1_PNG,
-        SAVE_DATA_PNG,
-        ICON0_PNG,
-        PIC0_PNG,
-        SND0_AT9,
-        ICON0_DDS,
-        PIC0_DDS,
-        PIC1_DDS,
-        PIC2_PNG,
-        PIC2_DDS,
-    ];
+    /// Whether the "system" general digest covers this entry: every image and sound, localized ones
+    /// included, in id order. Trophy, UDS and scenario images are not in it.
+    pub fn in_system_digest(id: u32) -> bool {
+        matches!(id, 0x1002..=0x12FF | 0x2040..=0x207F)
+    }
+
+    /// `playgo-scenario.json` and the scenario images.
+    pub fn is_scenario(id: u32) -> bool {
+        matches!(id, 0x3000..=0x308F)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -282,20 +274,22 @@ impl Cnt {
             let expected = sha3(&pre);
             out.push(("cnt general digest header", matches(2, &expected)));
         }
-        let system: Vec<[u8; 32]> = ids::SYSTEM_DIGEST_IDS
-            .iter()
-            .filter_map(|id| entry_digest(*id))
-            .collect();
+        let of = |wanted: &dyn Fn(u32) -> bool| -> Vec<[u8; 32]> {
+            (self.entries.iter().filter(|e| wanted(e.id)))
+                .map(|e| sha3(self.payload(e)))
+                .collect()
+        };
+        let system = of(&ids::in_system_digest);
         if !system.is_empty() {
             out.push(("cnt general digest system", matches(3, &concat(&system))));
         }
-        if let (Some(chunk), Some(hash), Some(ficm)) = (
-            entry_digest(ids::PLAYGO_CHUNK),
-            entry_digest(ids::PLAYGO_HASH_TABLE),
-            entry_digest(ids::PLAYGO_FICM),
-        ) {
-            let expected = concat(&[chunk, hash, ficm]);
-            out.push(("cnt general digest playgo", matches(6, &expected)));
+        let tables = [ids::PLAYGO_CHUNK, ids::PLAYGO_HASH_TABLE, ids::PLAYGO_FICM];
+        let playgo = of(&|id| tables.contains(&id));
+        if playgo.len() == 3 {
+            // Publishing Tools 2.79 covers the scenario entries too, older packages do not.
+            let all = of(&|id| tables.contains(&id) || ids::is_scenario(id));
+            let ok = matches(6, &concat(&playgo)) || matches(6, &concat(&all));
+            out.push(("cnt general digest playgo", ok));
         }
         if let Some(param) = entry_digest(ids::PARAM_JSON) {
             out.push(("cnt general digest param", matches(5, &param)));

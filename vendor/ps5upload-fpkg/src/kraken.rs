@@ -916,32 +916,35 @@ fn encode_half(
     seed: bool,
     m: &mut Matcher,
     level: Level,
+    tail: usize,
 ) -> Option<(Vec<u8>, bool)> {
     let data_start = if seed { start + SEED } else { start };
-    if end < data_start + 16 {
+    if end < data_start + 16 + tail {
         return None;
     }
+    // No match reaches the half's last `tail` bytes: they are its closing literals.
+    let mend = end - tail;
     for i in start..data_start {
         m.insert(buf, i);
     }
     let cmds = match level.passes() {
         0 => {
             let mut inserted = data_start;
-            parse_lazy(buf, data_start, end, |i| {
+            parse_lazy(buf, data_start, mend, |i| {
                 while inserted < i {
                     m.insert(buf, inserted);
                     inserted += 1;
                 }
-                m.best(buf, i, end)
+                m.best(buf, i, mend)
             })
         }
         passes => {
             // Seed the prices from a lazy parse, re-price from each optimal pass, and keep
             // whichever parse codes smallest: prices from one parse can mislead the next (delta
             // literals look nearly free where a recent-distance match would have fit).
-            let cands = all_candidates(buf, data_start, end, m);
+            let cands = all_candidates(buf, data_start, mend, m);
             let (starts, all) = &cands;
-            let lazy = parse_lazy(buf, data_start, end, |i| {
+            let lazy = parse_lazy(buf, data_start, mend, |i| {
                 let k = i - data_start;
                 all[starts[k] as usize..starts[k + 1] as usize]
                     .last()
@@ -951,7 +954,7 @@ fn encode_half(
             let mut best = (coded_size(&s), lazy);
             let mut costs = Costs::measured(&s);
             for _ in 0..passes {
-                let cmds = parse_optimal(buf, data_start, end, &cands, &costs);
+                let cmds = parse_optimal(buf, data_start, mend, &cands, &costs);
                 let s = streams(buf, data_start, end, &cmds);
                 let size = coded_size(&s);
                 costs = Costs::measured(&s);
@@ -1147,11 +1150,20 @@ fn not_worth_searching(buf: &[u8], start: usize, end: usize) -> bool {
 
 /// Encode one block (up to 256 KiB) into its halves. A half that does not shrink is raw.
 pub fn encode_block_at(block: &[u8], level: Level) -> Vec<Half> {
+    encode_block_tail(block, level, 0)
+}
+
+/// What Sony's own decoder (Publishing Tools 2.79's verifier) needs after a half's last match:
+/// with 8 literal bytes it refuses the half, with 16 it reads every one.
+pub const LITERAL_TAIL: usize = 16;
+
+/// [`encode_block_at`], each half closing with at least `tail` literal bytes.
+pub fn encode_block_tail(block: &[u8], level: Level, tail: usize) -> Vec<Half> {
     assert!(!block.is_empty() && block.len() <= BLOCK);
     let even_end = block.len().min(HALF);
     let even = (!not_worth_searching(block, 0, even_end)).then(|| {
         let mut m = Matcher::new(block.len(), level);
-        encode_half(block, 0, even_end, true, &mut m, level)
+        encode_half(block, 0, even_end, true, &mut m, level, tail)
     });
     let mut halves = vec![Half::from_encoded(even.flatten(), &block[..even_end])];
     if block.len() > HALF {
@@ -1161,7 +1173,7 @@ pub fn encode_block_at(block: &[u8], level: Level) -> Vec<Half> {
             for i in 0..even_end {
                 m.insert(block, i);
             }
-            encode_half(block, HALF, block.len(), false, &mut m, level)
+            encode_half(block, HALF, block.len(), false, &mut m, level, tail)
         });
         halves.push(Half::from_encoded(odd.flatten(), &block[HALF..]));
     }
@@ -1442,6 +1454,16 @@ pub(crate) fn decode_parts(halves: &[Part], len: usize) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With a literal tail no match reaches the half's end, and the block still round-trips.
+    #[test]
+    fn a_literal_tail_keeps_matches_off_the_end() {
+        let block: Vec<u8> = (0..3000u32).map(|i| (i % 97) as u8).collect();
+        let plain = encode_block_at(&block, Level::Fast);
+        let tailed = encode_block_tail(&block, Level::Fast, LITERAL_TAIL);
+        assert!(tailed[0].is_lz() && tailed[0].bytes().len() > plain[0].bytes().len());
+        assert_eq!(decode_block(&tailed, block.len()).unwrap(), block);
+    }
 
     fn roundtrip(data: &[u8]) -> usize {
         let halves = encode_block(data);

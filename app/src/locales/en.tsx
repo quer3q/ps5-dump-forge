@@ -1033,7 +1033,7 @@ const en = {
     patchTag: "Patch",
     makePatchTag: "Make patch",
     /** A finished Make patch job's type line in the Queue. */
-    makePatchType: "Update package for its base game: install it over the base, through Debug Settings › Package Installer. Not yet tried on a console.",
+    makePatchType: "Update package for its base game: install it over the base, through Debug Settings › Package Installer.",
     checkTag: "Dump check",
     compareTag: "Compare",
   },

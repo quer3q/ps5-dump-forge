@@ -24,9 +24,9 @@ pub(crate) const STAGES: [&str; 1] = ["download"];
 /// A version XML or a manifest is a few KiB.
 const MAX_DOC: u64 = 4 << 20;
 /// The metadata piece (70 to 200 MB measured), held whole while records are copied out: its
-/// buffer's last doubling peaks at 1.5 times this, within a job's 512 MiB.
+/// buffer's last doubling peaks at 1.5 times this, within a job's 728 MiB.
 const MAX_PIECE: u64 = 256 << 20;
-/// The records copied out of the piece while it is held: the two stay within a job's 512 MiB.
+/// The records copied out of the piece while it is held: the two stay within a job's 728 MiB.
 const MAX_RESTORED: u64 = 128 << 20;
 /// `sce_sys` files taken from the piece.
 const RESTORED: &[&str] = &[

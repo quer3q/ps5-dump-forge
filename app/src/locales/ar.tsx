@@ -1128,7 +1128,7 @@ const ar: Messages = {
     /** The Queue's tags of a Dump check and a Compare job. */
     patchTag: "تصحيح",
     makePatchTag: "إنشاء تصحيح",
-    makePatchType: `حزمة تحديث للعبتها الأساسية: ثبّتها فوق الأساس عبر ${iso("Debug Settings › Package Installer")}. لم تُجرَّب بعد على وحدة تحكم.`,
+    makePatchType: `حزمة تحديث للعبتها الأساسية: ثبّتها فوق الأساس عبر ${iso("Debug Settings › Package Installer")}.`,
     checkTag: "فحص اللعبة",
     compareTag: "المقارنة",
   },

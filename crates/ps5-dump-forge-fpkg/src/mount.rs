@@ -11,7 +11,7 @@ use crate::{CORRUPT, UNSUPPORTED_CODEC, err};
 /// The metadata walk alternates between an inode table block and a directory block.
 // ponytail: 4-slot ring (1 MiB), no LRU; widen if random access patterns show up
 const DECODED_CACHE: usize = 4;
-/// The most opening a descriptor may hold at once ([`open_cost`]): 3/4 of a job's 512 MiB.
+/// The most opening a descriptor may hold at once ([`open_cost`]): half of a job's 728 MiB.
 /// Spider-Man 2's 272 GB mount is a 10 MB descriptor, issue #72's 398 GiB one 32 MB.
 // ponytail: ~5.4 M ublocks when files are few (~1.4 TB of mount at 256 KiB blocks, each block
 // counted once as a ublock and once as a record; ~0.9 TB for a 128 KiB build, two records per

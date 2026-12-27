@@ -1034,7 +1034,7 @@ const es: Messages = {
     /** The Queue's tags of a Dump check and a Compare job. */
     patchTag: "Parche",
     makePatchTag: "Crear parche",
-    makePatchType: "Paquete de actualización de su juego base: instálalo sobre la base, desde Debug Settings › Package Installer. Aún sin probar en una consola.",
+    makePatchType: "Paquete de actualización de su juego base: instálalo sobre la base, desde Debug Settings › Package Installer.",
     checkTag: "Comprobación del juego",
     compareTag: "Comparar",
   },

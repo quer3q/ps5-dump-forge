@@ -393,7 +393,7 @@ transiently; sparse files on PS5 UFS collapse to 2–3 MiB/s. `/data` is `bfs` o
   `edit_check` runs that probe too, so each check writes and removes a probe file there. A folder edit and
   an Extract run the U1 probe on the game folder or the destination (room for the added bytes + 1 MiB) and
   U2's name rules from it; their folders and files are opened up to 0777 like every payload write. Uploads
-  are staged 0777 beside the source. Not yet run on the console.
+  are staged 0777 beside the source.
 - Read-ahead (`prefetch.rs`): the source is read one range (≤ 8 MiB) ahead on its own thread, overlapping
   hashing and writing.
 

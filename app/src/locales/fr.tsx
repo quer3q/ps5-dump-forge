@@ -1021,7 +1021,7 @@ const fr: Messages = {
     /** The Queue's tags of a Dump check and a Compare job. */
     patchTag: "Patch",
     makePatchTag: "Créer un patch",
-    makePatchType: "Paquet de mise à jour pour son jeu de base : à installer par-dessus la base, via Debug Settings › Package Installer. Pas encore essayé sur une console.",
+    makePatchType: "Paquet de mise à jour pour son jeu de base : à installer par-dessus la base, via Debug Settings › Package Installer.",
     checkTag: "Vérification du jeu",
     compareTag: "Comparer",
   },

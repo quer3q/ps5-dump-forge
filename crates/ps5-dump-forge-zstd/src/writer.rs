@@ -128,7 +128,7 @@ pub fn stored_len(raw: Vec<u8>, level: u8) -> Result<usize> {
 
 /// Most compression threads a pack uses; contexts at most 32 x 5.75 MiB at levels 16..=22, plus two
 /// raw and one encoded batch.
-// ponytail: 32, not every core of a bigger machine, so the contexts stay inside a job's 512 MiB.
+// ponytail: 32, not every core of a bigger machine, so the contexts stay inside a job's 728 MiB.
 pub const MAX_THREADS: usize = 32;
 
 /// The pool a pack compresses on: `threads` workers (0: every core), at most [`MAX_THREADS`].

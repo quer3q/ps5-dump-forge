@@ -1056,7 +1056,7 @@ const fa: Messages = {
     },
     patchTag: "پچ",
     makePatchTag: "ساخت پچ",
-    makePatchType: `بستهٔ به‌روزرسانی برای بازی پایه: آن را روی پایه از طریق ${iso("Debug Settings › Package Installer")} نصب کنید. هنوز روی کنسول آزمایش نشده است.`,
+    makePatchType: `بستهٔ به‌روزرسانی برای بازی پایه: آن را روی پایه از طریق ${iso("Debug Settings › Package Installer")} نصب کنید.`,
     checkTag: "بررسی بازی",
     compareTag: "مقایسه",
   },

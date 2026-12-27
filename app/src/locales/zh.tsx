@@ -970,7 +970,7 @@ const zh: Messages = {
     /** The Queue's tags of a Dump check and a Compare job. */
     patchTag: "补丁",
     makePatchTag: "制作补丁",
-    makePatchType: "基础游戏的更新包：通过 Debug Settings › Package Installer 安装在基础游戏之上。尚未在主机上试过。",
+    makePatchType: "基础游戏的更新包：通过 Debug Settings › Package Installer 安装在基础游戏之上。",
     checkTag: "游戏检查",
     compareTag: "比较",
   },

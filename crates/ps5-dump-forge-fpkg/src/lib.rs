@@ -16,7 +16,7 @@ mod tree;
 use std::path::Path;
 
 use ps5upload_fpkg::cnt::ids;
-use ps5upload_fpkg::cnt_write::{PRESENTATION, PROTECTED};
+use ps5upload_fpkg::cnt_write::{PROTECTED, presentation};
 use ps5upload_fpkg::crypto::{
     DEFAULT_PASSCODE, derive_ekpfs, derive_pfs_key, derive_xts_keys, sha3,
 };
@@ -82,6 +82,15 @@ pub(crate) fn par_map<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync
     })
 }
 
+/// The game's PlayGo tables in the container: game files only when the package kept the game's
+/// own layout, else the builder's metadata.
+const PLAYGO_TABLES: [(u32, &str); 4] = [
+    (ids::PLAYGO_CHUNK, "sce_sys/playgo-chunk.dat"),
+    (ids::PLAYGO_HASH_TABLE, "sce_sys/playgo-hash-table.dat"),
+    (ids::PLAYGO_FICM, "sce_sys/playgo-ficm.dat"),
+    (ids::PLAYGO_SCENARIO_JSON, "sce_sys/playgo-scenario.json"),
+];
+
 /// The container entries that carry a game file (presentation set, `param.json`, the protected
 /// np files); the rest of a container is the package's own metadata.
 fn container_paths() -> impl Iterator<Item = (u32, &'static str)> {
@@ -91,7 +100,7 @@ fn container_paths() -> impl Iterator<Item = (u32, &'static str)> {
         (ids::PARAM_JSON, "sce_sys/param.json"),
     ]
     .into_iter()
-    .chain(PRESENTATION.iter().map(|(id, path, _)| (*id, *path)))
+    .chain(presentation().map(|(id, path, _)| (*id, *path)))
     .chain(PROTECTED.iter().map(|(id, path, _, _)| (*id, *path)))
 }
 
@@ -434,7 +443,11 @@ impl FpkgSource {
         let mut conflicts = Vec::new();
         let mut from_container = 0usize;
         let mut held: Vec<Vec<u8>> = Vec::new();
-        for (id, path) in container_paths() {
+        // The own-layout flag of a game (additional content always has it), without the patch bit:
+        // a patch and its target carry their base's flags over generated tables.
+        let own_layout = cnt.content_type == 0x20 && cnt.content_flags & 0x0840_0000 == 0x0800_0000;
+        let playgo = PLAYGO_TABLES.into_iter().filter(|_| own_layout);
+        for (id, path) in container_paths().chain(playgo) {
             let Some(e) = cnt.entry(id) else { continue };
             // An empty slot is how the builder leaves an icon out.
             if e.size == 0 {
@@ -545,6 +558,19 @@ impl FpkgSource {
     /// Format facts for `inspect`, one per line.
     pub fn details(&self) -> Vec<String> {
         self.details.clone()
+    }
+
+    /// Unlists the PlayGo tables read from the container: a build rewrites them, so a job's
+    /// verify has no source bytes to hold them to.
+    pub fn drop_playgo_tables(&mut self) {
+        for i in (0..self.files.len()).rev() {
+            if matches!(self.places[i], Where::Container(_))
+                && PLAYGO_TABLES.iter().any(|(_, p)| *p == self.files[i].path)
+            {
+                self.files.remove(i);
+                self.places.remove(i);
+            }
+        }
     }
 
     /// Paths image and container disagree on; the image's copy is served.
