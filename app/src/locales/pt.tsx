@@ -1321,6 +1321,8 @@ const pt: Messages = {
     advancedOpen: "Sempre mostrar as opções avançadas",
     advancedHint:
       "Mostra todos os pacotes e formatos, sem “Mais”, e mantém todas as seções abertas. Desative para manter Criar curto.",
+    showPacks: "Mostrar a seleção de pacotes",
+    showPacksHint: "Permite empacotar um jogo com ZSTD ou LZ4 em Criar. Sempre ativado com “Sempre mostrar as opções avançadas”.",
     bundled: (version: string) => `${version} (incluído)`,
     replaceAmprEmu: "Substituir o ampr_emu pelo ampr-emu-ng",
     installedGames: "Mostrar jogos instalados",
@@ -1423,9 +1425,9 @@ const pt: Messages = {
     fullVerify: "Verificação completa: cada byte é lido de volta.",
     deleted: "A origem é excluída depois de uma criação bem-sucedida. Não há como desfazer.",
     zstdBackport:
-      "Os assets deste jogo estão empacotados com ZSTD e o índice ZSTD lista o backport: crie-o uma vez com Pacotes: Nenhum e depois remova o backport.",
+      "Os assets deste jogo estão empacotados com ZSTD e o índice ZSTD lista o backport: crie-o uma vez sem pacotes e depois remova o backport.",
     lz4Backport:
-      "Os assets deste jogo estão empacotados com LZ4 e o manifesto LZ4 lista o backport: crie-o uma vez com Pacotes: Nenhum e depois remova o backport.",
+      "Os assets deste jogo estão empacotados com LZ4 e o manifesto LZ4 lista o backport: crie-o uma vez sem pacotes e depois remova o backport.",
     backportLeftOut: (n: number) =>
       plural(n, {
         one: `${num(n)} biblioteca de backport fica fora de fakelib/.`,
@@ -1508,7 +1510,7 @@ const pt: Messages = {
     levelLabel: (level: string, engine: string, n: number) => `${level}, ${engine} ${n}`,
     sumKeepZstd: "Os pacotes ZSTD são mantidos byte a byte.",
     sumKeepLz4: "Os pacotes LZ4 são mantidos byte a byte.",
-    sumKeepPlain: "Nenhum pacote é criado: os arquivos do jogo são convertidos como estão.",
+    sumKeepPlain: "Os arquivos do jogo são convertidos como estão.",
     sumUnpack: (engine: string) => `Os pacotes ${engine} são gravados de volta como arquivos comuns.`,
     sumPack: (engine: string, level: string) => `Os arquivos do jogo são empacotados em volumes ${engine} (${level}).`,
     sumRepack: (from: string, to: string, level: string) => `Os pacotes ${from} são decodificados e empacotados de novo com ${to} (${level}).`,

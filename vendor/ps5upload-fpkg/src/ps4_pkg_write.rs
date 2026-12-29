@@ -12,7 +12,8 @@
 //! - a container header (`\x7FCNT`, signed under `PkgPublicKeys[3]`), its entries from 0x2000:
 //!   the keys, the image key wrapped under the fake key, digests, names, the PlayGo files, a
 //!   debug licence, `param.sfo` (its `PUBTOOLINFO` and `PUBTOOLVER` rewritten), and every file
-//!   directly in `sce_sys` that has an entry name (`icon0.png`, `pic1.png`, `nptitle.dat`...);
+//!   directly in `sce_sys` that has an entry name (`icon0.png`, `pic1.png`, `nptitle.dat`...),
+//!   and each `sce_sys/trophy/trophyNN.trp`, which stays in the image too;
 //! - from the next 512 KiB on, an outer PFS of 64 KiB blocks, signed and encrypted (AES-XTS per
 //!   4 KiB sector) with keys from the content ID and the all-zero passcode, its seed all zeros;
 //! - its one file, `pfs_image.dat`: a version-6 PFSC whose blocks are stored (or zlib where that
@@ -24,7 +25,11 @@
 //! bytes to the next block, but sizes the folder by the entries alone) is sized to hold them;
 //! only the top `sce_sys` gives entries (LibOrbisPkg also leaves out of the image entry-named
 //! files of any folder named `sce_sys`); the licence a game already has is kept (Alembic's
-//! choice). Where neither applies, the package is LibOrbisPkg's byte for byte (tests).
+//! choice). LibOrbisPkg also gives trophy files no entry (the game then fails with NP-103284-8),
+//! and always writes one PlayGo chunk, where this keeps the chunks, scenarios and labels of the
+//! game's own `playgo-chunk.dat` (a game waits for the chunks it expects); a dumper's extra
+//! `trophy00.trp` is left out ([`extra_trophy`]). Where none applies, the package is
+//! LibOrbisPkg's byte for byte (tests).
 //!
 //! Only a game (CATEGORY `gd`). An update (`gp`) is refused: LibOrbisPkg's own project check
 //! refuses one, Alembic writes none, and real updates differ (another content type, PlayGo
@@ -1641,6 +1646,10 @@ pub struct Written {
     pub made_keystone: bool,
     /// The malformed `SERVICE_ID_ADDCONT_ADD_n` keys blanked in `param.sfo`.
     pub blanked: Vec<String>,
+    /// The PlayGo chunks of the package.
+    pub chunks: usize,
+    /// A dumper's extra `trophy00.trp`, not packaged ([`extra_trophy`]).
+    pub left_out_trophy: Option<String>,
 }
 
 /// Why this tree can't become a PS4 package, in words; `None` when it can.
@@ -1795,47 +1804,295 @@ fn entry_keys(content_id: &str, passcode: &str) -> Vec<u8> {
     out
 }
 
-/// `playgo-chunk.dat` for one chunk and one scenario (`ChunkDat.FromProject`).
-fn chunk_dat(content_id: &str, package_size: u64, inner_size: u64) -> Vec<u8> {
-    let mut d = vec![0u8; 416];
-    put32(&mut d, 0, 0x6f67_6c70);
-    for at in [8, 0xA, 0xC, 0xE] {
-        put16(&mut d, at, 1);
-    }
-    put32(&mut d, 0x10, 416);
-    put16(&mut d, 0x16, 1);
-    d[0x20..0x40].fill(0xFF);
-    d[0x40..0x40 + content_id.len()].copy_from_slice(content_id.as_bytes());
-    let table: [u32; 16] = [
-        256, 32, 288, 2, 304, 9, 320, 16, 352, 32, 384, 2, 400, 12, 336, 16,
-    ];
-    for (i, v) in table.iter().enumerate() {
-        put32(&mut d, 0xC0 + 4 * i, *v);
-    }
-    d[0x100] = 0x80;
-    d[0x102] = 3;
-    put16(&mut d, 0x10E, 1);
-    put64(&mut d, 0x110, u64::MAX);
-    d[0x130..0x138].copy_from_slice(b"Chunk #0");
-    put64(&mut d, 0x148, package_size);
-    put64(&mut d, 0x158, inner_size);
-    d[0x160] = 1;
-    put16(&mut d, 0x174, 1);
-    put16(&mut d, 0x176, 1);
-    d[0x190..0x19B].copy_from_slice(b"Scenario #0");
-    d
+// ── PlayGo ───────────────────────────────────────────────────────────────────────────────────
+
+/// What a package's PlayGo table says, but for where each chunk's data lies.
+#[derive(Debug, PartialEq, Eq)]
+struct PlayGo {
+    /// (language mask, label).
+    chunks: Vec<(u64, Vec<u8>)>,
+    /// (type: 1 single player, 2 multiplayer; label; chunk order, every chunk once).
+    scenarios: Vec<(u8, Vec<u8>, Vec<u16>)>,
+    default: u16,
 }
 
-const MANIFEST: &str = "\u{FEFF}<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\r\n\
-<psproject fmt=\"playgo-manifest\" version=\"0990\">\r\n\
-\x20 <volume>\r\n\
-\x20   <chunk_info chunk_count=\"1\" scenario_count=\"1\">\r\n\
-\x20     <scenarios default_id=\"0\">\r\n\
-\x20       <scenario id=\"0\" type=\"sp\" initial_chunk_count=\"1\" label=\"Scenario #0\">0</scenario>\r\n\
-\x20     </scenarios>\r\n\
-\x20   </chunk_info>\r\n\
-\x20 </volume>\r\n\
-</psproject>\r\n";
+const MAX_PLAYGO_BYTES: u64 = 1 << 20;
+// The console SDK's limits; they also bound what a damaged table can make us allocate.
+const MAX_CHUNKS: usize = 1000;
+const MAX_SCENARIOS: usize = 32;
+const MAX_LABEL: usize = 1024;
+
+impl PlayGo {
+    /// LibOrbisPkg's one chunk and one scenario.
+    fn generated() -> Self {
+        Self {
+            chunks: vec![(u64::MAX, b"Chunk #0".to_vec())],
+            scenarios: vec![(1, b"Scenario #0".to_vec(), vec![0])],
+            default: 0,
+        }
+    }
+
+    /// A `playgo-chunk.dat`'s table; `None` when it isn't a sound one.
+    fn parse(data: &[u8]) -> Option<Self> {
+        fn le<const N: usize>(b: &[u8], at: usize) -> Option<[u8; N]> {
+            b.get(at..at.checked_add(N)?)?.try_into().ok()
+        }
+        let u16_at = |b: &[u8], at| le(b, at).map(u16::from_le_bytes);
+        let u32_at = |b: &[u8], at| le(b, at).map(|v| u32::from_le_bytes(v) as usize);
+        let label = |section: &[u8], at: usize| {
+            let rest = section.get(at..)?;
+            let end = rest.iter().take(MAX_LABEL + 1).position(|b| *b == 0)?;
+            Some(rest[..end].to_vec())
+        };
+        if data.get(..4)? != b"plgo" {
+            return None;
+        }
+        let mut sections: [&[u8]; 8] = [&[]; 8];
+        for (i, section) in sections.iter_mut().enumerate() {
+            let at = u32_at(data, 0xC0 + 8 * i)?;
+            let size = u32_at(data, 0xC4 + 8 * i)?;
+            *section = data.get(at..at.checked_add(size)?)?;
+        }
+        let [chunk_recs, _, chunk_labels, _, scen_recs, scen_chunks, scen_labels, _] = sections;
+        let n = usize::from(u16_at(data, 0xA)?);
+        let m = usize::from(u16_at(data, 0xE)?);
+        let default = u16_at(data, 0x14)?;
+        if n == 0 || n > MAX_CHUNKS || m > MAX_SCENARIOS || usize::from(default) >= m {
+            return None;
+        }
+        let chunks = (0..n)
+            .map(|i| {
+                let r: [u8; 32] = le(chunk_recs, i * 32)?;
+                let mask = u64::from_le_bytes(le(&r, 0x10)?);
+                Some((mask, label(chunk_labels, u32_at(&r, 0x1C)?)?))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let scenarios = (0..m)
+            .map(|j| {
+                let r: [u8; 32] = le(scen_recs, j * 32)?;
+                let count = usize::from(u16_at(&r, 0x16)?);
+                let at = u32_at(&r, 0x18)?;
+                let mut seen = vec![false; n];
+                let mut order = Vec::with_capacity(n);
+                for k in 0..count {
+                    let c = u16_at(scen_chunks, at.checked_add(2 * k)?)?;
+                    if !std::mem::replace(seen.get_mut(usize::from(c))?, true) {
+                        order.push(c);
+                    }
+                }
+                if order.is_empty() {
+                    return None;
+                }
+                order.extend((0..n as u16).filter(|c| !seen[usize::from(*c)]));
+                Some((r[0], label(scen_labels, u32_at(&r, 0x1C)?)?, order))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self {
+            chunks,
+            scenarios,
+            default,
+        })
+    }
+
+    /// `playgo-chunk.dat` (`ChunkDat.FromProject`). Every chunk is initial, as a package is
+    /// installed whole. No map of files to chunks exists, so each chunk gets an equal slice of
+    /// the package and of the inner image; its length depends on neither size.
+    fn chunk_dat(&self, content_id: &str, package_size: u64, inner_size: u64) -> Vec<u8> {
+        let n = self.chunks.len();
+        let mut ids = Vec::new();
+        let mut records = vec![0u8; 32 * n];
+        let mut labels = Vec::new();
+        for (i, (mask, label)) in self.chunks.iter().enumerate() {
+            let r = &mut records[32 * i..32 * (i + 1)];
+            r[0] = 0x80;
+            r[2] = 3;
+            put16(r, 0xE, 1);
+            put64(r, 0x10, *mask);
+            put32(r, 0x18, ids.len() as u32);
+            put32(r, 0x1C, labels.len() as u32);
+            ids.extend_from_slice(&(i as u16).to_le_bytes());
+            labels.extend_from_slice(label);
+            labels.push(0);
+        }
+        // An empty slice would count as a chunk not installed, so each has at least one unit,
+        // shared with its neighbour when there are more chunks than units.
+        let mchunks = |size: u64| {
+            let (units, n) = (size.div_ceil(BS), n as u64);
+            let mut out = vec![0u8; 16 * n as usize];
+            for i in 0..n {
+                let start = i * units / n;
+                let end = ((i + 1) * units / n).max(start + 1);
+                put64(&mut out, 16 * i as usize, start * BS);
+                put64(&mut out, 16 * i as usize + 8, (end - start) * BS);
+            }
+            out
+        };
+        let mut scenarios = vec![0u8; 32 * self.scenarios.len()];
+        let (mut order_ids, mut scen_labels) = (Vec::new(), Vec::new());
+        for (j, (kind, label, order)) in self.scenarios.iter().enumerate() {
+            let r = &mut scenarios[32 * j..32 * (j + 1)];
+            r[0] = *kind;
+            put16(r, 0x14, order.len() as u16);
+            put16(r, 0x16, order.len() as u16);
+            put32(r, 0x18, order_ids.len() as u32);
+            put32(r, 0x1C, scen_labels.len() as u32);
+            order_ids.extend(order.iter().flat_map(|c| c.to_le_bytes()));
+            scen_labels.extend_from_slice(label);
+            scen_labels.push(0);
+        }
+        let mut d = vec![0u8; 0x100];
+        put32(&mut d, 0, 0x6f67_6c70);
+        put16(&mut d, 8, 1);
+        put16(&mut d, 0xA, n as u16);
+        put16(&mut d, 0xC, n as u16);
+        put16(&mut d, 0xE, self.scenarios.len() as u16);
+        put16(&mut d, 0x14, self.default);
+        put16(&mut d, 0x16, 1);
+        d[0x20..0x40].fill(0xFF);
+        d[0x40..0x40 + content_id.len()].copy_from_slice(content_id.as_bytes());
+        let (outer, inner) = (mchunks(package_size), mchunks(inner_size));
+        // In file order, with each section's place in the header's table.
+        for (slot, section) in [
+            (0, records),
+            (1, ids),
+            (2, labels),
+            (3, outer),
+            (7, inner),
+            (4, scenarios),
+            (5, order_ids),
+            (6, scen_labels),
+        ] {
+            d.resize(d.len().next_multiple_of(16), 0);
+            let at = d.len() as u32;
+            put32(&mut d, 0xC0 + 8 * slot, at);
+            put32(&mut d, 0xC4 + 8 * slot, section.len() as u32);
+            d.extend_from_slice(&section);
+        }
+        d.resize(d.len().next_multiple_of(16), 0);
+        let size = d.len() as u32;
+        put32(&mut d, 0x10, size);
+        d
+    }
+
+    /// `playgo-manifest.xml` (`PlayGo/Manifest.cs`).
+    fn manifest(&self) -> Vec<u8> {
+        let mut scenarios = String::new();
+        for (id, (kind, label, order)) in self.scenarios.iter().enumerate() {
+            let kind = if *kind == 2 { "mp" } else { "sp" };
+            let mut escaped = String::new();
+            for c in String::from_utf8_lossy(label).chars() {
+                match c {
+                    '&' => escaped.push_str("&amp;"),
+                    '<' => escaped.push_str("&lt;"),
+                    '>' => escaped.push_str("&gt;"),
+                    '"' => escaped.push_str("&quot;"),
+                    c if c.is_control() || matches!(c, '\u{FFFE}' | '\u{FFFF}') => {
+                        escaped.push(' ')
+                    }
+                    c => escaped.push(c),
+                }
+            }
+            // Runs of chunks as GP4 writes them: "0 2 1 3-7".
+            let runs: Vec<String> = order
+                .chunk_by(|a, b| u32::from(*a) + 1 == u32::from(*b))
+                .map(|run| match run {
+                    [one] => one.to_string(),
+                    _ => format!("{}-{}", run[0], run[run.len() - 1]),
+                })
+                .collect();
+            scenarios += &format!(
+                "\x20       <scenario id=\"{id}\" type=\"{kind}\" initial_chunk_count=\"{}\" \
+                 label=\"{escaped}\">{}</scenario>\r\n",
+                order.len(),
+                runs.join(" ")
+            );
+        }
+        format!(
+            "\u{FEFF}<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\r\n\
+             <psproject fmt=\"playgo-manifest\" version=\"0990\">\r\n\
+             \x20 <volume>\r\n\
+             \x20   <chunk_info chunk_count=\"{}\" scenario_count=\"{}\">\r\n\
+             \x20     <scenarios default_id=\"{}\">\r\n\
+             {scenarios}\
+             \x20     </scenarios>\r\n\
+             \x20   </chunk_info>\r\n\
+             \x20 </volume>\r\n\
+             </psproject>\r\n",
+            self.chunks.len(),
+            self.scenarios.len(),
+            self.default
+        )
+        .into_bytes()
+    }
+}
+
+/// The `trophy00.trp` a dumper adds to a game whose sets start at `trophy01.trp`, a copy of
+/// that one; a package carrying it is refused at start (upstream #1222). Only when certain:
+/// `npbind.dat` names K sets and the files are `trophy00..K`, all trophy files, 00 the bytes of 01.
+fn extra_trophy(tree: &mut dyn SourceTree) -> Result<Option<String>> {
+    let Some((npbind, size)) = tree
+        .files()
+        .iter()
+        .find(|f| f.path.eq_ignore_ascii_case("sce_sys/npbind.dat"))
+        .map(|f| (f.path.clone(), f.size))
+    else {
+        return Ok(None);
+    };
+    if size > MAX_PLAYGO_BYTES {
+        return Ok(None);
+    }
+    let bytes = crate::source::read_small(tree, &npbind, MAX_PLAYGO_BYTES)?;
+    // The IDs (`NPWR01234_00`), wherever the file puts them.
+    let ids: std::collections::BTreeSet<&[u8]> = bytes
+        .windows(12)
+        .filter(|w| {
+            w.starts_with(b"NPWR")
+                && w[4..9].iter().all(u8::is_ascii_digit)
+                && w[9] == b'_'
+                && w[10..].iter().all(u8::is_ascii_digit)
+        })
+        .collect();
+    let mut trophies: Vec<(usize, String, u64)> = tree
+        .files()
+        .iter()
+        .filter_map(|f| {
+            let n = f
+                .path
+                .to_ascii_lowercase()
+                .strip_prefix("sce_sys/trophy/trophy")?
+                .strip_suffix(".trp")?
+                .parse()
+                .ok()?;
+            Some((n, f.path.clone(), f.size))
+        })
+        .collect();
+    trophies.sort();
+    if ids.is_empty()
+        || trophies.len() != ids.len() + 1
+        || trophies.iter().enumerate().any(|(i, t)| t.0 != i)
+        || trophies[0].2 != trophies[1].2
+    {
+        return Ok(None);
+    }
+    for (_, path, _) in &trophies {
+        if tree.read_range(path, 0, 4)? != [0xDC, 0xA2, 0x4D, 0x00] {
+            return Ok(None);
+        }
+    }
+    // Any difference and it is a set of its own, which must not be lost.
+    const PIECE: usize = 1 << 20;
+    let size = trophies[0].2;
+    for at in (0..size).step_by(PIECE) {
+        let first = tree.read_range(&trophies[0].1, at, PIECE)?;
+        // A short read proves nothing.
+        if first.len() as u64 != (size - at).min(PIECE as u64)
+            || first != tree.read_range(&trophies[1].1, at, PIECE)?
+        {
+            return Ok(None);
+        }
+    }
+    Ok(Some(trophies.swap_remove(0).1))
+}
 
 /// Fields of the container header that `PkgWriter.WriteHeader` writes (big-endian).
 #[derive(Default)]
@@ -1992,9 +2249,11 @@ pub fn write(
 
     // The game's folders, the top sce_sys spelt as the console spells it.
     let mut root = Node::default();
+    let left_out_trophy = extra_trophy(tree)?;
     let listed: Vec<(String, u64)> = tree
         .files()
         .iter()
+        .filter(|f| left_out_trophy.as_ref() != Some(&f.path))
         .map(|f| (f.path.clone(), f.size))
         .collect();
     let canonical = |path: &str| -> Vec<String> {
@@ -2116,6 +2375,14 @@ pub fn write(
                     continue;
                 }
             }
+            // The console registers trophies from a container entry (NP-103284-8 without it);
+            // the file stays in the image too.
+            if let Some(r) = rel.filter(|r| *r == "trophy/") {
+                let sys_rel = format!("{r}{name}");
+                if let Some(id) = entry_id_for_path(&sys_rel) {
+                    w.entries.push((id, sys_rel, src.clone()));
+                }
+            }
             w.fs.add_file(FsFile {
                 name: name.clone(),
                 parent: dir,
@@ -2135,6 +2402,8 @@ pub fn write(
         empty_dirs: Vec::new(),
     };
     add(&mut w, &root, 0, None, "");
+    // Trophy entries after the other sce_sys ones.
+    w.entries.sort_by_key(|(id, _, _)| *id >= 0x1400);
     let Some(sce_sys) = w.sce_sys else {
         return format_err("the game has no sce_sys folder");
     };
@@ -2184,6 +2453,15 @@ pub fn write(
             license::license_info_for(&content_id, CONTENT_TYPE_GD as u16).to_vec(),
         )
     });
+    // The entries are held in memory and their offsets are 32-bit.
+    let total = (w.entries.iter())
+        .filter_map(|(_, _, src)| listed.iter().find(|(p, _)| p == src))
+        .fold(0u64, |sum, (_, size)| sum.saturating_add(*size));
+    if total > 512 << 20 {
+        return format_err(format!(
+            "the game's sce_sys files are too large for a package's container ({total} bytes)"
+        ));
+    }
     let mut file_entries = Vec::new();
     for (id, name, src) in &w.entries {
         if name == "param.sfo" {
@@ -2191,6 +2469,28 @@ pub fn write(
         }
         file_entries.push((*id, name.clone(), read_small(src, 256 << 20)?));
     }
+
+    // The game's own PlayGo table: the one with more chunks, as a package made with one chunk
+    // keeps the game's in sce_sys/app. A game waits for chunks the package doesn't have.
+    let mut playgo: Option<PlayGo> = None;
+    for wanted in ["sce_sys/playgo-chunk.dat", "sce_sys/app/playgo-chunk.dat"] {
+        let found = listed
+            .iter()
+            .find(|(p, size)| canonical(p).join("/") == wanted && *size <= MAX_PLAYGO_BYTES);
+        if let Some((path, _)) = found {
+            if let Some(t) = PlayGo::parse(&read_small(path, MAX_PLAYGO_BYTES)?) {
+                if playgo
+                    .as_ref()
+                    .is_none_or(|p| t.chunks.len() > p.chunks.len())
+                {
+                    playgo = Some(t);
+                }
+            }
+        }
+    }
+    let playgo = playgo
+        .filter(|p| p.chunks.len() > 1)
+        .unwrap_or_else(PlayGo::generated);
 
     // The inner PFS, and the signed, encrypted outer one holding it.
     let ekpfs = package_key(&content_id, passcode, 1);
@@ -2236,13 +2536,13 @@ pub fn write(
         Entry::new(0x100, None, Vec::new()),
         Entry::new(0x1, None, Vec::new()),
         Entry::new(0x200, None, Vec::new()),
-        Entry::new(0x1001, Some("playgo-chunk.dat"), vec![0u8; 416]),
-        Entry::new(0x1002, Some("playgo-chunk.sha"), Vec::new()),
         Entry::new(
-            0x1003,
-            Some("playgo-manifest.xml"),
-            MANIFEST.as_bytes().to_vec(),
+            0x1001,
+            Some("playgo-chunk.dat"),
+            playgo.chunk_dat(&content_id, 0, 0),
         ),
+        Entry::new(0x1002, Some("playgo-chunk.sha"), Vec::new()),
+        Entry::new(0x1003, Some("playgo-manifest.xml"), playgo.manifest()),
         Entry::new(0x400, None, licence),
         Entry::new(0x401, None, licence_info),
         Entry::new(0x1000, Some("param.sfo"), Vec::new()),
@@ -2410,7 +2710,8 @@ pub fn write(
             }
             entries[K_CHUNK_SHA].size = chunk_sha as u32;
             entries[K_CHUNK_SHA].data = vec![0u8; chunk_sha as usize];
-            entries[K_CHUNK_DAT].data = chunk_dat(&content_id, header.package_size, inner_size);
+            entries[K_CHUNK_DAT].data =
+                playgo.chunk_dat(&content_id, header.package_size, inner_size);
             header.promote_size = (header.body_size + BODY_OFFSET) as u32;
             break;
         }
@@ -2639,10 +2940,15 @@ pub fn write(
             (_, Some(n)) if e.id >= 0x400 => n.clone(),
             _ => continue,
         };
+        let path = format!("sce_sys/{name}");
+        // A trophy entry is also a file of the image: it reads back once, as that one.
+        if files.iter().any(|f| f.path.eq_ignore_ascii_case(&path)) {
+            continue;
+        }
         let mut data = e.data.clone();
         data.resize(e.size as usize, 0);
         files.push(Expected {
-            path: format!("sce_sys/{name}"),
+            path,
             size: data.len() as u64,
             sha256: sha256(&data),
         });
@@ -2660,6 +2966,8 @@ pub fn write(
         made_licence,
         made_keystone,
         blanked,
+        chunks: playgo.chunks.len(),
+        left_out_trophy,
     })
 }
 
@@ -3061,6 +3369,129 @@ mod tests {
             hex,
             "71846afd190784a7380c215d09beff28bb170477b5d3c66c875348449f90f1d2"
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn packaged(pkg: &Path, name: &str) -> Vec<u8> {
+        let file = File::open(pkg).unwrap();
+        let len = file.metadata().unwrap().len();
+        let mut p =
+            crate::ps4_pkg::Ps4Package::open(Box::new(file), len, DEFAULT_PASSCODE, String::new())
+                .unwrap();
+        let size = p.files().iter().find(|f| f.path == name).unwrap().size;
+        p.read_range(name, 0, size as usize).unwrap()
+    }
+
+    /// (offset, size) of each mchunk of section `slot`.
+    fn slices(table: &[u8], slot: usize) -> Vec<(u64, u64)> {
+        let le32 = |at: usize| u32::from_le_bytes(table[at..at + 4].try_into().unwrap()) as usize;
+        let (at, size) = (le32(0xC0 + 8 * slot), le32(0xC4 + 8 * slot));
+        table[at..at + size]
+            .chunks(16)
+            .map(|c| {
+                let v = |at: usize| u64::from_le_bytes(c[at..at + 8].try_into().unwrap());
+                (v(0), v(8))
+            })
+            .collect()
+    }
+
+    fn assert_covers(slices: &[(u64, u64)], size: u64) {
+        let mut end = 0;
+        for &(at, len) in slices {
+            assert!(len > 0 && at <= end, "{slices:?}");
+            end = end.max(at + len);
+        }
+        assert_eq!(end, size, "{slices:?}");
+    }
+
+    #[test]
+    fn ps4_package_keeps_the_games_playgo_chunks() {
+        let d = dir("playgo");
+        let src = d.join("src");
+        game(&src);
+        let table = PlayGo {
+            chunks: (0..5)
+                .map(|i| (1 << i, format!("c<{i}>").into_bytes()))
+                .collect(),
+            scenarios: vec![
+                (1, b"one".to_vec(), vec![0, 2, 1, 3, 4]),
+                (2, b"two".to_vec(), vec![4, 0, 1, 2, 3]),
+            ],
+            default: 1,
+        };
+        let own = table.chunk_dat("UP0000-CUSA01234_00-TESTGAME00000000", 1, 1);
+        assert_eq!(PlayGo::parse(&own), Some(table));
+        let table = PlayGo::parse(&own).unwrap();
+        // The one-chunk table of an earlier package, with the game's own beside it.
+        let one = PlayGo::generated().chunk_dat("", 1, 1);
+        std::fs::create_dir_all(src.join("sce_sys/app")).unwrap();
+        std::fs::write(src.join("sce_sys/playgo-chunk.dat"), one).unwrap();
+        std::fs::write(src.join("sce_sys/app/playgo-chunk.dat"), &own).unwrap();
+        let (path, written) = build(&d, 0);
+        assert_eq!(written.chunks, 5);
+        let got = packaged(&path, "sce_sys/playgo-chunk.dat");
+        assert_eq!(PlayGo::parse(&got).as_ref(), Some(&table));
+        assert_covers(&slices(&got, 3), written.size);
+        let manifest = String::from_utf8(packaged(&path, "sce_sys/playgo-manifest.xml")).unwrap();
+        for part in [
+            "chunk_count=\"5\" scenario_count=\"2\"",
+            "default_id=\"1\"",
+            "initial_chunk_count=\"5\" label=\"one\">0 2 1 3-4<",
+            "type=\"mp\"",
+        ] {
+            assert!(manifest.contains(part), "{manifest}");
+        }
+        // More chunks than 64 KiB units: none is empty.
+        let tiny = table.chunk_dat("", 3 * BS, 2 * BS);
+        assert_covers(&slices(&tiny, 3), 3 * BS);
+        assert_covers(&slices(&tiny, 7), 2 * BS);
+        // Damage gives no table or a sound one, never a panic.
+        for cut in 0..own.len() {
+            PlayGo::parse(&own[..cut]);
+        }
+        for at in 0..own.len() {
+            for flip in [0x01, 0x80, 0xFF] {
+                let mut bad = own.clone();
+                bad[at] ^= flip;
+                if let Some(t) = PlayGo::parse(&bad) {
+                    t.chunk_dat("", BS, BS);
+                    t.manifest();
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn ps4_trophy_files_become_entries_but_for_a_dumps_extra_one() {
+        let d = dir("trophy");
+        let src = d.join("src");
+        game(&src);
+        std::fs::create_dir_all(src.join("sce_sys/trophy")).unwrap();
+        let trp = [0xDC, 0xA2, 0x4D, 0x00, 1, 2, 3, 4];
+        std::fs::write(src.join("sce_sys/trophy/trophy00.trp"), trp).unwrap();
+        std::fs::write(src.join("sce_sys/trophy/trophy01.trp"), trp).unwrap();
+        std::fs::write(src.join("sce_sys/npbind.dat"), b"..NPWR01234_00..").unwrap();
+        let (path, written) = build(&d, 0);
+        assert_eq!(
+            written.left_out_trophy.as_deref(),
+            Some("sce_sys/trophy/trophy00.trp")
+        );
+        let trophies: Vec<&str> = written
+            .files
+            .iter()
+            .filter(|f| f.path.contains("trophy"))
+            .map(|f| f.path.as_str())
+            .collect();
+        assert_eq!(trophies, ["sce_sys/trophy/trophy01.trp"]);
+        let pkg = std::fs::read(&path).unwrap();
+        let be = |at: usize| u32::from_be_bytes(pkg[at..at + 4].try_into().unwrap()) as usize;
+        let ids: Vec<usize> = (0..be(0x10)).map(|i| be(be(0x18) + 32 * i)).collect();
+        assert!(ids.contains(&0x1401) && !ids.contains(&0x1400), "{ids:x?}");
+        // Same size, other bytes: a set of its own, kept.
+        let other = [0xDC, 0xA2, 0x4D, 0x00, 1, 2, 3, 5];
+        std::fs::write(src.join("sce_sys/trophy/trophy00.trp"), other).unwrap();
+        assert_eq!(build(&d, 0).1.left_out_trophy, None);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

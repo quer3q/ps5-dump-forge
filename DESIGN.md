@@ -308,11 +308,11 @@ replaced the old sticky header and its tab bar. `.content` scrolls on its own; `
 
 - **Build** (`.screen.build`, `build/*.tsx`, `build/build.css`; Convert and Pack in one): a column of step
   cards with no numbers (`.build-steps` > `.card.build-step`): Source (`.src-2b`), Target (Packs and
-  Format `.b-chips`, the level chips, the result panel, How pack works
-  among the opened pack chips), Backport (the Remove backport switch, off with a muted `.b-why` line when it
+  Format `.b-chips`, the level chips, the result panel; the packs row, None, ZSTD,
+  LZ4 and How pack works with no More, only with Settings' Show packs selection or for a pack job reopened), Backport (the Remove backport switch, off with a muted `.b-why` line when it
   doesn't apply; every disabled switch says why under it, and the chosen format its one line), Options (Restore metadata online with its Recommended notice, Delete the source, the
   Advanced fold with Full verification), Summary. A **From Workbench** step comes first when Languages sent a hand-off (below); Build has
-  no DLC step (a warn Summary line links Workbench's DLC packages when the DLC are left out, else a muted `.note-line` before Options), and the Summary leads with the last Dump check's problems as warn lines. Settings' "Always show advanced options" shows every chip
+  no DLC step (a warn Summary line links Workbench's DLC packages when the DLC are left out, else a muted `.note-line` before Options), and the Summary leads with the last Dump check's problems as warn lines. Settings' "Always show advanced options" shows the packs row and every format
   (no More, no How pack works) and opens every fold. Summary: `ul.build-summary` (the accent's
   soft fill, no list bullet, one coloured dot per item, `li.warn` and `li.block` in their colours) and
   `.build-space` (free space, `.warn` when short). The one `button.primary` is in the **build bar** (`.build-bar`, sticky at the
@@ -360,7 +360,8 @@ replaced the old sticky header and its tab bar. `.content` scrolls on its own; `
   `.online-dot`) and Nearby (`.nearby`). The pairing check number is `.connect-code` (mono).
 - **Settings** (`.settings-screen`, at most 860px): `.settings-group` cards of `.settings-row`s (a label and
   hint at the start, the control at the end, an inset divider between rows): Appearance (theme as a
-  `.seg`, scheme as `.swatches`, the language), Advanced (always show the folds, the ampr_emu choice
+  `.seg`, scheme as `.swatches`, the language), Advanced (always show the folds, Show packs selection,
+  on and disabled while the first is on; the ampr_emu choice
   with the bundled ampr-emu-ng's version as a `.tag`), Output names and, on the PS5, notifications.
 - **Install** (`Install.tsx`): a `.card.library.install-card` of the queued packages (`.library-rows` of `.library-row`, a failed one with a `.note-line.block`; an `.empty` panel when none) with Add packages and Clear in its `.storage-head`, then a `.card.compact.install-go` with the target select (a computer) or a warn `.note-line` with Open Connect, and the primary Install button.
 - **Picker** (`.modal.picker`, 560px): device tabs (`.seg.pick-tabs`), `.crumbs`, this device's bookmark chips (`.bm-strip`, local tab only, no toggle), an inset list (`ul.rows.pick-list` of `button.pick-row`; `.chosen` in the accent's

@@ -1314,6 +1314,8 @@ const fr: Messages = {
     advancedOpen: "Toujours afficher les options avancées",
     advancedHint:
       "Affiche tous les paquets et formats, sans « Plus », et garde toutes les sections ouvertes. Désactivez-le pour que Créer reste court.",
+    showPacks: "Afficher le choix des paquets",
+    showPacksHint: "Permet d’empaqueter un jeu en ZSTD ou LZ4 dans Créer. Toujours activé avec « Toujours afficher les options avancées ».",
     bundled: (version: string) => `${version} (fourni)`,
     replaceAmprEmu: "Remplacer ampr_emu par ampr-emu-ng",
     installedGames: "Afficher les jeux installés",
@@ -1416,9 +1418,9 @@ const fr: Messages = {
     fullVerify: "Vérification complète : chaque octet est relu.",
     deleted: "La source est supprimée après une création réussie. Irréversible.",
     zstdBackport:
-      "Les ressources de ce jeu sont empaquetées en ZSTD et son index ZSTD inclut le backport : créez-le d’abord une fois avec Paquets : Aucun, puis retirez le backport.",
+      "Les ressources de ce jeu sont empaquetées en ZSTD et son index ZSTD inclut le backport : créez-le d’abord une fois sans paquets, puis retirez le backport.",
     lz4Backport:
-      "Les ressources de ce jeu sont empaquetées en LZ4 et son manifeste LZ4 inclut le backport : créez-le d’abord une fois avec Paquets : Aucun, puis retirez le backport.",
+      "Les ressources de ce jeu sont empaquetées en LZ4 et son manifeste LZ4 inclut le backport : créez-le d’abord une fois sans paquets, puis retirez le backport.",
     backportLeftOut: (n: number) =>
       plural(n, {
         one: `${num(n)} bibliothèque de backport est laissée hors de fakelib/.`,
@@ -1501,7 +1503,7 @@ const fr: Messages = {
     levelLabel: (level: string, engine: string, n: number) => `${level}, ${engine} ${n}`,
     sumKeepZstd: "Les paquets ZSTD sont gardés octet pour octet.",
     sumKeepLz4: "Les paquets LZ4 sont gardés octet pour octet.",
-    sumKeepPlain: "Aucun paquet n’est créé : les fichiers du jeu sont convertis tels quels.",
+    sumKeepPlain: "Les fichiers du jeu sont convertis tels quels.",
     sumUnpack: (engine: string) => `Les paquets ${engine} sont réécrits sous forme de fichiers ordinaires.`,
     sumPack: (engine: string, level: string) => `Les fichiers du jeu sont empaquetés dans des volumes ${engine} (${level}).`,
     sumRepack: (from: string, to: string, level: string) => `Les paquets ${from} sont décodés puis empaquetés à nouveau en ${to} (${level}).`,

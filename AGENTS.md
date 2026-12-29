@@ -245,7 +245,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   replaces `transport-tauri.tsx`, `main-http.tsx` runs `launcher.ts`
   (start the payload via elfldr) and `appcache.ts` first.
   Shell: `App.tsx` (the side rail of screens (Build, Queue, Transfer, Workbench, Storage, Connect, Settings, Install), its foot; L2/R2), `prefs.tsx` (`forge.ui`: theme, scheme, rail,
-  advanced folds, the replace switch, the default output folder, the last source folder, the last FPKG Kraken level picked).
+  advanced folds, Show packs selection (`packsShown`: it or the advanced folds), the replace switch, the default output folder, the last source folder, the last FPKG Kraken level picked).
   Build screen (`app/src/build/`; Convert and Pack merged): `Build.tsx` (folds `STEPS`, the summary, the space
   line, Build / Add to queue), `steps.ts` (the step contract), `packs.tsx` (the Target step: packs and format,
   levels, the result panel, output), `backport.tsx` (the Backport step), `options.tsx` (Restore metadata,
@@ -701,8 +701,10 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `onSource` (a new source, or the page emptied after a start: choices that stick kept), `Body`, `request`,
   `summary` (`SummaryLine`s, `warn` or `muted`), `findings` (why Build can't start) and `fromRequest` (a reopened request's choices, Edit and retry); a new feature is one step
   file plus one entry in `STEPS`. Target has the Packs and Format rows of
-  36px chips (`button.b-chip`, the level chips' size): Packs **None** then **More** (opened: **zstd**, **LZ4** and a small How pack
-  works; only None for a patch or additional content); a green dot marks None and FPKG as recommended. Backport
+  36px chips (`button.b-chip`, the level chips' size): Packs **None**, **zstd**, **LZ4** and a small How pack
+  works (only None for a patch or additional content), hidden by default (by user decision): shown while Settings' "Show packs
+  selection" or "Always show advanced options" is on (`packsShown`), or for a pack job reopened by Edit and retry, whose choice
+  must not be lost (hiding changes the display only: every source starts at None); a green dot marks None and FPKG as recommended. Backport
   is its own card: the Remove backport switch, off with a muted line why when it doesn't apply (no backport;
   a packed game: unpack first). Options: Restore metadata online (a green Recommended notice), Delete the
   source, the Advanced fold with Full verification. The **packs rule** (by user decision, D8) keeps packs only when the chosen kind is the game's own
@@ -721,7 +723,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   have no hover). The **Advanced** fold (`prefs.tsx` `Advanced`) holds only the chosen format's
   or mode's own options: ffpfsc's inner image, a pack's custom TOML rules (`RulesPick`, any device, in memory
   only, sent as `pack_profile`), full verification; it is gone when nothing applies, and Settings' "Always show
-  advanced options" (off by default) shows every pack and format chip (no More, no How pack works) and keeps
+  advanced options" (off by default) shows the packs row and every format chip (no More, no How pack works) and keeps
   every fold open. Delete the source is shown, not folded. No
   description text (explanations in tooltips; excepted, as phones and the PS5 have no hover: the level hints, the chosen format's line, why a switch is off): blocking findings, the summary (what the job does to packs,
   the runtime (an FPKG: left out), the index (not for an FPKG: it carries none), the unsigned executables,
@@ -1011,7 +1013,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   gains it. It names no content ID: `ps4::input` takes `CONTENT_ID` from `param.sfo` (Build offers FPKG only with one). Targets: a game (or a merged one) into folder, `.exfat`, `.ffpkg`, `.ffpfs`, `.ffpfsc`, or FPKG = a PS4 fake package
   (`ps4::package`: `ps4_pkg_write::write`, its `pfs_image.dat` PFSC zlib-compressed per 64 KiB block at the Kraken level's
   mapping (`ps4::zlib_level`: smallest 9, balanced 6, fast 1, `stored` every block stored, LibOrbisPkg's bytes; a block kept
-  compressed only when it saves 5% and passes `console_safe`, a block `ffpfsc_block::incompressible` rules out stored untried; blocks compressed on every core in order (as MkPFS; Sony's orbis-pub-cmd, which PSVIETHOA drives, makes the same per-block layout; LibOrbisPkg stores every block); vendor patches 0034, 0036; `stored` is the fallback; Build's and Edit's level chips, hints worded for zlib (`target.ps4Kraken`)), read back and compared, local output only, `.part` + no-replace publish; a dumper's `decrypted/` copies left out, but not by an Edit rebuild; the free-space
+  compressed only when it saves 5% and passes `console_safe`, a block `ffpfsc_block::incompressible` rules out stored untried; blocks compressed on every core in order (as MkPFS; Sony's orbis-pub-cmd, which PSVIETHOA drives, makes the same per-block layout; LibOrbisPkg stores every block); vendor patches 0034, 0036; `stored` is the fallback; Build's and Edit's level chips, hints worded for zlib (`target.ps4Kraken`)), read back and compared, local output only, `.part` + no-replace publish; the package keeps the game's PlayGo chunks, scenarios and labels (`sce_sys/playgo-chunk.dat` or `sce_sys/app/`'s, the one with more chunks; every chunk initial over an equal slice; vendor patch 0038, issue #139; under two the one-chunk table; a game waits for chunks that are missing) and gives each `sce_sys/trophy/trophyNN.trp` a container entry too (NP-103284-8 without it), but for a dump's extra `trophy00.trp` (one file more than `npbind.dat` names sets, byte for byte `trophy01.trp`), left out and logged, by an Edit rebuild too (its entry would stop the game); a dumper's `decrypted/` copies left out, but not by an Edit rebuild; the free-space
   preflight still asks for every block stored); an add-on only
   into a folder. Skipped for PS4: zstd/LZ4 packs, backport, the AMPR runtime and index, module-case fixes,
   Sony metadata, DLC packages and strip (`OPTIONS`: given any of those it is a finding; the UI hides them). Refusals: an update
@@ -1624,7 +1626,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   format copy follow ShadowMountPlus 1.7's README and release notes. The page's QR code lives on the Connect screen (web build).
 - Settings (the last screen, `app/src/Settings.tsx`; by user decision): **Appearance** (theme dark /
   light, colour scheme (nine swatches, cobalt first), the UI language select: System + each language), **Advanced**
-  ("Always show advanced options": every Build fold open; the bundled ampr-emu-ng's version, from the session's
+  ("Always show advanced options": every Build fold open; "Show packs selection", off by default: Build's packs row and
+  Output names' `{pack}` chip, on and disabled while the first is on; the bundled ampr-emu-ng's version, from the session's
   `bundled_ng_version`, Tauri `bundled_ng_version`; "Replace ampr_emu with ampr-emu-ng", on by default, sent as
   `replace_ampr_emu`; on the PS5 "Show installed games", off by default: Roots above), **Output** (Build's default output folder, `defaultOutputDir`: empty, or a local one that is gone, is the
   game's folder (an installed game's `/data/homebrew`)), **Output names** (issue #33; the naming template, below) and, on the PS5 web build, the
@@ -1665,7 +1668,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   storage falls back to the system languages), the bookmarks (`forge.shortcuts` in
   `localStorage`, the old shortcuts' key, issue #18; unreadable storage is none), the output naming (`forge.naming`, issue #33; unreadable or invalid is the default), the UI
   preferences (`forge.ui`, `prefs.tsx`, by user decision, D1: theme, scheme, collapsed rail, "Always show advanced
-  options", "Replace ampr_emu with ampr-emu-ng", sent per request as `replace_ampr_emu`, "Show installed games", Settings' default output folder (`defaultOutputDir`) and the last game's folder
+  options", "Show packs selection" (`showPacks`), "Replace ampr_emu with ampr-emu-ng", sent per request as `replace_ampr_emu`, "Show installed games", Settings' default output folder (`defaultOutputDir`) and the last game's folder
   (`lastSourceDir`), the last FPKG Kraken level picked (`krakenLevel`, the default next time in Build, Edit's `.pkg` rebuild and Apply patch); unreadable storage is the defaults) and the PS5 Settings notification switch (kept by the server on the console as `notifications.off`; by
   user decision). Defaults: Build's None + fpkg (`.pkg`) for every source (D8: a packed game is decoded unless its
   own kind is picked; picker order Folder, fpkg, then under More exfat, ffpkg, ffpfsc, ffpfs), exfat inside a `.ffpfsc` in the UI (by user decision; core and CLI keep ffpkg; Build's Advanced fold), at zlib

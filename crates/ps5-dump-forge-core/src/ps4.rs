@@ -452,6 +452,16 @@ pub(crate) fn package(
     )
     .map_err(|e| anyhow::anyhow!("writing the PS4 package: {e}"))?;
     ctx.log(format!("PS4 package: {}", written.content_id));
+    ctx.log(format!(
+        "PS4 package: PlayGo: {} chunk{}",
+        written.chunks,
+        if written.chunks == 1 { "" } else { "s" }
+    ));
+    if let Some(path) = &written.left_out_trophy {
+        ctx.log(format!(
+            "PS4 package: left out {path}, an extra trophy file added by the dump"
+        ));
+    }
     if !written.blanked.is_empty() {
         ctx.log(format!(
             "PS4 package: blanked malformed {} in param.sfo",

@@ -1279,6 +1279,8 @@ const ja: Messages = {
     advancedOpen: "詳細オプションを常に表示",
     advancedHint:
       "すべてのパックと形式を「その他」なしで表示し、折りたたみをすべて開いたままにします。オフにすると「ビルド」が短く保たれます。",
+    showPacks: "パックの選択を表示",
+    showPacksHint: "「ビルド」でゲームを ZSTD または LZ4 でパックできるようにします。「詳細オプションを常に表示」がオンのときは常にオンです。",
     bundled: (version: string) => `${version}（同梱）`,
     replaceAmprEmu: "ampr_emu を ampr-emu-ng に置き換える",
     installedGames: "インストール済みのゲームを表示",
@@ -1373,8 +1375,8 @@ const ja: Messages = {
     fastVerify: "高速検証：すべての構造をチェックし、データの一部を読み直します。",
     fullVerify: "完全検証：全バイトを読み直します。",
     deleted: "ビルドが成功するとソースは削除されます。元に戻せません。",
-    zstdBackport: "このゲームのアセットは ZSTD でパックされており、その ZSTD インデックスにバックポートが含まれています。まず「パック：なし」で一度ビルドしてから、バックポートを除外してください。",
-    lz4Backport: "このゲームのアセットは LZ4 でパックされており、その LZ4 マニフェストにバックポートが含まれています。まず「パック：なし」で一度ビルドしてから、バックポートを除外してください。",
+    zstdBackport: "このゲームのアセットは ZSTD でパックされており、その ZSTD インデックスにバックポートが含まれています。まずパックなしで一度ビルドしてから、バックポートを除外してください。",
+    lz4Backport: "このゲームのアセットは LZ4 でパックされており、その LZ4 マニフェストにバックポートが含まれています。まずパックなしで一度ビルドしてから、バックポートを除外してください。",
     backportLeftOut: (n: number) => `バックポートライブラリ ${num(n)} 個を fakelib/ から除外します。`,
     // Build.tsx: what moved to Workbench, and its Dump check
     dlcMoved: "ワークベンチでほかのツールも使えます。",
@@ -1444,7 +1446,7 @@ const ja: Messages = {
     levelLabel: (level: string, engine: string, n: number) => `${level}、${engine} ${n}`,
     sumKeepZstd: "ZSTD パックはバイト単位でそのまま残ります。",
     sumKeepLz4: "LZ4 パックはバイト単位でそのまま残ります。",
-    sumKeepPlain: "パックは作られません。ゲームのファイルはそのまま変換されます。",
+    sumKeepPlain: "ゲームのファイルはそのまま変換されます。",
     sumUnpack: (engine: string) => `${engine} パックは普通のファイルに書き戻されます。`,
     sumPack: (engine: string, level: string) => `ゲームのファイルは ${engine} ボリュームにパックされます（${level}）。`,
     sumRepack: (from: string, to: string, level: string) => `${from} パックはデコードされ、${to} でパックし直されます（${level}）。`,

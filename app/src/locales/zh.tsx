@@ -1258,6 +1258,8 @@ const zh: Messages = {
     advancedOpen: "始终显示高级选项",
     advancedHint:
       "显示所有打包方式和格式（不收进“更多”），并让所有折叠区域保持展开。关闭后“构建”页面更简短。",
+    showPacks: "显示打包选项",
+    showPacksHint: "可在“构建”中用 ZSTD 或 LZ4 打包游戏。开启“始终显示高级选项”时此项始终开启。",
     bundled: (version: string) => `${version}（内置）`,
     replaceAmprEmu: "用 ampr-emu-ng 替换 ampr_emu",
     installedGames: "显示已安装的游戏",
@@ -1352,8 +1354,8 @@ const zh: Messages = {
     fastVerify: "快速校验：检查每个结构，并读回一部分数据样本。",
     fullVerify: "完整校验：读回每个字节。",
     deleted: "构建成功后将删除源。无法撤销。",
-    zstdBackport: "此游戏的资源已用 ZSTD 打包，且其 ZSTD 索引列出了向下移植库：请先用“打包：无”构建一次，再移除向下移植。",
-    lz4Backport: "此游戏的资源已用 LZ4 打包，且其 LZ4 清单列出了向下移植库：请先用“打包：无”构建一次，再移除向下移植。",
+    zstdBackport: "此游戏的资源已用 ZSTD 打包，且其 ZSTD 索引列出了向下移植库：请先不打包构建一次，再移除向下移植。",
+    lz4Backport: "此游戏的资源已用 LZ4 打包，且其 LZ4 清单列出了向下移植库：请先不打包构建一次，再移除向下移植。",
     backportLeftOut: (n: number) => `${num(n)} 个向下移植库不会放入 fakelib/。`,
     // Build.tsx: what moved to Workbench, and its Dump check
     dlcMoved: "工作台中还有更多工具。",
@@ -1423,7 +1425,7 @@ const zh: Messages = {
     levelLabel: (level: string, engine: string, n: number) => `${level}，${engine} ${n}`,
     sumKeepZstd: "ZSTD 包逐字节保留。",
     sumKeepLz4: "LZ4 包逐字节保留。",
-    sumKeepPlain: "不生成包：游戏文件按原样转换。",
+    sumKeepPlain: "游戏文件按原样转换。",
     sumUnpack: (engine: string) => `${engine} 包被写回为普通文件。`,
     sumPack: (engine: string, level: string) => `游戏文件被打包进 ${engine} 卷（${level}）。`,
     sumRepack: (from: string, to: string, level: string) => `${from} 包被解码，再用 ${to} 重新打包（${level}）。`,

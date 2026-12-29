@@ -15,6 +15,8 @@ export type Prefs = {
   scheme: Scheme;
   railCollapsed: boolean;
   advancedOpen: boolean;
+  /** Offer ZSTD/LZ4 packs in Build (read through `packsShown`). */
+  showPacks: boolean;
   /** Replace a game's ampr_emu with the bundled ampr-emu-ng: sent with every Build request as
    * `replace_ampr_emu` (PLAN.md D1). */
   replaceAmprEmu: boolean;
@@ -29,7 +31,7 @@ export type Prefs = {
 };
 
 const KEY = "forge.ui";
-const DEFAULTS: Prefs = { theme: "dark", scheme: "cobalt", railCollapsed: false, advancedOpen: false, replaceAmprEmu: true, installedGames: false, defaultOutputDir: "", lastSourceDir: "" };
+const DEFAULTS: Prefs = { theme: "dark", scheme: "cobalt", railCollapsed: false, advancedOpen: false, showPacks: false, replaceAmprEmu: true, installedGames: false, defaultOutputDir: "", lastSourceDir: "" };
 
 function load(): Prefs {
   try {
@@ -39,6 +41,7 @@ function load(): Prefs {
       scheme: SCHEMES.includes(v.scheme) ? v.scheme : "cobalt",
       railCollapsed: v.railCollapsed === true,
       advancedOpen: v.advancedOpen === true,
+      showPacks: v.showPacks === true,
       replaceAmprEmu: v.replaceAmprEmu !== false,
       installedGames: v.installedGames === true,
       defaultOutputDir: typeof v.defaultOutputDir === "string" ? v.defaultOutputDir : "",
@@ -71,6 +74,9 @@ export function setPrefs(patch: Partial<Prefs>) {
   }
   subs.forEach((f) => f());
 }
+
+/** Whether packs are offered as a choice: always with "Always show advanced options". */
+export const packsShown = (p: Prefs): boolean => p.showPacks || p.advancedOpen;
 
 /** A PS5 root listing without `/user/app` while Settings' installed games switch is off (a computer's root stays). */
 export const shownRoots = <L extends { entries: { path: string }[] }>(l: L, platform: string): L =>

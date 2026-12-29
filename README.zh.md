@@ -44,7 +44,7 @@ PS4 更新无法单独转换，因为它只包含有改动的文件。请在“�
 
 ## 打包：zstd 和 LZ4 资源包
 
-在 **构建** 标签页中，**打包**（Packs）把游戏资源压缩成 zstd 或 LZ4 资源包。Forge 还会安装一个运行时（ampr-emu-ng，位于 `fakelib/libSceAmpr.sprx`），在游戏运行时由它在主机上读取这些资源包。它适用于任何 PS5 游戏。
+在 **构建** 标签页中，**打包**（Packs）把游戏资源压缩成 zstd 或 LZ4 资源包（在 **设置**（Settings）中开启 **显示打包选项**（Show packs selection）后显示）。Forge 还会安装一个运行时（ampr-emu-ng，位于 `fakelib/libSceAmpr.sprx`），在游戏运行时由它在主机上读取这些资源包。它适用于任何 PS5 游戏。
 
 ## 存储
 

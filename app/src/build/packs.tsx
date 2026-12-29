@@ -1,6 +1,6 @@
 // Build's Target step: the packs (None, zstd, LZ4), the format, the output; Build.tsx's result panel beside them.
 
-import { createContext, Fragment, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 
 import type { Format, InnerFormat, KrakenLevel } from "../api";
 import { AC_TARGETS, LEVEL_OF, LZ4_PACK_FORMATS, TARGETS, ZSTD_PACK_FORMATS, type Engine, type PackLevel } from "./formats";
@@ -8,7 +8,7 @@ import { basename, classify, kindLabel, useKrakenLevel, usePeerPath } from "../c
 import { msg, useMessages } from "../i18n";
 import { Icon, type IconName } from "../icons";
 import { jobType } from "../jobs";
-import { Advanced, getPrefs, usePrefs } from "../prefs";
+import { Advanced, getPrefs, packsShown, usePrefs } from "../prefs";
 import { openPackHelp } from "../PackHelp";
 import { DEFAULT_FFPFSC_LEVEL, GenerateSwitch, OutputField, type Output } from "../target";
 import { InnerField, KrakenLevelField, PackLevelField, RulesPick, ZlibLevelField } from "./fields";
@@ -303,37 +303,47 @@ export const packsStep = defineStep<PacksState>({
     const krakenLevel = useKrakenLevel(state.krakenLevel);
     const fold = ffpfsc || !!engine;
     const changed = (ffpfsc && state.inner !== "exfat") || (!!engine && state.rules !== null);
-    // Settings' "Always show advanced options": every chip, no More, no How pack works.
-    const all = usePrefs().advancedOpen;
-    const [packsOpen, setPacksOpen] = useState(false);
+    const prefs = usePrefs();
+    // Settings' "Always show advanced options": no More, no How pack works.
+    const all = prefs.advancedOpen;
+    // A reopened job's row stays when clicked, so None doesn't take it (and the focus) away.
+    const [kept, setKept] = useState(false);
+    // A pack job reopened by Edit and retry shows its choice even with packs hidden.
+    const packsRow = packsShown(prefs) || choice !== "none" || kept;
     const result = useContext(ResultSlot);
     return (
       <>
         <div className="b-split">
           <div className="b-choices">
-            <div className="b-field">
-              <span className="label" id="b-packs-label">
-                {bm.packs}
-              </span>
-              <div className="b-chips" role="group" aria-labelledby="b-packs-label" title={blocked}>
-                {list
-                  .filter((k) => k === "none" || all || packsOpen || k === choice)
-                  .map((k) => (
-                    <Fragment key={k}>
-                      <BChip pressed={choice === k} title={tip[k]} best={k === "none"} onClick={() => set(pickChoice(ctx, k))}>
-                        {bm.choices[k]}
-                      </BChip>
-                      {k === "none" && list.length > 1 && !all && <MoreChip open={packsOpen} onClick={() => setPacksOpen((o) => !o)} />}
-                    </Fragment>
+            {packsRow && (
+              <div className="b-field">
+                <span className="label" id="b-packs-label">
+                  {bm.packs}
+                </span>
+                <div className="b-chips" role="group" aria-labelledby="b-packs-label" title={blocked}>
+                  {list.map((k) => (
+                    <BChip
+                      key={k}
+                      pressed={choice === k}
+                      title={tip[k]}
+                      best={k === "none"}
+                      onClick={() => {
+                        setKept(!packsShown(prefs));
+                        set(pickChoice(ctx, k));
+                      }}
+                    >
+                      {bm.choices[k]}
+                    </BChip>
                   ))}
-                {packsOpen && !all && (
-                  <button type="button" className="small" onClick={openPackHelp}>
-                    <Icon name="info" />
-                    {t.help}
-                  </button>
-                )}
+                  {list.length > 1 && !all && (
+                    <button type="button" className="small" onClick={openPackHelp}>
+                      <Icon name="info" />
+                      {t.help}
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
             <div className="b-field">
               <span className="label" id="b-format-label">
                 {cv.targetFormat}

@@ -1326,6 +1326,8 @@ const en = {
     advancedOpen: "Always show advanced options",
     advancedHint:
       "Shows every pack and format, with no More, and keeps every fold open. Turn it off to keep Build short.",
+    showPacks: "Show packs selection",
+    showPacksHint: "Lets you pack a game with ZSTD or LZ4 in Build. Always on with \"Always show advanced options\".",
     bundled: (version: string) => `${version} (bundled)`,
     replaceAmprEmu: "Replace ampr_emu with ampr-emu-ng",
     installedGames: "Show installed games",
@@ -1426,9 +1428,9 @@ const en = {
     deleted: "The source is deleted after a successful build. No undo.",
     // backport.tsx
     zstdBackport:
-      "This game's assets are ZSTD packed and its ZSTD index lists the backport: build it once with Packs: None, then remove the backport.",
+      "This game's assets are ZSTD packed and its ZSTD index lists the backport: build it once without packs, then remove the backport.",
     lz4Backport:
-      "This game's assets are LZ4 packed and its LZ4 manifest lists the backport: build it once with Packs: None, then remove the backport.",
+      "This game's assets are LZ4 packed and its LZ4 manifest lists the backport: build it once without packs, then remove the backport.",
     backportLeftOut: (n: number) =>
       plural(n, {
         one: `${num(n)} backport library is left out of fakelib/.`,
@@ -1511,7 +1513,7 @@ const en = {
     levelLabel: (level: string, engine: string, n: number) => `${level}, ${engine} ${n}`,
     sumKeepZstd: "The ZSTD packs are kept byte for byte.",
     sumKeepLz4: "The LZ4 packs are kept byte for byte.",
-    sumKeepPlain: "No packs are made: the game's files are converted as they are.",
+    sumKeepPlain: "The game's files are converted as they are.",
     sumUnpack: (engine: string) => `The ${engine} packs are written back as plain files.`,
     sumPack: (engine: string, level: string) => `The game's files are packed into ${engine} volumes (${level}).`,
     sumRepack: (from: string, to: string, level: string) => `The ${from} packs are decoded and packed again with ${to} (${level}).`,

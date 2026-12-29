@@ -56,7 +56,8 @@ folder.
 
 ## Pack: zstd and LZ4 asset packs
 
-On the **Build** tab, **Packs** compresses a game's assets into zstd or LZ4 packs. Forge also installs a runtime
+On the **Build** tab, **Packs** compresses a game's assets into zstd or LZ4 packs. It is hidden until
+you turn on **Show packs selection** in Settings. Forge also installs a runtime
 (ampr-emu-ng, at `fakelib/libSceAmpr.sprx`) that reads them on the console while the game runs. It works for any PS5
 game.
 

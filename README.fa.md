@@ -50,7 +50,7 @@
 
 ## بسته‌بندی: بسته‌های دارایی <span dir="ltr">zstd</span> و <span dir="ltr">LZ4</span>
 
-در زبانهٔ **ساخت** (<span dir="ltr">Build</span>)، گزینهٔ **بسته‌ها** (<span dir="ltr">Packs</span>) دارایی‌های بازی را در بسته‌های <span dir="ltr">zstd</span> یا <span dir="ltr">LZ4</span> فشرده می‌کند. <span dir="ltr">Forge</span> همچنین یک محیط اجرایی (<span dir="ltr">ampr-emu-ng</span>، در <span dir="ltr">`fakelib/libSceAmpr.sprx`</span>) نصب می‌کند که این بسته‌ها را هنگام اجرای بازی روی کنسول می‌خواند. این روش برای هر بازی <span dir="ltr">PS5</span> کار می‌کند.
+در زبانهٔ **ساخت** (<span dir="ltr">Build</span>)، گزینهٔ **بسته‌ها** (<span dir="ltr">Packs</span>) دارایی‌های بازی را در بسته‌های <span dir="ltr">zstd</span> یا <span dir="ltr">LZ4</span> فشرده می‌کند (این گزینه را **نمایش انتخاب بسته‌ها** (<span dir="ltr">Show packs selection</span>) در **تنظیمات** (<span dir="ltr">Settings</span>) نشان می‌دهد). <span dir="ltr">Forge</span> همچنین یک محیط اجرایی (<span dir="ltr">ampr-emu-ng</span>، در <span dir="ltr">`fakelib/libSceAmpr.sprx`</span>) نصب می‌کند که این بسته‌ها را هنگام اجرای بازی روی کنسول می‌خواند. این روش برای هر بازی <span dir="ltr">PS5</span> کار می‌کند.
 
 ## ذخیره‌سازی
 

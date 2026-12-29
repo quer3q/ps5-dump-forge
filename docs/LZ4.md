@@ -5,8 +5,8 @@ runtime that Forge installs at `fakelib/libSceAmpr.sprx` reads them back on the 
 A game whose `eboot.bin` doesn't import `libSceAmpr` gets ampr-emu-ng too (ShadowMount+ loads it). The result is a plain game
 **folder**, or an image holding one. Packs are not an image format: ShadowMountPlus mounts no "pack images".
 
-Everything is in the app's **Pack** tab (**How pack works** there shows the steps in short, offline). Choose
-the kind of packs first:
+Everything is on the app's **Build** tab under **Packs**, which Settings' **Show packs selection** shows
+(**How pack works** there gives the steps in short, offline). Choose the kind of packs first:
 
 - **zstd** (the default): zstd packs, `ampr_zstd.index` + `ampr_zstd-NNN.pak` (`docs/zstd.md` has the format).
 - **LZ4**: ampr_emu's asset packs, `ampr_assets.index` + `ampr_assets-NNN.pak`.
