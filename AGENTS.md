@@ -1901,7 +1901,8 @@ FORGE_DEBUG_API=1 ps5/build.sh                 # bring-up build with POST /api/d
   channel (1.100.0), `rust-version`, `ps5/Dockerfile`'s image and `RUSTUP_TOOLCHAIN`, `scripts/test-freebsd.sh`; bumped
   together. Every CI and release job that builds Rust on a runner installs exactly it (no `rustup update`), fuzz too
   (`RUSTC_BOOTSTRAP=1`, no nightly), and the PS5 jobs build in that image; action tags and `*-latest` runners stay
-  unpinned.
+  unpinned. `retry.yml` reruns a CI or Release run whose only failed jobs are macOS ones GitHub found no runner for
+  (cancelled after 15 min), at most 5 times.
 - Keep code small and boring (stdlib first, no speculative abstractions; `// ponytail:` notes name
   the ceiling of a deliberate shortcut).
 - Changes to `vendor/` go into a new numbered patch in `vendor/patches/` and `vendor/README.md`.

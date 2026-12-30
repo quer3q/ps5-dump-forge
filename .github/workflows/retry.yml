@@ -1,0 +1,44 @@
+name: Retry
+
+# GitHub runs short of macOS runners: a job that waits 15 minutes for one is cancelled and its run
+# ends as a failure. Such a run is rerun, at most 5 times; each rerun's end starts this again.
+# A run with any other failed job is left alone, and so is a cancelled one (replaced by a newer push).
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 6
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+      WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      EVENT: ${{ github.event.workflow_run.event }}
+    steps:
+      - run: |
+          starved=$(gh api "repos/$REPO/actions/runs/$RUN/jobs?per_page=100" --jq '
+            [.jobs[] | select(.conclusion | IN("success", "skipped", "neutral") | not)]
+            | length > 0 and all(.conclusion == "cancelled" and (.runner_id // 0) == 0
+              and any(.labels[]; startswith("macos")))')
+          if [[ $starved != true ]]; then
+            echo "Not only macOS jobs without a runner: left as it is."
+            exit
+          fi
+          # CI cancels the older run of a branch, so rerunning an old one would stop the newest.
+          newest=$(gh api -X GET "repos/$REPO/actions/workflows/$WORKFLOW/runs" \
+            -f branch="$BRANCH" -f event="$EVENT" -f per_page=1 --jq '.workflow_runs[0].id')
+          if [[ $newest != "$RUN" ]]; then
+            echo "Run $newest is newer: left as it is."
+            exit
+          fi
+          gh run rerun "$RUN" --failed --repo "$REPO"
+          echo "macOS jobs got no runner: rerunning them."
