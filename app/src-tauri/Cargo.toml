@@ -25,6 +25,8 @@ ps5-dump-forge-lz4.workspace = true
 ps5-dump-forge-server.workspace = true
 # Install on PS5 and Send a payload: an ELF streamed to the console's elfldr.
 ps5-dump-forge-updater.workspace = true
+# The system's open dialog (`system_dialog.rs`); GTK 3 on Linux, which tauri links already.
+rfd = { version = "0.17.2", default-features = false, features = ["gtk3"] }
 serde_json.workspace = true
 tauri = { version = "2", features = [] }
 

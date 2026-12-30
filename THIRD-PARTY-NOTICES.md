@@ -300,7 +300,7 @@ Runtime Library Exception. This file and `LICENSE` are in every release's source
 ## Tauri and other dependencies
 
 The app is built with [Tauri](https://tauri.app) 2 (`tauri`, `tauri-build`,
-`tauri-plugin-dialog`, `@tauri-apps/api`, `@tauri-apps/plugin-dialog`: MIT or Apache-2.0)
+`@tauri-apps/api`: MIT or Apache-2.0), [rfd](https://github.com/PolyMeilex/rfd) (MIT)
 and [React](https://react.dev) (MIT). The remaining Rust crates (`Cargo.lock`) and npm
 packages (`app/package-lock.json`) are under their own permissive licenses (MIT, Apache-2.0,
 BSD, Zlib, Unicode and similar), as stated in each package's metadata.

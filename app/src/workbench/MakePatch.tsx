@@ -1,14 +1,16 @@
 // Make patch: a changes folder against the Workbench game's base .pkg, built into an update package.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import { pick, type Inspection, type KrakenLevel } from "../api";
+import { api, pick, type Inspection, type KrakenLevel } from "../api";
 import { KrakenLevelField } from "../build/fields";
 import { size } from "../build/formats";
 import type { SummaryLine } from "../build/steps";
 import { basename, dirname, isNetwork, joinPath, useFreeSpace, useKrakenLevel, usePeerPath } from "../common";
 import { gameTitle, useMessages } from "../i18n";
 import { Icon } from "../icons";
+import { patchName } from "../naming";
+import { running } from "../target";
 import { ClosingCard, readRequest, ToolEmpty, ToolHeader, useToolJob, type ToolProps } from "./parts";
 
 // The wbMakePatch key refusing a base, undefined when it can be patched.
@@ -39,8 +41,25 @@ export function MakePatch(p: ToolProps) {
   const ok = !!source && !refusal;
   // The output's folder: beside the base unless one was picked for this base.
   const dir = ok ? (dirPicked?.base === source ? dirPicked.dir : dirname(source)) : "";
-  const stem = ok ? basename(source).replace(/\.pkg$/i, "") : "";
-  const target = ok ? joinPath(dir, `${stem}-patch.pkg`) : "";
+  // Names in use there: the folder's files (listed again as jobs start and end) and unfinished jobs' outputs.
+  const busy = running(p.jobs).join("\n");
+  const [listed, setListed] = useState<{ dir: string; names: string[] } | null>(null);
+  useEffect(() => {
+    if (!dir || !p.visible) return;
+    let gone = false;
+    api.listDir(dir).then(
+      (l) => !gone && setListed({ dir, names: l.entries.map((e) => e.name) }),
+      () => {}, // core refuses a taken name anyway
+    );
+    return () => {
+      gone = true;
+    };
+  }, [dir, p.visible, busy]);
+  const taken = [
+    ...(listed?.dir === dir ? listed.names : []),
+    ...running(p.jobs).filter((o) => dirname(o) === dir).map(basename),
+  ];
+  const target = ok ? joinPath(dir, patchName(basename(source).replace(/\.pkg$/i, ""), new Set(taken.map((n) => n.toLowerCase())))) : "";
   const free = useFreeSpace(p.visible ? dir : "");
   const header = <ToolHeader tool="makepatch" ins={ins} source={source} onBack={p.back} onPick={p.pick} />;
   if (!source)

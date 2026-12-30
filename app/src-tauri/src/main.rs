@@ -21,6 +21,7 @@ mod file_updater;
 mod macos_updater;
 #[cfg(any(target_os = "macos", windows, target_os = "linux", test))]
 mod self_update;
+mod system_dialog;
 
 /// Emitted when a close or quit was held back (payload `{"peer": bool}`); the UI asks, then calls `quit_app`.
 const CLOSE_REQUESTED: &str = "close-requested";
@@ -310,7 +311,7 @@ async fn move_path(
 #[tauri::command]
 async fn list_dir(app: AppHandle, path: PathBuf) -> Result<Listing, String> {
     blocking(app, move |_, _| {
-        // A NAS or peer path has no local folder to refuse; `/` and `C:\` list too (no system dialog, so the picker reaches other folders through them).
+        // A NAS or peer path has no local folder to refuse; `/` and `C:\` list too (Forge's picker reaches other folders through them).
         if !ps5_dump_forge_core::net::is_network(&path)
             && path.parent().is_some()
             && let Some(why) = folder_refusal(&path)
@@ -1384,6 +1385,7 @@ fn main() {
             home_folder,
             bundled_ng_version,
             local_roots,
+            system_dialog::pick_system,
             reveal,
             open_repo,
             update_target,

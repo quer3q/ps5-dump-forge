@@ -151,6 +151,19 @@ export function cutBytes(s: string, max: number): string {
   return out.replace(/[. ]+$/, "");
 }
 
+/** Make patch's output beside `base` (its name without `.pkg`): the title cut first, the title id kept; `taken` holds lowercase names. */
+export function patchName(base: string, taken: Set<string>): string {
+  const at = base.search(/[\])]?[-_ ]*[[(]?[A-Z]{4}\d{5}.*$/);
+  const id = at < 0 ? "" : base.slice(at);
+  for (let n = 1; ; n++) {
+    const end = n === 1 ? "-patch" : `-patch-${n}`;
+    const room = STEM_MAX - end.length;
+    const stem = bytes(base) <= room ? base : cutBytes(cutBytes(base.slice(0, base.length - id.length), Math.max(0, room - bytes(id))) + id, room);
+    const name = `${stem}${end}.pkg`;
+    if (!taken.has(name.toLowerCase())) return name;
+  }
+}
+
 export const SAMPLE: Record<NamePart, string> = {
   title: "Astro Bot",
   title_id: "PPSA01234",

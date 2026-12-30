@@ -1,17 +1,17 @@
-// Every picker (no system dialog on any platform): a modal over `list_dir`, the app behind it inert.
+// Every picker: the app's system dialog (`systemPicker`), or Forge's own, a modal over `list_dir`, the app behind it inert.
 // A folder, a file or (`folderToo`) either; `pickFiles` several of one folder; `devices` adds a tab per online device.
 
-import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { errorText, prettyBytes, runtimePlatform } from "./api";
 import { NAS_PORT, type NasProtocol } from "./peers";
-import { Dots, FOCUSABLE, openOverlay, pairPromptUp, panelId, tabId, TabList } from "./common";
+import { Dots, FOCUSABLE, Modal, openOverlay, pairPromptUp, panelId, tabId, TabList } from "./common";
 import { useMessages } from "./i18n";
 import type { Messages } from "./locales/en";
 import { Icon, type IconName } from "./icons";
 import { Bookmarks, BookmarkToggle } from "./bookmarks";
 import { joinPath, SEPARATORS } from "./paths";
-import { shownRoots } from "./prefs";
+import { getPrefs, shownRoots } from "./prefs";
 import type { PickOptions } from "./transport";
 
 interface Entry {
@@ -41,7 +41,11 @@ export interface SavedDevices {
 export interface PickerBackend {
   list(path: string | null): Promise<Listing>;
   saved(): Promise<SavedDevices>;
+  /** The app's system dialog; `either`: one dialog takes a file or a folder (macOS only). */
+  system?: { either: boolean; pick(o: PickOptions, kind: SystemKind): Promise<string[] | null> };
 }
+
+export type SystemKind = "file" | "files" | "folder" | "either";
 
 interface Tab {
   label: string;
@@ -80,32 +84,95 @@ export function picker(b: PickerBackend) {
   };
 }
 
-/** A picker is looking up the devices: the page isn't inert yet, so a second click opens nothing. */
+/** A picker is open or looking up the devices: a second click opens nothing (the system dialog doesn't make the page inert). */
 let opening = false;
 
 async function open(o: PickOptions, multiple: boolean, b: PickerBackend): Promise<string[] | null> {
   if (opening) return null;
   opening = true;
-  const tabs = await tabsOf(o, b).finally(() => (opening = false));
-  // common's overlay: the app stays inert until the last one closes; `closeOverlays` gives null.
+  try {
+    const tabs = await tabsOf(o, b);
+    const way = await wayOf(o, multiple, b, tabs.length > 0);
+    if (way === null) return null;
+    if (way !== "forge")
+      try {
+        return await b.system!.pick(o.start && isNet(o.start) ? { ...o, start: undefined } : o, way);
+      } catch (e) {
+        console.error("system dialog unavailable", e);
+      }
+    return await overlay<string[]>((done) => <Picker o={o} multiple={multiple} b={b} tabs={tabs} done={done} />);
+  } finally {
+    opening = false;
+  }
+}
+
+/** common's overlay: the app stays inert until the last one closes; `closeOverlays` gives null. */
+function overlay<T>(render: (done: (v: T | null) => void) => ReactNode): Promise<T | null> {
   return new Promise((resolve) => {
-    let picked: string[] | null = null;
+    let picked: T | null = null;
     openOverlay(
-      (close) => (
-        <Picker
-          o={o}
-          multiple={multiple}
-          b={b}
-          tabs={tabs}
-          done={(path) => {
-            picked = path;
-            close();
-          }}
-        />
-      ),
+      (close) =>
+        render((v) => {
+          picked = v;
+          close();
+        }),
       () => resolve(picked),
     );
   });
+}
+
+/** Which picker: asked for a game (a folder or a file) and where another device is online, which the system dialog can't show. */
+async function wayOf(o: PickOptions, multiple: boolean, b: PickerBackend, others: boolean): Promise<SystemKind | "forge" | null> {
+  if (!b.system || !getPrefs().systemPicker) return "forge";
+  if (o.folderToo) {
+    const kinds: SystemKind[] = b.system.either ? ["either"] : ["folder", "file"];
+    return overlay((done) => <Ways title={o.title} kinds={kinds} done={done} />);
+  }
+  // It starts on another device: only Forge's picker opens there.
+  if (o.start && isNet(o.start)) return "forge";
+  const kind = o.directory ? "folder" : multiple ? "files" : "file";
+  return others ? overlay((done) => <Ways title={o.title} kinds={[kind]} done={done} />) : kind;
+}
+
+function Ways(props: { title: string; kinds: SystemKind[]; done: (way: SystemKind | "forge" | null) => void }) {
+  const t = useMessages().picker;
+  const first = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!pairPromptUp()) first.current?.focus();
+  }, []);
+  const split = props.kinds.length > 1;
+  return (
+    <Modal className="modal card" labelledBy="ways-title" close={() => props.done(null)}>
+      <div className="modal-head">
+        <span className="head-icon">
+          <Icon name="folder" />
+        </span>
+        <h2 id="ways-title">{props.title}</h2>
+      </div>
+      <ul className="rows pick-list">
+        {props.kinds.map((k, i) => (
+          <li key={k}>
+            <button type="button" className="pick-row" ref={i === 0 ? first : undefined} onClick={() => props.done(k)}>
+              <Icon name={!split ? "drive" : k === "folder" ? "folder" : "disc"} />
+              <span className="grow">{!split ? t.thisDevice : k === "folder" ? t.gameFolder : t.imageFile}</span>
+            </button>
+          </li>
+        ))}
+        <li>
+          <button type="button" className="pick-row" onClick={() => props.done("forge")}>
+            <Icon name="search" />
+            <span className="grow">{t.builtIn}</span>
+            <span className="muted">{t.builtInHint}</span>
+          </button>
+        </li>
+      </ul>
+      <div className="row end pick-foot">
+        <button type="button" onClick={() => props.done(null)}>
+          {t.cancel}
+        </button>
+      </div>
+    </Modal>
+  );
 }
 
 function shows(o: PickOptions, e: Entry): boolean {

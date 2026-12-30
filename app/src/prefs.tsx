@@ -26,12 +26,14 @@ export type Prefs = {
   defaultOutputDir: string;
   /** The folder of the last game opened, so a source picker starts there; empty starts at the drives. */
   lastSourceDir: string;
+  /** The app: pick with the system's own dialog; off (the default): always Forge's picker. */
+  systemPicker: boolean;
   /** The last FPKG Kraken level picked: the default next time (unset: the platform's). */
   krakenLevel?: KrakenLevel;
 };
 
 const KEY = "forge.ui";
-const DEFAULTS: Prefs = { theme: "dark", scheme: "cobalt", railCollapsed: false, advancedOpen: false, showPacks: false, replaceAmprEmu: true, installedGames: false, defaultOutputDir: "", lastSourceDir: "" };
+const DEFAULTS: Prefs = { theme: "dark", scheme: "cobalt", railCollapsed: false, advancedOpen: false, showPacks: false, replaceAmprEmu: true, installedGames: false, defaultOutputDir: "", lastSourceDir: "", systemPicker: false };
 
 function load(): Prefs {
   try {
@@ -46,6 +48,7 @@ function load(): Prefs {
       installedGames: v.installedGames === true,
       defaultOutputDir: typeof v.defaultOutputDir === "string" ? v.defaultOutputDir : "",
       lastSourceDir: typeof v.lastSourceDir === "string" ? v.lastSourceDir : "",
+      systemPicker: v.systemPicker === true,
       krakenLevel: ["fast", "balanced", "smallest", "stored"].includes(v.krakenLevel) ? v.krakenLevel : undefined,
     };
   } catch {

@@ -271,11 +271,11 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   details, the pairing wait, Add SMB / FTP / NFS; File Transfer and Send open the Transfer screen), `ConnectHelp.tsx` (How to connect), `useConnectState.ts` (polls
   `connect_state`; selectors `useOnlineCount`, `useRemoteJobs` (kept until its JSON text changes) and
   `useSavedNames` (kept until a name or address changes); `common.tsx`'s `useFreeSpace` (the free-space line, Build's and Workbench's), `usePeerPath`/`useDeviceName` read
-  names only, so a poll that changes nothing re-renders nothing). `Picker.tsx`: the tabbed picker (a tab per online device; this device's bookmarks on its tab).
+  names only, so a poll that changes nothing re-renders nothing). `Picker.tsx`: every picker: which one opens (`wayOf`) and the built-in tabbed one (a tab per online device; this device's bookmarks on its tab).
   Settings screen: `Settings.tsx` (appearance, advanced, language, output names, the PS5 notification switch).
   `app/scripts/*.mjs`: plain-node checks (`check-paths`, `check-poller`, `check-launcher`, `check-update`,
   `check-upload` (the upload URL's encoding against the server's decoder, `upload` over a mocked XHR),
-  `check-explorer` (`explorer.ts`: the fold mirrors core's `Edited` rules; the folder-merge case is checked
+  `check-naming` (`naming.ts`'s `patchName`), `check-explorer` (`explorer.ts`: the fold mirrors core's `Edited` rules; the folder-merge case is checked
   only there), `check-shoulders` (`shoulders.ts`: L2/R2 keys, tab order), `check-peers` (`peers.ts`: saved
   devices' names in paths and backend text), `smoke`); run by hand (`node scripts/<name>.mjs`; no npm
   script, not in CI).
@@ -982,7 +982,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
     a base lacking some is refused ("is not the package this patch was made from: N of M blocks it needs are not in
     it"). Refused with edits, extract, transfer, install, dlc, recover_metadata, check, compare, leave_out,
     delete_source, a network base or patch ("copy it to this device first"); the job reserves (`used_paths`) and
-    stamps the base. Workbench's Apply patch tool (`workbench/Patch.tsx`, Package group; Queue tag **Patch**; for a PS4 update it takes the PS4 game as the base and merges, PS4 packages below). Make patch (`makepatch`, `workbench/MakePatch.tsx`): the Workbench game is the base (a local non-patch, non-DLC, non-PS4 `.pkg`; Edit files' card opens it for a `.pkg` game (`onMakePatch`)); a changes folder from this device and `<base stem>-patch.pkg` beside it go to a `patch_base` convert job (`format: pkg`, Kraken level; `patch_rebuild` is CLI only); the Queue tags it Make patch.
+    stamps the base. Workbench's Apply patch tool (`workbench/Patch.tsx`, Package group; Queue tag **Patch**; for a PS4 update it takes the PS4 game as the base and merges, PS4 packages below). Make patch (`makepatch`, `workbench/MakePatch.tsx`): the Workbench game is the base (a local non-patch, non-DLC, non-PS4 `.pkg`; Edit files' card opens it for a `.pkg` game (`onMakePatch`)); a changes folder from this device and `<base stem>-patch.pkg` beside it (`naming.ts` `patchName`: the title cut to fit 63 bytes, the title id kept, `-patch-2`, ... when taken) go to a `patch_base` convert job (`format: pkg`, Kraken level; `patch_rebuild` is CLI only); the Queue tags it Make patch.
     Building a patch (issue #117; `patch_build.rs`, CLI `convert <folder> --patch-base <base.pkg> --to pkg [--patch-rebuild]`, a
     local folder and base, refused with every other mode, `patch_build::refusal`; a PS4 update folder is a merge instead, PS4 packages below): the vendor builder writes the
     full target beside the output in delta mode (`delta.rs`: the base's stored image copied block for block, the
@@ -1281,8 +1281,12 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   explorer's and the Transfer screen's panes): while a paired peer or saved NAS is online, one modal with a tab per
   device, this device first, then each online peer (`flink://<key_id>`) and each online saved NAS
   (`smb://`, `ftp://`, `nfs://<host>[:port]`, `nasRoot`), for sources and outputs alike (on another device's tab archives and `.pkg` files are listed greyed out,
-  not pickable, issue #20; one short note above the list, `picker.netOnlyHere`); Edit's Add lists peers only (`peersOnly`). No system dialog on any platform (by user decision; `tauri-plugin-dialog`
-  removed): the desktop's local tab lists Tauri `local_roots` (home and the volume folders, Windows A: to Z:, Linux
+  not pickable, issue #20; one short note above the list, `picker.netOnlyHere`); Edit's Add lists peers only (`peersOnly`). **System dialog** (by user decision; the
+  desktop app only, `PickerBackend.system`, Tauri `pick_system`, `system_dialog.rs` over `rfd`): opt-in, Settings' "Use the system file picker"
+  (off by default, its hint names what the dialog can't show). It can't show other devices, NAS or bookmarks, and only macOS takes a file or a folder in one dialog, so
+  `wayOf` asks first (`Ways`) for a source (`folderToo`: This device on macOS, Game folder / Image or archive elsewhere, or Built-in picker) and for
+  any pick with tabs; a pick starting on another device opens the built-in one, any other the system dialog at once, and one that fails falls back
+  to the built-in one. The desktop's local tab lists Tauri `local_roots` (home and the volume folders, Windows A: to Z:, Linux
   also every disk filesystem in `/proc/self/mountinfo` (issue #52; ponytail: named by its folder, not its label), each
   folder once at its real path, that open and that `list_dir` doesn't refuse; existence only, one thread each, 1.5 s for all; ponytail: a
   stalled root's thread is left running), a root listed only when opened. A source is one **[disc] Pick** button (by user request; Build, Edit) in the
@@ -1629,7 +1633,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   ("Always show advanced options": every Build fold open; "Show packs selection", off by default: Build's packs row and
   Output names' `{pack}` chip, on and disabled while the first is on; the bundled ampr-emu-ng's version, from the session's
   `bundled_ng_version`, Tauri `bundled_ng_version`; "Replace ampr_emu with ampr-emu-ng", on by default, sent as
-  `replace_ampr_emu`; on the PS5 "Show installed games", off by default: Roots above), **Output** (Build's default output folder, `defaultOutputDir`: empty, or a local one that is gone, is the
+  `replace_ampr_emu`; in the app "Use the system file picker", off by default: Pickers above; on the PS5 "Show installed games", off by default: Roots above), **Output** (Build's default output folder, `defaultOutputDir`: empty, or a local one that is gone, is the
   game's folder (an installed game's `/data/homebrew`)), **Output names** (issue #33; the naming template, below) and, on the PS5 web build, the
   saved job-end notification switch.
 - UI languages: English (the fallback), Russian, Simplified Chinese (`zh`), German, Spanish, French,
@@ -1668,7 +1672,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   storage falls back to the system languages), the bookmarks (`forge.shortcuts` in
   `localStorage`, the old shortcuts' key, issue #18; unreadable storage is none), the output naming (`forge.naming`, issue #33; unreadable or invalid is the default), the UI
   preferences (`forge.ui`, `prefs.tsx`, by user decision, D1: theme, scheme, collapsed rail, "Always show advanced
-  options", "Show packs selection" (`showPacks`), "Replace ampr_emu with ampr-emu-ng", sent per request as `replace_ampr_emu`, "Show installed games", Settings' default output folder (`defaultOutputDir`) and the last game's folder
+  options", "Show packs selection" (`showPacks`), "Replace ampr_emu with ampr-emu-ng", sent per request as `replace_ampr_emu`, "Show installed games", "Use the system file picker" (`systemPicker`), Settings' default output folder (`defaultOutputDir`) and the last game's folder
   (`lastSourceDir`), the last FPKG Kraken level picked (`krakenLevel`, the default next time in Build, Edit's `.pkg` rebuild and Apply patch); unreadable storage is the defaults) and the PS5 Settings notification switch (kept by the server on the console as `notifications.off`; by
   user decision). Defaults: Build's None + fpkg (`.pkg`) for every source (D8: a packed game is decoded unless its
   own kind is picked; picker order Folder, fpkg, then under More exfat, ffpkg, ffpfsc, ffpfs), exfat inside a `.ffpfsc` in the UI (by user decision; core and CLI keep ffpkg; Build's Advanced fold), at zlib
@@ -1690,7 +1694,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
 - The Tauri app has no HTTP sidecar and no `tauri-plugin-fs`; the capability grants only the app's
   commands (`build.rs` `COMMANDS` and `capabilities/default.json` list the same ones, removed commands such as
   `library_scan`/`library_cover` and the old `connect_send`/`connect_fetch`/`connect_cancel`/`connect_remote_list`
-  gone from both) and event listening (no dialog plugin: every picker is `Picker.tsx`). The web UI is a separate build served by `serve`.
+  gone from both) and event listening (no dialog plugin: the system dialog is the app's own `pick_system`). The web UI is a separate build served by `serve`.
 - Verification: fast by default everywhere (every structural check + seeded BLAKE3 sample of 8 MiB
   slices), full is opt-in (`full_verify`, `--full-verify`, the "Full verification" switch). A fast `.pkg`
   also samples the builder's own block sweep and `playgo-chunk.crc` check (the builder's `BuildControl::sample`, upstream's, with the job's seed).

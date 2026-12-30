@@ -365,7 +365,7 @@ replaced the old sticky header and its tab bar. `.content` scrolls on its own; `
   with the bundled ampr-emu-ng's version as a `.tag`), Output names and, on the PS5, notifications.
 - **Install** (`Install.tsx`): a `.card.library.install-card` of the queued packages (`.library-rows` of `.library-row`, a failed one with a `.note-line.block`; an `.empty` panel when none) with Add packages and Clear in its `.storage-head`, then a `.card.compact.install-go` with the target select (a computer) or a warn `.note-line` with Open Connect, and the primary Install button.
 - **Picker** (`.modal.picker`, 560px): device tabs (`.seg.pick-tabs`), `.crumbs`, this device's bookmark chips (`.bm-strip`, local tab only, no toggle), an inset list (`ul.rows.pick-list` of `button.pick-row`; `.chosen` in the accent's
-  soft fill, `.off` greyed) and `.pick-foot`.
+  soft fill, `.off` greyed) and `.pick-foot`. In the app a plain `.modal` first asks which picker (`Ways`: the same `button.pick-row` rows, a muted hint on the built-in one).
 - **Dialogs** (`.modal-backdrop` > `.modal`, 440px, `--card` with `--shadow`): one question each, Cancel
   focused for a destructive one; `.modal.help` for How pack works and How to connect; the pairing prompt
   over everything (`.pair-layer`). The update toast (`.update-toast`) sits bottom-right (bottom-left in

@@ -96,6 +96,9 @@ can take outputs, but **Edit files** only browses them and extracts from them. *
 folders between any of them. A paired PS5's **Install pkg** adds `.pkg` files from this computer to the Install tab
 for that console, which reads them over the network.
 
+In the desktop app, **Use the system file picker** in Settings (off by default) opens the computer's own file dialog
+instead. That dialog can't show paired devices or a saved NAS, so choose **Built-in picker** to reach them.
+
 In a browser, the tab's QR code opens the page on a phone, where File Transfer can upload to or download from the
 device serving the page.
 
