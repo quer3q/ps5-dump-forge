@@ -2060,7 +2060,9 @@ fn extra_trophy(tree: &mut dyn SourceTree) -> Result<Option<String>> {
                 .path
                 .to_ascii_lowercase()
                 .strip_prefix("sce_sys/trophy/trophy")?
-                .strip_suffix(".trp")?
+                .strip_suffix(".trp")
+                // Any other name gets no container entry, so it can't stand in for the one left out.
+                .filter(|n| n.len() == 2 && n.bytes().all(|b| b.is_ascii_digit()))?
                 .parse()
                 .ok()?;
             Some((n, f.path.clone(), f.size))
@@ -3491,6 +3493,14 @@ mod tests {
         // Same size, other bytes: a set of its own, kept.
         let other = [0xDC, 0xA2, 0x4D, 0x00, 1, 2, 3, 5];
         std::fs::write(src.join("sce_sys/trophy/trophy00.trp"), other).unwrap();
+        assert_eq!(build(&d, 0).1.left_out_trophy, None);
+        // `trophy1.trp` gets no entry: dropping its twin would leave the game without trophies.
+        std::fs::write(src.join("sce_sys/trophy/trophy00.trp"), trp).unwrap();
+        std::fs::rename(
+            src.join("sce_sys/trophy/trophy01.trp"),
+            src.join("sce_sys/trophy/trophy1.trp"),
+        )
+        .unwrap();
         assert_eq!(build(&d, 0).1.left_out_trophy, None);
         let _ = std::fs::remove_dir_all(&d);
     }

@@ -877,6 +877,10 @@ fn pkg_header(path: &Path) -> anyhow::Result<(Vec<String>, Option<String>)> {
         )];
         return Ok((details, content_id(&file.read_at(cnt_at, 0x64)?)));
     }
+    if ps5upload_fpkg::licence_only::is_licence_only(&head) {
+        let details = vec!["CNT: licence-only package, no image".to_string()];
+        return Ok((details, content_id(&head)));
+    }
     let fih = fih::parse(&head)?;
     let mut details = vec![format!(
         "FIH: {} image, format {}, PFS at {:#x} ({} bytes), CNT at {:#x}",

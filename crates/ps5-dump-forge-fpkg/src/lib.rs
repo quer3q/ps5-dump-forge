@@ -176,7 +176,8 @@ pub struct FpkgSource {
     details: Vec<String>,
     label: String,
     content_id: String,
-    reader: Reader,
+    /// `None` for a licence-only package: no image, its two files are `held`.
+    reader: Option<Reader>,
     patch: bool,
 }
 
@@ -407,6 +408,34 @@ impl FpkgSource {
     ) -> Result<Self> {
         let passcode = passcode.unwrap_or(DEFAULT_PASSCODE);
         let mut pkg = Pkg::new(file, len);
+        if licence_only_at(&mut pkg)? {
+            let mut file = ps5upload_fpkg::PkgFile::from_reader(pkg.into_file(), len);
+            let lo = ps5upload_fpkg::licence_only::read(&mut file, passcode)?;
+            // In path order, as `index` searches.
+            let (files, held): (Vec<_>, Vec<_>) = ["sce_sys/icon0.png", "sce_sys/param.json"]
+                .iter()
+                .filter_map(|p| {
+                    let bytes = lo.file(p)?.to_vec();
+                    let file = SourceFile {
+                        path: p.to_string(),
+                        size: bytes.len() as u64,
+                    };
+                    Some((file, bytes))
+                })
+                .unzip();
+            return Ok(Self {
+                files,
+                places: (0..held.len()).map(Where::Held).collect(),
+                held,
+                empty_dirs: Vec::new(),
+                conflicts: Vec::new(),
+                details: Vec::new(),
+                label,
+                content_id: lo.cnt.content_id,
+                reader: None,
+                patch: false,
+            });
+        }
         let patch = lih::is_lih_at(&mut pkg)?;
         let mut patch_facts = None;
         let patched = base.is_some();
@@ -544,7 +573,7 @@ impl FpkgSource {
             details: facts,
             label,
             content_id: cnt.content_id,
-            reader,
+            reader: Some(reader),
             // With its base the whole game is listed: nothing is left out.
             patch: patch && !patched,
         })
@@ -630,6 +659,8 @@ pub fn peek(path: &Path, max_param: u64) -> Result<Peek> {
     }
     let cnt_offset = if patch {
         lih::container_at(&mut pkg)?
+    } else if licence_only_at(&mut pkg)? {
+        0
     } else {
         pfs::header(&mut pkg)?.cnt_offset
     };
@@ -668,7 +699,10 @@ pub fn entitlement_key(path: &Path) -> Option<[u8; 16]> {
     if lih::is_lih_at(&mut pkg).ok()? || is_ps4(&mut pkg).ok()? {
         return None;
     }
-    let cnt_offset = pfs::header(&mut pkg).ok()?.cnt_offset;
+    let cnt_offset = match licence_only_at(&mut pkg).ok()? {
+        true => 0,
+        false => pfs::header(&mut pkg).ok()?.cnt_offset,
+    };
     let cnt = pfs::container(&mut pkg, cnt_offset).ok()?;
     let e = cnt
         .entry(0x0401)
@@ -680,14 +714,26 @@ pub fn entitlement_key(path: &Path) -> Option<[u8; 16]> {
     } else {
         protected::plaintext(&mut pkg, &cnt, &e, DEFAULT_PASSCODE).ok()?
     };
-    (info.get(0x40..0x48)? == 33u64.to_be_bytes()).then(|| info[0x30..0x40].try_into().unwrap())
+    // 34 in a licence-only package, which has a 1 ahead of it.
+    matches!(info.get(0x44..0x48)?, [0, 0, 0, 33 | 34])
+        .then(|| info[0x30..0x40].try_into().unwrap())
+}
+
+/// A PS5 licence-only package: a bare container like a PS4 package's, of content type 0x22.
+fn licence_only_at(pkg: &mut Pkg) -> Result<bool> {
+    let mut head = [0u8; 0x78];
+    if pkg.len < 0x78 {
+        return Ok(false);
+    }
+    pkg.read_at(0, &mut head)?;
+    Ok(ps5upload_fpkg::licence_only::is_licence_only(&head))
 }
 
 /// The package starts with a PS4 package's magic.
 fn is_ps4(pkg: &mut Pkg) -> Result<bool> {
     let mut magic = [0u8; 4];
     pkg.read_at(0, &mut magic)?;
-    Ok(&magic == b"\x7FCNT")
+    Ok(&magic == b"\x7FCNT" && !licence_only_at(pkg)?)
 }
 
 /// [`Peek`] at a PS4 package: its container's header, its `param.sfo`, and the kind the two
@@ -757,9 +803,16 @@ impl SourceTree for FpkgSource {
         }
         let n = (size - offset).min(len.min(MAX_RANGE) as u64) as usize;
         let mut buf = vec![0u8; n];
+        let no_image = || err(CORRUPT, "a licence-only package has no image");
         match self.places[i] {
-            Where::Inner(at) => self.reader.mount(at + offset, &mut buf)?,
-            Where::Container(at) => self.reader.outer.pkg.read_at(at + offset, &mut buf)?,
+            Where::Inner(at) => {
+                let reader = self.reader.as_mut().ok_or_else(no_image)?;
+                reader.mount(at + offset, &mut buf)?
+            }
+            Where::Container(at) => {
+                let reader = self.reader.as_mut().ok_or_else(no_image)?;
+                reader.outer.pkg.read_at(at + offset, &mut buf)?
+            }
             Where::Held(h) => {
                 let from = offset as usize;
                 buf.copy_from_slice(&self.held[h][from..from + n]);

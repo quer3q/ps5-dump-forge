@@ -19,6 +19,8 @@ pub const LICENSE_INFO_LEN: usize = 512;
 /// The license content type of an application (game or app).
 const APPLICATION: u16 = 32;
 const ADDITIONAL_CONTENT: u16 = 33;
+/// A licence-only additional content package (Publishing Tools' `prospero_al`).
+const LICENCE_ONLY: u16 = 34;
 
 /// SHA-256 DigestInfo prefix for a PKCS#1 v1.5 signature.
 const SHA256_DIGEST_INFO: [u8; 19] = [
@@ -50,6 +52,12 @@ pub fn license_dat_ac(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_DAT_LEN] 
     dat(content_id, PS5_DRM, ADDITIONAL_CONTENT, Some(key))
 }
 
+/// The licence of a licence-only package, as Publishing Tools 2.79 writes it: type 34, a 1 at
+/// `d[88..92]` where every other licence has it at `d[100..104]`.
+pub fn license_dat_al(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_DAT_LEN] {
+    dat(content_id, PS5_DRM, LICENCE_ONLY, Some(key))
+}
+
 fn dat(
     content_id: &str,
     drm_type: u16,
@@ -68,7 +76,11 @@ fn dat(
     d[82..84].copy_from_slice(&drm_type.to_be_bytes());
     d[84..86].copy_from_slice(&content_type.to_be_bytes());
     d[86..88].copy_from_slice(&(if key.is_some() { 0u16 } else { 3 }).to_be_bytes());
-    d[103] = 1;
+    d[if content_type == LICENCE_ONLY {
+        91
+    } else {
+        103
+    }] = 1;
 
     // The key block: the second half of SHA-256(content id padded to 48), encrypted under the
     // debug key with the first half as the IV, which is also stored in the clear before it.
@@ -112,6 +124,30 @@ pub fn license_info_for(content_id: &str, content_type: u16) -> [u8; LICENSE_INF
 pub fn license_info_ac(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_INFO_LEN] {
     let mut d = license_info_for(content_id, ADDITIONAL_CONTENT);
     d[48..64].copy_from_slice(&key);
+    d
+}
+
+/// The `license.info` of a licence-only package: type 34, its 1 at `d[64..68]`.
+pub fn license_info_al(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_INFO_LEN] {
+    let mut d = license_info_ac(content_id, key);
+    d[64..80].copy_from_slice(&[
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        LICENCE_ONLY as u8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ]);
     d
 }
 

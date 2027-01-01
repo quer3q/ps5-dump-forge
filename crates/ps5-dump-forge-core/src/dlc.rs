@@ -388,17 +388,17 @@ pub(crate) fn package(
             )
         }
         None => {
-            let game = files
+            let game_param = files
                 .iter()
                 .find(|f| f.path == PARAM_JSON && f.size <= MAX_PARAM_JSON)
                 .and_then(|f| tree.read(&f.path).ok())
-                .and_then(|b| crate::preflight::parse_param(&b).param_json)
-                .and_then(|p| crate::inspect::title_name(&p));
+                .and_then(|b| crate::preflight::parse_param(&b).param_json);
+            let game = game_param.as_ref().and_then(crate::inspect::title_name);
             let label = &content_id[content_id.len() - 16..];
             let title = (entry.title.clone())
                 .or_else(|| game.map(|g| format!("{g} - {label}")))
                 .unwrap_or_else(|| label.to_string());
-            let bytes = serde_json::to_vec_pretty(&serde_json::json!({
+            let mut json = serde_json::json!({
                 "contentId": content_id,
                 "contentVersion": "01.000.000",
                 "localizedParameters": {
@@ -408,8 +408,21 @@ pub(crate) fn package(
                 "masterVersion": "01.00",
                 "requiredSystemSoftwareVersion": "0x0100000000000000",
                 "titleId": &content_id[7..16],
-            }))
-            .context("param.json")?;
+            });
+            // A key and no data is built as a licence-only package, which Sony's tools make only
+            // with a concept id and an icon: the game's.
+            let mut lent = String::new();
+            if folder.is_none() && key.is_some() {
+                if let Some(id) = game_param.as_ref().and_then(|g| g.get("conceptId")) {
+                    json["conceptId"] = id.clone();
+                    lent += ", the game's conceptId";
+                }
+                if let Some(icon) = files.iter().find(|f| f.path == ICON0) {
+                    listed.push(icon.clone());
+                    lent += ", the game's icon0.png";
+                }
+            }
+            let bytes = serde_json::to_vec_pretty(&json).context("param.json")?;
             listed.push(SourceFile {
                 path: PARAM_JSON.into(),
                 size: bytes.len() as u64,
@@ -424,12 +437,12 @@ pub(crate) fn package(
                     && !entry.status.eq_ignore_ascii_case("NO_EXTRA_DATA") =>
                 {
                     format!(
-                        "a licence only: {} holds no files, so no data of its own is packaged",
+                        "a licence only: {} holds no files, so no data of its own is packaged{lent}",
                         entry.mount.as_deref().unwrap_or("no mount_point")
                     )
                 }
                 None => format!(
-                    "a licence only ({}, {}): a generated {PARAM_JSON}",
+                    "a licence only ({}, {}): a generated {PARAM_JSON}{lent}",
                     entry.section, entry.status
                 ),
             };
@@ -569,6 +582,7 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
 }
 
 const PARAM_JSON: &str = "sce_sys/param.json";
+const ICON0: &str = "sce_sys/icon0.png";
 
 /// A licence alone holds only its generated `param.json`: no other path reaches the game's files,
 /// whose icons the builder would otherwise package.
@@ -590,6 +604,14 @@ struct Package {
     id: String,
 }
 
+impl Package {
+    /// A licence alone reaches none of the game's files but the icon lent to it.
+    fn shut(&self, path: &str) -> bool {
+        let lent = path == ICON0 && self.files.iter().any(|f| f.path == ICON0);
+        self.prefix.is_empty() && !lent
+    }
+}
+
 impl SourceTree for Package {
     fn files(&self) -> &[SourceFile] {
         &self.files
@@ -598,7 +620,7 @@ impl SourceTree for Package {
     fn read(&mut self, path: &str) -> ps5upload_fpkg::Result<Vec<u8>> {
         match &self.param {
             Some(p) if path == PARAM_JSON => Ok(p.clone()),
-            _ if self.prefix.is_empty() => Err(licence_only(path)),
+            _ if self.shut(path) => Err(licence_only(path)),
             _ => self.inner.read(&format!("{}{path}", self.prefix)),
         }
     }
@@ -614,7 +636,7 @@ impl SourceTree for Package {
                 let start = usize::try_from(offset).unwrap_or(usize::MAX).min(p.len());
                 Ok(p[start..start.saturating_add(len).min(p.len())].to_vec())
             }
-            _ if self.prefix.is_empty() => Err(licence_only(path)),
+            _ if self.shut(path) => Err(licence_only(path)),
             _ => self
                 .inner
                 .read_range(&format!("{}{path}", self.prefix), offset, len),

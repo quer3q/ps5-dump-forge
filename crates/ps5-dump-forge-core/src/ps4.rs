@@ -29,12 +29,16 @@ pub(crate) const OPTIONS: &str = "a PS4 game takes no LZ4 or zstd pack, backport
 /// A local `.pkg` whose first bytes are a bare `\x7FCNT` container (a PS5 package's are not).
 pub(crate) fn is_ps4_pkg(path: &Path) -> bool {
     use std::io::Read;
-    let mut magic = [0u8; 4];
+    // A PS5 licence-only package starts the same way; its content type (0x74) tells them apart.
+    let mut head = [0u8; 0x78];
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("pkg"))
         && std::fs::File::open(path)
-            .and_then(|mut f| f.read_exact(&mut magic))
-            .is_ok_and(|()| ps4_pkg::is_ps4_magic(&magic))
+            .and_then(|mut f| f.read_exact(&mut head))
+            .is_ok_and(|()| {
+                ps4_pkg::is_ps4_magic(&head[..4])
+                    && !ps5upload_fpkg::licence_only::is_licence_only(&head)
+            })
 }
 
 /// A PS4 update: a `.pkg` (peek only) or a folder on this device (its `param.sfo` only).

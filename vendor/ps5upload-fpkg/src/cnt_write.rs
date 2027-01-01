@@ -1002,6 +1002,142 @@ pub fn write(p: &CntParams) -> Result<Container> {
     Ok(Container { bytes: cnt, facts })
 }
 
+/// The container's content type of a licence-only package (Publishing Tools' `prospero_al`).
+pub const LICENCE_ONLY: u32 = 0x22;
+
+/// A licence-only package's container, as Publishing Tools 2.79 writes it: the whole package
+/// but for the SI. No image, so no image key, image digests, PlayGo tables or descriptor.
+pub fn write_licence_only(
+    content_id: &str,
+    passcode: &str,
+    key: [u8; 16],
+    param_json: &[u8],
+    icon_png: &[u8],
+) -> Result<Vec<u8>> {
+    if content_id.len() != 36 || !content_id.is_ascii() {
+        return format_err("content id must be 36 ASCII characters");
+    }
+    let dat = crate::license::license_dat_al(content_id, key);
+    let info = crate::license::license_info_al(content_id, key);
+    let names = b"\0icon0.png\0param.json\0";
+    // (id, flags1, key index, name offset), in id order.
+    let rows: [(u32, u32, u32, u32); 9] = [
+        (ids::DIGESTS, 0x4000_0000, 0, 0),
+        (ids::ENTRY_KEYS, 0x6000_0000, 0, 0),
+        (ids::GENERAL_DIGESTS, 0x6000_0000, 0, 0),
+        (ids::METAS, 0x6000_0000, 0, 0),
+        (ids::ENTRY_NAMES, 0x4000_0000, 0, 0),
+        (0x0400, 0x8000_0000, 3, 0),
+        (0x0401, 0x8000_0000, 4, 0),
+        (ids::ICON0_PNG, 0x0800_0000, 0, 1),
+        (ids::PARAM_JSON, 0, 0, 11),
+    ];
+    let keys = keys_entry(content_id, passcode, crate::ps4_pkg_write::mt_wrap);
+    let table_len = rows.len() * 32;
+    let mut order = rows;
+    order.sort_by_key(|(id, _, k, _)| body_rank(*id, *k != 0, true));
+    let mut body = Body::new();
+    for (id, ..) in order {
+        match id {
+            ids::ENTRY_KEYS => body.add(id, &keys),
+            ids::GENERAL_DIGESTS => body.add(id, &[0u8; 0x1E0]),
+            ids::METAS | ids::DIGESTS => body.add(id, &vec![0u8; table_len]),
+            ids::ENTRY_NAMES => body.add(id, names),
+            0x0400 => body.add(id, &dat),
+            0x0401 => body.add(id, &info),
+            ids::ICON0_PNG => body.add(id, icon_png),
+            _ => body.add(id, param_json),
+        }
+    }
+    // Never under two blocks, however little it holds.
+    let padded_end = (body.bytes.len().next_multiple_of(BLOCK as usize)).max(2 * BLOCK as usize);
+    let mut table = vec![0u8; table_len];
+    let mut digests = vec![0u8; table_len];
+    for (i, (id, flags1, k, name)) in rows.iter().enumerate() {
+        let (at, size) = body.span(*id);
+        let row = &mut table[i * 32..(i + 1) * 32];
+        be32_into(row, 0x00, *id);
+        be32_into(row, 0x04, *name);
+        be32_into(row, 0x08, *flags1);
+        be32_into(row, 0x0C, k << 12);
+        be32_into(row, 0x10, at);
+        be32_into(row, 0x14, size);
+        if *k != 0 {
+            let row: [u8; 32] = table[i * 32..(i + 1) * 32].try_into().unwrap();
+            let entry_key = derive_pfs_key(content_id, passcode, *k);
+            let span = at as usize..(at + size) as usize;
+            crate::crypto::encrypt_entry(&row, &entry_key, &mut body.bytes[span]);
+        }
+    }
+    body.write_at(body.span(ids::METAS).0, &table);
+    for (i, (id, ..)) in rows.iter().enumerate() {
+        if !matches!(*id, ids::DIGESTS | ids::GENERAL_DIGESTS) {
+            digests[i * 32..(i + 1) * 32].copy_from_slice(&sha3(body.payload(*id)));
+        }
+    }
+
+    let mut head = vec![0u8; 0x80];
+    head[0..4].copy_from_slice(&[0x7F, b'C', b'N', b'T']);
+    be32_into(&mut head, 0x04, 0x20001);
+    be32_into(&mut head, 0x08, 0x8000_0000);
+    be32_into(&mut head, 0x0C, 0xC);
+    be32_into(&mut head, 0x10, rows.len() as u32);
+    head[0x14..0x16].copy_from_slice(&5u16.to_be_bytes());
+    head[0x16..0x18].copy_from_slice(&(rows.len() as u16).to_be_bytes());
+    be32_into(&mut head, 0x18, body.span(ids::METAS).0);
+    let rollup_size = body.span(ids::ENTRY_NAMES).0 - BODY_AT as u32;
+    be32_into(&mut head, 0x1C, rollup_size);
+    be64_into(&mut head, 0x20, BODY_AT as u64);
+    be64_into(&mut head, 0x28, (padded_end - BODY_AT) as u64);
+    // Where the entries past the protected ones begin.
+    be64_into(&mut head, 0x30, u64::from(body.span(ids::ICON0_PNG).0));
+    head[0x40..0x64].copy_from_slice(content_id.as_bytes());
+    be32_into(&mut head, 0x70, LICENSED_DRM_TYPE);
+    be32_into(&mut head, 0x74, LICENCE_ONLY);
+    be32_into(&mut head, 0x78, 0x0800_0000);
+
+    // Content, Header (its descriptor all zero), System (the icon) and Param.
+    let mut general = vec![0u8; 0x1E0];
+    general[..4].copy_from_slice(&[0xD2, 0x56, 0x01, 0x02]);
+    be32_into(&mut general, 0x1C, 0x5A);
+    let digest_of = |id: u32| {
+        let i = rows.iter().position(|r| r.0 == id).unwrap();
+        <[u8; 32]>::try_from(&digests[i * 32..(i + 1) * 32]).unwrap()
+    };
+    let slots = [
+        (0, sha3(&[&head[0x40..0x78], &[0u8; 32][..]].concat())),
+        (2, sha3(&[&head[..0x40], &[0u8; 0x80][..]].concat())),
+        (3, sha3(&digest_of(ids::ICON0_PNG))),
+        (5, digest_of(ids::PARAM_JSON)),
+    ];
+    for (i, digest) in slots {
+        general[0x20 + i * 32..0x40 + i * 32].copy_from_slice(&digest);
+    }
+    body.write_at(body.span(ids::GENERAL_DIGESTS).0, &general);
+    digests[2 * 32..3 * 32].copy_from_slice(&sha3(&general));
+    body.write_at(body.span(ids::DIGESTS).0, &digests);
+    body.write_at(0, &head);
+
+    let sc2 = [&keys[..], &general[..], &table[..5 * 32]].concat();
+    let mut cnt = body.bytes;
+    cnt.resize(padded_end, 0);
+    be32_into(&mut cnt, 0x80, 0x2024_0508);
+    be32_into(&mut cnt, 0x84, 0x090F_BFC1);
+    cnt[0x200..0x224].copy_from_slice(content_id.as_bytes());
+    let rollup = sha3(&cnt[BODY_AT..BODY_AT + rollup_size as usize]);
+    cnt[0x100..0x120].copy_from_slice(&rollup);
+    cnt[0x120..0x140].copy_from_slice(&sha3(&sc2));
+    cnt[0x140..0x160].copy_from_slice(&sha3(&digests));
+    let body_digest = sha3(&cnt[BODY_AT..padded_end]);
+    cnt[0x160..0x180].copy_from_slice(&body_digest);
+    let package_digest = sha3(&cnt[..PACKAGE_DIGEST_AT]);
+    cnt[PACKAGE_DIGEST_AT..SIGNATURE_AT].copy_from_slice(&package_digest);
+    let signature =
+        crate::ps4_pkg_write::mt_wrap(&keys::METADATA_MODULUS, &sha3(&cnt[..SIGNATURE_AT]));
+    cnt[SIGNATURE_AT..SIGNATURE_AT + signature.len()].copy_from_slice(&signature);
+    Ok(cnt)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

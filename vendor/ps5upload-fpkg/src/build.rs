@@ -522,6 +522,8 @@ pub struct Prepared {
     log: Vec<String>,
     manifest: Vec<ManifestEntry>,
     container_only: Vec<ManifestEntry>,
+    /// The key of a licence-only package: written by [`crate::licence_only`], without an image.
+    licence_only: Option<[u8; 16]>,
     empty_dirs: Vec<String>,
     estimated_size: u64,
 }
@@ -1128,6 +1130,36 @@ fn prepare_with(
         &content_id,
         request.entitlement_key,
     ));
+    // A key and nothing to mount: a licence-only package, which has no image (an image made
+    // the console mount it, and a game crashed on that: Forge #142).
+    let metadata_only = files.iter().all(|f| f.path.starts_with("sce_sys/"));
+    let licence_only =
+        (request.entitlement_key).filter(|_| is_dlc && metadata_only && request.delta.is_none());
+    if licence_only.is_some() {
+        if icon_png.is_empty() {
+            return format_err(
+                "a licence-only package (an entitlement key, no data) needs sce_sys/icon0.png: \
+                 add a 512x512 RGB PNG"
+                    .to_string(),
+            );
+        }
+        progress(
+            &crate::licence_only::icon_note(&icon_png).unwrap_or_else(|| {
+                "licence-only package: an entitlement key and no data, so no image to mount".into()
+            }),
+        );
+        let kept = |f: &SourceFile| f.path == PARAM_JSON || f.path == "sce_sys/icon0.png";
+        let left: Vec<&str> = (files.iter().filter(|f| !kept(f)))
+            .map(|f| f.path.as_str())
+            .collect();
+        if !left.is_empty() {
+            progress(&format!(
+                "licence-only package: leaving out {} (it holds param.json and icon0.png only)",
+                left.join(", ")
+            ));
+        }
+        files.retain(kept);
+    }
     // The game's own languages. Its dump's PlayGo scenario and chunk table are left out above as
     // stale copies, but what they say about languages is the game's. Packages used to declare
     // all 31 languages for a game that has neither file, and the console then listed a language
@@ -1214,6 +1246,11 @@ fn prepare_with(
             });
     let time = request.time.unwrap_or_else(now);
     let param_json = match &own_layout {
+        _ if licence_only.is_some() => {
+            let (param, notes) = crate::licence_only::param_json(&param_json, time.0)?;
+            notes.iter().for_each(|n| progress(n));
+            param
+        }
         Some(_) => {
             let snd0 = extras.iter().any(|e| e.id == crate::cnt::ids::SND0_AT9);
             sdk_rules::pubtools_param(&param_json, time.0, snd0).unwrap_or(param_json)
@@ -1375,7 +1412,10 @@ fn prepare_with(
     let param_only = (container_only.iter())
         .position(|e| e.path == PARAM_JSON)
         .map(|at| container_only.remove(at));
-    let mut empty_dirs = empty_dirs;
+    let mut empty_dirs = match licence_only {
+        Some(_) => Vec::new(),
+        None => empty_dirs,
+    };
     if own_layout.is_some() {
         empty_dirs.extend(
             (container_only.iter())
@@ -1539,6 +1579,10 @@ fn prepare_with(
         ..e
     }));
     manifest.sort_by(|a, b| a.path.cmp(&b.path));
+    // The plan is of an image that is never written: its generated keystone goes with it.
+    if licence_only.is_some() {
+        manifest.retain(|e| e.path == PARAM_JSON);
+    }
     let mut empty_dirs: Vec<String> = plan
         .dirs
         .iter()
@@ -1580,6 +1624,7 @@ fn prepare_with(
         container_only,
         empty_dirs,
         estimated_size,
+        licence_only,
     })
 }
 
@@ -1614,7 +1659,10 @@ pub fn write_package(
     }
     // The header's magic first: an output written once front to back (an FTP upload) can then
     // take the header, written last, without going back over its first byte.
-    out.write_all(&crate::fih::MAGIC.to_be_bytes())?;
+    out.write_all(match prepared.licence_only {
+        Some(_) => b"\x7FCNT",
+        None => b"\x7FFIH",
+    })?;
     out.seek(std::io::SeekFrom::Start(0))?;
     let written = write_mode(
         prepared,
@@ -1848,6 +1896,28 @@ fn write_mode(
     let (time, seed) = (prepared.time, prepared.seed);
     let mut notes: Vec<String> = Vec::new();
 
+    if let Some(key) = prepared.licence_only {
+        check_cancel(control)?;
+        // Nothing to compress: the stage is passed, as a caller's stage list expects.
+        enter(control, Stage::Compress);
+        enter(control, Stage::Write);
+        let pkg = crate::licence_only::write(
+            content_id,
+            &request.passcode,
+            key,
+            param_json,
+            &prepared.icon_png,
+            time,
+        )?;
+        out.seek(std::io::SeekFrom::Start(0))?;
+        out.write_all(&pkg)?;
+        out.sync_out()?;
+        return Ok(Written {
+            size: pkg.len() as u64,
+            layout_index: 0,
+            notes,
+        });
+    }
     let written = match mode {
         Mode::Streaming => {
             let mut read_range = |path: &str, offset: u64, len: usize| -> Result<Vec<u8>> {

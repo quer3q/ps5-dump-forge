@@ -354,6 +354,83 @@ pub(crate) fn container_report(fih_block: &[u8], fih: &fih::Fih, cnt: &cnt::Cnt)
     r
 }
 
+/// A licence-only package's checks: the container's digests over itself, the licence under
+/// `passcode` and the SI's CRC table. It has no image.
+fn licence_only_report(file: &mut PkgFile, passcode: &str) -> Result<Report> {
+    let lo = crate::licence_only::read(file, passcode)?;
+    let cnt = &lo.cnt;
+    let mut r = Report {
+        content_id: cnt.content_id.clone(),
+        checks: Vec::new(),
+    };
+    let b = &cnt.bytes;
+    let payload = |id: u32| cnt.entry(id).map(|e| cnt.payload(e)).unwrap_or(&[]);
+    let general = payload(cnt::ids::GENERAL_DIGESTS);
+    let slot = |i: usize, want: [u8; 32]| general.get(0x20 + i * 32..0x40 + i * 32) == Some(&want);
+    let rows = payload(cnt::ids::METAS);
+    let sc2 = [
+        payload(cnt::ids::ENTRY_KEYS),
+        general,
+        rows.get(..5 * 32).unwrap_or(&[]),
+    ]
+    .concat();
+    let info = cnt.entry(0x0401);
+    let info = info.and_then(|e| crate::protected::plaintext(cnt, e, passcode).ok());
+    let info = info.unwrap_or_default();
+    let end = (cnt.body_offset + cnt.body_size).min(b.len() as u64) as usize;
+    // The SI right after the container: its CRC member covers every block before it.
+    let crc_name = format!("config/{}/playgo-chunk.crc", cnt.content_id);
+    let member = (si::read(file)?.filter(|s| s.zip_start == end as u64))
+        .and_then(|s| s.members.into_iter().find(|m| m.name == crc_name));
+    let crc_ok = match member {
+        Some(m) => {
+            file.read_at(m.offset, m.size as usize)? == crate::si_write::chunk_crc(&b[..end])
+        }
+        None => false,
+    };
+    let checks = [
+        ("cnt package digest", cnt.package_digest_ok()),
+        ("cnt digest-table digest", cnt.digest_table_digest_ok()),
+        ("cnt header rollup digest", cnt.header_rollup_ok()),
+        ("cnt second rollup digest", sha3(&sc2) == b[0x120..0x140]),
+        ("cnt body digest", cnt.body_digest_ok()),
+        (
+            "cnt general digest content",
+            slot(0, sha3(&[&b[0x40..0x78], &[0u8; 32][..]].concat())),
+        ),
+        (
+            "cnt general digest header",
+            slot(2, sha3(&[&b[..0x40], &b[0x400..0x480]].concat())),
+        ),
+        (
+            "cnt general digest system",
+            slot(3, sha3(&sha3(payload(cnt::ids::ICON0_PNG)))),
+        ),
+        (
+            "cnt general digest param",
+            slot(5, sha3(payload(cnt::ids::PARAM_JSON))),
+        ),
+        (
+            "license.info names the content and the licence-only type",
+            info.get(..36) == Some(cnt.content_id.as_bytes())
+                && info.get(0x44..0x48) == Some(&[0, 0, 0, 0x22]),
+        ),
+        ("si playgo-chunk.crc", crc_ok),
+    ];
+    for (name, ok) in checks {
+        r.push(Kind::Metadata, name, ok, "");
+    }
+    for (id, verdict) in cnt.entry_digests() {
+        r.push(
+            Kind::Metadata,
+            format!("cnt entry {id:#06x} digest"),
+            verdict != EntryDigest::Mismatch,
+            format!("{verdict:?}"),
+        );
+    }
+    Ok(r)
+}
+
 /// The checks that need only a PS5 package's header and its container: every digest and
 /// descriptor the container carries about itself. Nothing of the image is read, so it costs the
 /// container's size whatever the package's (a rename is checked with it before and after).
@@ -746,6 +823,9 @@ fn verify_file_inner(
     };
     stop()?;
     let fih_block = file.read_at(0, BLOCK as usize)?;
+    if crate::licence_only::is_licence_only(&fih_block) {
+        return licence_only_report(&mut file, passcode);
+    }
     let fih = fih::parse(&fih_block)?;
     // A file that stops before its image or container does: said as that, where reading on
     // would only fail with a read past the end (and a copy check would then read the file as

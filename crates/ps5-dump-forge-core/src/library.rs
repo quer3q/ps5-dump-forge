@@ -359,9 +359,12 @@ pub struct PackageScan {
 /// reader opens is labelled.
 fn platform_of(path: &Path) -> PackagePlatform {
     use std::io::Read;
-    let mut magic = [0u8; 4];
-    let read = fs::File::open(path).and_then(|mut f| f.read_exact(&mut magic));
+    // 0x78 bytes where a header is that long: a PS5 licence-only package starts as a PS4 one.
+    let mut head = Vec::with_capacity(0x78);
+    let read = fs::File::open(path).and_then(|f| f.take(0x78).read_to_end(&mut head));
+    let magic: [u8; 4] = (head.get(..4).and_then(|m| m.try_into().ok())).unwrap_or_default();
     match (read.is_ok(), &magic) {
+        _ if ps5upload_fpkg::licence_only::is_licence_only(&head) => PackagePlatform::Ps5,
         (true, b"\x7FCNT") => PackagePlatform::Ps4,
         (true, b"\x7FFIH" | b"\x7FLIH") => PackagePlatform::Ps5,
         _ => PackagePlatform::Unknown,
@@ -390,7 +393,7 @@ fn probe_package(path: &Path) -> Result<Option<PackageEntry>, String> {
     entry.content = match (peek.ps4_kind, peek.content_type) {
         _ if peek.patch => PackageContent::Patch,
         (Some(Ps4Kind::Game), _) | (None, 0x20 | 0x26) => PackageContent::Game,
-        (Some(Ps4Kind::Addon), _) | (None, 0x21) => PackageContent::AdditionalContent,
+        (Some(Ps4Kind::Addon), _) | (None, 0x21 | 0x22) => PackageContent::AdditionalContent,
         _ => PackageContent::Unknown,
     };
     entry.content_id = Some(peek.content_id).filter(|id| !id.is_empty());
@@ -757,9 +760,39 @@ mod tests {
             ),
         );
 
+        // A PS5 licence-only package starts with the same magic: it must not read as PS4.
+        let id = "EP0000-PPSA01234_00-UNLOCK0000000000";
+        let param =
+            br#"{"localizedParameters":{"defaultLanguage":"en-US","en-US":{"titleName":"Key"}}}"#;
+        let licence = ps5upload_fpkg::licence_only::write(
+            id,
+            "0".repeat(32).as_str(),
+            [7; 16],
+            param,
+            b"icon",
+            (0, 0),
+        );
+        put(&root, "licence.pkg", &licence.unwrap());
+        let at = root.join("licence.pkg");
+        assert!(!crate::ps4::is_ps4_pkg(&at) && crate::ps4::is_ps4_pkg(&root.join("game.pkg")));
+        assert_eq!(ps5_dump_forge_fpkg::entitlement_key(&at), Some([7; 16]));
+
         let roots = [root.to_path_buf()];
         let scan = packages(&roots, &LIMITS, &|_| Ok(()));
         let by_name = |n: &str| scan.entries.iter().find(|e| e.path.ends_with(n)).unwrap();
+        let licence = by_name("licence.pkg");
+        assert_eq!(
+            (
+                licence.platform,
+                licence.content,
+                licence.title_name.as_deref()
+            ),
+            (
+                PackagePlatform::Ps5,
+                PackageContent::AdditionalContent,
+                Some("Key")
+            )
+        );
         let (game, addon) = (by_name("game.pkg"), by_name("addon.pkg"));
         assert_eq!(
             (game.platform, game.content, game.version.as_deref()),

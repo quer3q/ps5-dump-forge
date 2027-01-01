@@ -92,6 +92,9 @@ pub(crate) fn header(pkg: &mut Pkg) -> Result<Header> {
     pkg.read_at(0, &mut head)?;
     match &head[0..4] {
         b"\x7FFIH" => {}
+        b"\x7FCNT" if ps5upload_fpkg::licence_only::is_licence_only(&head) => {
+            return Err(err(NOT_PS5, "a licence-only DLC package has no image"));
+        }
         b"\x7FCNT" => {
             return Err(err(NOT_PS5, "this is a PS4 package (\\x7FCNT at offset 0)"));
         }

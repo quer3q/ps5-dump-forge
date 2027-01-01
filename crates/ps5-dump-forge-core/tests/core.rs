@@ -380,6 +380,41 @@ fn an_additional_content_pkg_shows_its_entitlement_key() {
     assert!(!tree.files().iter().any(|f| f.path.contains("playgo")));
 }
 
+/// A key and no data: a licence-only package (no image to mount, issue #142). It opens as PS5
+/// additional content, and rebuilt from itself it is the same kind with the same key.
+#[test]
+fn a_keyed_dlc_without_data_is_a_licence_only_pkg_and_round_trips() {
+    let root = dir("licence_only");
+    let src = root.join("src");
+    write(
+        &src,
+        "sce_sys/param.json",
+        br#"{"titleId":"PPSA01234","contentId":"UP0000-PPSA01234_00-AAAAAAAAAAAAAAAA","conceptId":"1"}"#,
+    );
+    write(&src, "sce_sys/icon0.png", &[0x89; 300]);
+    let key = "000102030405060708090a0b0c0d0e0f";
+    let first = root.join("first.pkg");
+    let mut req = request(&src, Format::Pkg, &first);
+    req.entitlement_key = Some(key.into());
+    run(req).1.unwrap();
+    let again = root.join("again.pkg");
+    run(request(&first, Format::Pkg, &again)).1.unwrap();
+    for pkg in [&first, &again] {
+        assert!(std::fs::read(pkg).unwrap().starts_with(b"\x7FCNT"));
+        let seen = inspect(pkg).unwrap();
+        assert_eq!(seen.entitlement_key.as_deref(), Some(key));
+        assert_eq!(
+            seen.content_id.as_deref(),
+            Some("UP0000-PPSA01234_00-AAAAAAAAAAAAAAAA")
+        );
+    }
+    // Without an icon it is refused, not built in some other shape.
+    std::fs::remove_file(src.join("sce_sys/icon0.png")).unwrap();
+    let mut req = request(&src, Format::Pkg, &root.join("bare.pkg"));
+    req.entitlement_key = Some(key.into());
+    assert!(run(req).1.unwrap_err().contains("needs sce_sys/icon0.png"));
+}
+
 #[test]
 fn folder_to_pkg_verifies_and_publishes() {
     let root = dir("pkg");

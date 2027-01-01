@@ -89,7 +89,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   inner filesystem; Kraken blocks decoded by the vendored `kraken_image` (PFSv3 byte shuffles undone,
   `SHUFFLES`, upstream's since v12.6.30); `peek` (header and container only, a few KiB: patch, content ID and type,
   plaintext `param.json`, `icon0.png` size; the package scan's). A **PS4 package** (a bare `\x7FCNT` at offset 0,
-  which `FpkgSource` refuses; core's `ps4.rs` opens it through the vendored `ps4_pkg`) is peeked as well, from the same header and entry table: `ps4_kind` from
+  which `FpkgSource` refuses; core's `ps4.rs` opens it through the vendored `ps4_pkg`) is peeked as well (a PS5 licence-only DLC package starts the same: content type 0x22 at 0x74, `licence_only::is_licence_only`, is asked before every PS4 test), from the same header and entry table: `ps4_kind` from
   `content_type`/`content_flags` and `param.sfo`'s CATEGORY (`ps5upload_pkg::kind::classify`, the rules the
   vendored `ps4_pkg` reads them by), `version` from `APP_VER` (else `VERSION`), the `icon0.png` entry, and -
   where its `param.sfo` names a TITLE - the `param.json` `ps4_param::param_json` makes of its `TITLE_NN`, so a
@@ -593,7 +593,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   id), anything else is a licence alone: one generated `sce_sys/param.json` (contentId, titleId, contentVersion
   `01.000.000`, masterVersion `01.00`, requiredSystemSoftwareVersion `0x0100000000000000`, the comment's name else
   `<game> - <label>`; nothing else of the game reads through it: the builder reads `sce_sys/icon0.*` by name),
-  which the PS5 installs as an add-on (checked on a console: The Quarry's `[PSAL]` entry listed as installed); the
+  which the PS5 installs as an add-on (checked on a console without a key: The Quarry's `[PSAL]` entry listed as installed); with a key it also takes the
+  game's `conceptId` and `sce_sys/icon0.png`, since it is then a licence-only package (Additional content, below); the
   builder adds the debug licence as for any package (`cnt_write::license_extras`); a section's `entitlement_key=` (32 hex, else `dlc::package` fails naming the section) is that package's key, else `entitlement_key.dat` at the root of its data folder, else the game root's `entitlements.txt` line `<label> <32 hex>` (label: the content id's last part; files a dumper such as unified-fpkger writes; .dat at most 1 KiB, .txt 1 MiB; a malformed one fails that DLC naming the file) (`ConvertRequest.entitlement_key` with `dlc` is refused). The game's own
   package is built as it is (emulator, `dlc_emu.ini` and `addcontN` kept) unless `ConvertRequest.strip_dlc_emu` (CLI `--strip-dlc-emu`; FPKG of a game only, else a preflight finding; Build's **Leave out the DLC emulator**, shown with `dlc_emu.ini` DLC, on by default; `dlc::strip_emu`): `dlc_emu.ini`, root `fakelib/` and `fakelib2/` `libSceAppContent`, `libSceNpEntitlementAccess` and `libSceGameUpdate` (`.sprx`/`.prx`) and the data folders of the DLC `dlc::package` packages are left out, one log line lists them; refused with `delete_source` (the source holds the only copy of that DLC data; Build turns Delete the source off while it's on, `deleteSourceStrip`). Workbench's DLC packages tool (`workbench/Dlc.tsx`; it was Build's DLC step, `build/dlc.tsx`, gone): the picked game's buildable DLC
   (`Dlc.section`), each checked by default, an output folder (beside the game, or picked) with its free space, a closing card whose
@@ -956,12 +957,16 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
     `applicationCategoryType` nor `applicationDrmType`, else the game classes 0x20/0x26; package.rs notes "packaged as additional content (DLC) or an update"). Its licence is the game form unless
     `ConvertRequest.entitlement_key` (32 hex, vendor patch 0033, #112): additional content (0x21) then gets Sony's own
     (content type 33, the key in `license.dat`/`license.info`); a key for a game is an error, no key leaves every byte as it was;
+    a key and no file outside `sce_sys/` makes a licence-only package (issue #142, vendor patch 0039, `licence_only.rs`): Publishing Tools' `prospero_al`, a bare `\x7FCNT` container
+    (content type 0x22, licence type 34) plus the SI, no image, so the console has nothing to mount (an empty mount crashed a game); the container is Sony's byte for byte
+    (test gated by `PS5UPLOAD_AL_REFERENCE`), the SI lacks their `verify.log`. It holds `param.json` (their seven keys only) and `icon0.png`, the rest left out and logged; no icon is refused,
+    no `conceptId`, an icon that isn't 512x512 RGB or a firmware under 5.00 a `warning:` line;
     preflight refuses a key beyond a conversion to `.pkg`, from any source (other modes, patches, PS4 sources, `dlc`).
     Without a typed key, such a conversion of a source with no root `eboot.bin` takes the key from its root `entitlement_key.dat`
     (16 raw bytes or 32 hex digits; malformed fails the job naming it), else, for a local `.pkg` source, its own licence's key (a
     keyed DLC rebuilt keeps it, an Edit rebuild too); the job logs `fpkg: entitlement key from <where>`, never
     the key. A key found this way on a package that isn't additional content is dropped with a log line (a typed one fails). `inspect` reports a `.pkg`'s key (`Inspection.entitlement_key`, `fpkg::entitlement_key`: the protected `license.info`
-    entry 0x0401 decrypted with the default passcode, type 33 at 0x40, the key at 0x30; local PS5 packages only, `None` on any
+    entry 0x0401 decrypted with the default passcode, type 33 (34 in a licence-only package) at 0x44, the key at 0x30; local PS5 packages only, `None` on any
     read problem): the CLI's `entitlement key:` line and Edit's Game facts.
   - **Patch packages** (user request, from issue #7): a `.pkg` starting `\x7FLIH` (a debug patch; layout
     measured on one, PPSA23566 01.006, no public spec) is a 64 KiB header with `{offset, size}` pairs for
@@ -1005,7 +1010,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
     coalesced layout has inode -1 slots, `sce_sys` no longer first and old copies left in the image; the tables
     (`naps_meta_301/302/304`) follow one Sony sample.
 - **PS4 packages** (user request; core `ps4.rs`, the format work the vendored upstream `ps4_pkg` reader, `ps4_pkg_write` writer and
-  `ps4_merge` `Ps4Merged`): a source is PS4 when a local `.pkg` starts with a bare `\x7FCNT` (`is_ps4_pkg`; `kind` from the peek), or a
+  `ps4_merge` `Ps4Merged`): a source is PS4 when a local `.pkg` starts with a bare `\x7FCNT` and isn't a PS5 licence-only package (`is_ps4_pkg`; `kind` from the peek), or a
   folder/image holds `sce_sys/param.sfo` with a TITLE_ID (else CONTENT_ID's) that isn't `PPSA` and no `param.json` naming a `PPSA` `titleId` (a PS5 game's: never PS4; a PS4 id, ours generated, stays PS4; Dump check skips its missing-`param.json` finding) (`kind` from CATEGORY, `Ps4Kind`: `game`,
   `patch` (an update), `addon`; any other CATEGORY a game); else the PS5 paths run unchanged. `Inspection.ps4_kind`, `patch: true` for an
   update. A PS4 game has no `param.json` (or one holding only `gameIntent`): `generated` makes it from `param.sfo`
@@ -1013,7 +1018,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   gains it. It names no content ID: `ps4::input` takes `CONTENT_ID` from `param.sfo` (Build offers FPKG only with one). Targets: a game (or a merged one) into folder, `.exfat`, `.ffpkg`, `.ffpfs`, `.ffpfsc`, or FPKG = a PS4 fake package
   (`ps4::package`: `ps4_pkg_write::write`, its `pfs_image.dat` PFSC zlib-compressed per 64 KiB block at the Kraken level's
   mapping (`ps4::zlib_level`: smallest 9, balanced 6, fast 1, `stored` every block stored, LibOrbisPkg's bytes; a block kept
-  compressed only when it saves 5% and passes `console_safe`, a block `ffpfsc_block::incompressible` rules out stored untried; blocks compressed on every core in order (as MkPFS; Sony's orbis-pub-cmd, which PSVIETHOA drives, makes the same per-block layout; LibOrbisPkg stores every block); vendor patches 0034, 0036; `stored` is the fallback; Build's and Edit's level chips, hints worded for zlib (`target.ps4Kraken`)), read back and compared, local output only, `.part` + no-replace publish; the package keeps the game's PlayGo chunks, scenarios and labels (`sce_sys/playgo-chunk.dat` or `sce_sys/app/`'s, the one with more chunks; every chunk initial over an equal slice; vendor patch 0038, issue #139; under two the one-chunk table; a game waits for chunks that are missing) and gives each `sce_sys/trophy/trophyNN.trp` a container entry too (NP-103284-8 without it), but for a dump's extra `trophy00.trp` (one file more than `npbind.dat` names sets, byte for byte `trophy01.trp`), left out and logged, by an Edit rebuild too (its entry would stop the game); a dumper's `decrypted/` copies left out, but not by an Edit rebuild; the free-space
+  compressed only when it saves 5% and passes `console_safe`, a block `ffpfsc_block::incompressible` rules out stored untried; blocks compressed on every core in order (as MkPFS; Sony's orbis-pub-cmd, which PSVIETHOA drives, makes the same per-block layout; LibOrbisPkg stores every block); vendor patches 0034, 0036; `stored` is the fallback; Build's and Edit's level chips, hints worded for zlib (`target.ps4Kraken`)), read back and compared, local output only, `.part` + no-replace publish; the package keeps the game's PlayGo chunks, scenarios and labels (`sce_sys/playgo-chunk.dat` or `sce_sys/app/`'s, the one with more chunks; every chunk initial over an equal slice; vendor patch 0038, issue #139; under two the one-chunk table; a game waits for chunks that are missing) and gives each `sce_sys/trophy/trophyNN.trp` a container entry too (NP-103284-8 without it), but for a dump's extra `trophy00.trp` (one file more than `npbind.dat` names sets, byte for byte `trophy01.trp`; only two-digit names count, vendor patch 0040), left out and logged, by an Edit rebuild too (its entry would stop the game); a dumper's `decrypted/` copies left out, but not by an Edit rebuild; the free-space
   preflight still asks for every block stored); an add-on only
   into a folder. Skipped for PS4: zstd/LZ4 packs, backport, the AMPR runtime and index, module-case fixes,
   Sony metadata, DLC packages and strip (`OPTIONS`: given any of those it is a finding; the UI hides them). Refusals: an update
@@ -1123,7 +1128,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   server's current roots (any case), the package walk's limits above, game folders entered too; each
   package read only by `fpkg::peek` → `PackageScan {entries: [PackageEntry {path, size, platform, content_id, title_id, title_name, title_names, version,
   content, has_cover}], truncated}`, `content` `game`/`patch`/`additional_content`/`unknown`, `platform` `ps4`/`ps5`/`unknown` from
-  the first four bytes alone; sorted by title, untitled last.
+  the first 0x78 bytes alone; sorted by title, untitled last.
   The File explorer's Install on a `.pkg` row shows the package icon, as Connect's Install pkg and the Transfer screen's Install on <PS5>.
 - Install screen (`app/src/Install.tsx`, rail tab `install`; queue in `app/src/installQueue.ts`, memory only): the File explorer's `.pkg` row Install (on the PS5, or on a computer's paired-PS5 tab), Transfer's Install on <PS5> and Connect's Install pkg add their packages to the queue (`queueInstall`) and open the screen; none installs by itself. It lists the queued packages (icon, title, version, platform and content tags; remove per row, **Clear**, **Add packages** through the picker); a package that started leaves the queue, one that failed stays with its error. **Install** asks once (`confirmInstall(infos[])`: one package as a single question; several a closed count fold, `<details className="fold">`, holding the list with sizes; outside it the total and the reinstall warning if any is a game). On the PS5 it starts one install job per package in queue order (core runs them FIFO in the transfer slot); a package queued for a paired PS5 (Connect's Install pkg, Transfer's Install on <PS5>) goes to that PS5 (`connect.install`; offline: it stays queued with an error, never sent elsewhere), one queued without a PS5 on a computer to the screen's choice (a select when several online; none online: a note with **Open Connect**); a path is queued once, for its last PS5.
 - Install (user request; core `install.rs`, `ps5/installer.c`): `ConvertRequest.install` (a `.pkg` here, on a

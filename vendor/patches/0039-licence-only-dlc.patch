@@ -1,0 +1,760 @@
+diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
+index 9954578a308f4fec81becff2f4abbecce278c327..cbc3e9c0a67ba883f3452c7d0a68d68e5c120d12 100644
+--- a/ps5upload-fpkg/src/build.rs
++++ b/ps5upload-fpkg/src/build.rs
+@@ -522,6 +522,8 @@ pub struct Prepared {
+     log: Vec<String>,
+     manifest: Vec<ManifestEntry>,
+     container_only: Vec<ManifestEntry>,
++    /// The key of a licence-only package: written by [`crate::licence_only`], without an image.
++    licence_only: Option<[u8; 16]>,
+     empty_dirs: Vec<String>,
+     estimated_size: u64,
+ }
+@@ -1128,6 +1130,36 @@ fn prepare_with(
+         &content_id,
+         request.entitlement_key,
+     ));
++    // A key and nothing to mount: a licence-only package, which has no image (an image made
++    // the console mount it, and a game crashed on that: Forge #142).
++    let metadata_only = files.iter().all(|f| f.path.starts_with("sce_sys/"));
++    let licence_only =
++        (request.entitlement_key).filter(|_| is_dlc && metadata_only && request.delta.is_none());
++    if licence_only.is_some() {
++        if icon_png.is_empty() {
++            return format_err(
++                "a licence-only package (an entitlement key, no data) needs sce_sys/icon0.png: \
++                 add a 512x512 RGB PNG"
++                    .to_string(),
++            );
++        }
++        progress(
++            &crate::licence_only::icon_note(&icon_png).unwrap_or_else(|| {
++                "licence-only package: an entitlement key and no data, so no image to mount".into()
++            }),
++        );
++        let kept = |f: &SourceFile| f.path == PARAM_JSON || f.path == "sce_sys/icon0.png";
++        let left: Vec<&str> = (files.iter().filter(|f| !kept(f)))
++            .map(|f| f.path.as_str())
++            .collect();
++        if !left.is_empty() {
++            progress(&format!(
++                "licence-only package: leaving out {} (it holds param.json and icon0.png only)",
++                left.join(", ")
++            ));
++        }
++        files.retain(kept);
++    }
+     // The game's own languages. Its dump's PlayGo scenario and chunk table are left out above as
+     // stale copies, but what they say about languages is the game's. Packages used to declare
+     // all 31 languages for a game that has neither file, and the console then listed a language
+@@ -1214,6 +1246,11 @@ fn prepare_with(
+             });
+     let time = request.time.unwrap_or_else(now);
+     let param_json = match &own_layout {
++        _ if licence_only.is_some() => {
++            let (param, notes) = crate::licence_only::param_json(&param_json, time.0)?;
++            notes.iter().for_each(|n| progress(n));
++            param
++        }
+         Some(_) => {
+             let snd0 = extras.iter().any(|e| e.id == crate::cnt::ids::SND0_AT9);
+             sdk_rules::pubtools_param(&param_json, time.0, snd0).unwrap_or(param_json)
+@@ -1375,7 +1412,10 @@ fn prepare_with(
+     let param_only = (container_only.iter())
+         .position(|e| e.path == PARAM_JSON)
+         .map(|at| container_only.remove(at));
+-    let mut empty_dirs = empty_dirs;
++    let mut empty_dirs = match licence_only {
++        Some(_) => Vec::new(),
++        None => empty_dirs,
++    };
+     if own_layout.is_some() {
+         empty_dirs.extend(
+             (container_only.iter())
+@@ -1539,6 +1579,10 @@ fn prepare_with(
+         ..e
+     }));
+     manifest.sort_by(|a, b| a.path.cmp(&b.path));
++    // The plan is of an image that is never written: its generated keystone goes with it.
++    if licence_only.is_some() {
++        manifest.retain(|e| e.path == PARAM_JSON);
++    }
+     let mut empty_dirs: Vec<String> = plan
+         .dirs
+         .iter()
+@@ -1580,6 +1624,7 @@ fn prepare_with(
+         container_only,
+         empty_dirs,
+         estimated_size,
++        licence_only,
+     })
+ }
+ 
+@@ -1614,7 +1659,10 @@ pub fn write_package(
+     }
+     // The header's magic first: an output written once front to back (an FTP upload) can then
+     // take the header, written last, without going back over its first byte.
+-    out.write_all(&crate::fih::MAGIC.to_be_bytes())?;
++    out.write_all(match prepared.licence_only {
++        Some(_) => b"\x7FCNT",
++        None => b"\x7FFIH",
++    })?;
+     out.seek(std::io::SeekFrom::Start(0))?;
+     let written = write_mode(
+         prepared,
+@@ -1848,6 +1896,28 @@ fn write_mode(
+     let (time, seed) = (prepared.time, prepared.seed);
+     let mut notes: Vec<String> = Vec::new();
+ 
++    if let Some(key) = prepared.licence_only {
++        check_cancel(control)?;
++        // Nothing to compress: the stage is passed, as a caller's stage list expects.
++        enter(control, Stage::Compress);
++        enter(control, Stage::Write);
++        let pkg = crate::licence_only::write(
++            content_id,
++            &request.passcode,
++            key,
++            param_json,
++            &prepared.icon_png,
++            time,
++        )?;
++        out.seek(std::io::SeekFrom::Start(0))?;
++        out.write_all(&pkg)?;
++        out.sync_out()?;
++        return Ok(Written {
++            size: pkg.len() as u64,
++            layout_index: 0,
++            notes,
++        });
++    }
+     let written = match mode {
+         Mode::Streaming => {
+             let mut read_range = |path: &str, offset: u64, len: usize| -> Result<Vec<u8>> {
+diff --git a/ps5upload-fpkg/src/cnt_write.rs b/ps5upload-fpkg/src/cnt_write.rs
+index ef6b9a84813ff3d9bae32a244d84fc36a7f21702..dbd08ffe3b24b8fe6dda1abd40a6ff7c11a4c38b 100644
+--- a/ps5upload-fpkg/src/cnt_write.rs
++++ b/ps5upload-fpkg/src/cnt_write.rs
+@@ -1002,6 +1002,142 @@ pub fn write(p: &CntParams) -> Result<Container> {
+     Ok(Container { bytes: cnt, facts })
+ }
+ 
++/// The container's content type of a licence-only package (Publishing Tools' `prospero_al`).
++pub const LICENCE_ONLY: u32 = 0x22;
++
++/// A licence-only package's container, as Publishing Tools 2.79 writes it: the whole package
++/// but for the SI. No image, so no image key, image digests, PlayGo tables or descriptor.
++pub fn write_licence_only(
++    content_id: &str,
++    passcode: &str,
++    key: [u8; 16],
++    param_json: &[u8],
++    icon_png: &[u8],
++) -> Result<Vec<u8>> {
++    if content_id.len() != 36 || !content_id.is_ascii() {
++        return format_err("content id must be 36 ASCII characters");
++    }
++    let dat = crate::license::license_dat_al(content_id, key);
++    let info = crate::license::license_info_al(content_id, key);
++    let names = b"\0icon0.png\0param.json\0";
++    // (id, flags1, key index, name offset), in id order.
++    let rows: [(u32, u32, u32, u32); 9] = [
++        (ids::DIGESTS, 0x4000_0000, 0, 0),
++        (ids::ENTRY_KEYS, 0x6000_0000, 0, 0),
++        (ids::GENERAL_DIGESTS, 0x6000_0000, 0, 0),
++        (ids::METAS, 0x6000_0000, 0, 0),
++        (ids::ENTRY_NAMES, 0x4000_0000, 0, 0),
++        (0x0400, 0x8000_0000, 3, 0),
++        (0x0401, 0x8000_0000, 4, 0),
++        (ids::ICON0_PNG, 0x0800_0000, 0, 1),
++        (ids::PARAM_JSON, 0, 0, 11),
++    ];
++    let keys = keys_entry(content_id, passcode, crate::ps4_pkg_write::mt_wrap);
++    let table_len = rows.len() * 32;
++    let mut order = rows;
++    order.sort_by_key(|(id, _, k, _)| body_rank(*id, *k != 0, true));
++    let mut body = Body::new();
++    for (id, ..) in order {
++        match id {
++            ids::ENTRY_KEYS => body.add(id, &keys),
++            ids::GENERAL_DIGESTS => body.add(id, &[0u8; 0x1E0]),
++            ids::METAS | ids::DIGESTS => body.add(id, &vec![0u8; table_len]),
++            ids::ENTRY_NAMES => body.add(id, names),
++            0x0400 => body.add(id, &dat),
++            0x0401 => body.add(id, &info),
++            ids::ICON0_PNG => body.add(id, icon_png),
++            _ => body.add(id, param_json),
++        }
++    }
++    // Never under two blocks, however little it holds.
++    let padded_end = (body.bytes.len().next_multiple_of(BLOCK as usize)).max(2 * BLOCK as usize);
++    let mut table = vec![0u8; table_len];
++    let mut digests = vec![0u8; table_len];
++    for (i, (id, flags1, k, name)) in rows.iter().enumerate() {
++        let (at, size) = body.span(*id);
++        let row = &mut table[i * 32..(i + 1) * 32];
++        be32_into(row, 0x00, *id);
++        be32_into(row, 0x04, *name);
++        be32_into(row, 0x08, *flags1);
++        be32_into(row, 0x0C, k << 12);
++        be32_into(row, 0x10, at);
++        be32_into(row, 0x14, size);
++        if *k != 0 {
++            let row: [u8; 32] = table[i * 32..(i + 1) * 32].try_into().unwrap();
++            let entry_key = derive_pfs_key(content_id, passcode, *k);
++            let span = at as usize..(at + size) as usize;
++            crate::crypto::encrypt_entry(&row, &entry_key, &mut body.bytes[span]);
++        }
++    }
++    body.write_at(body.span(ids::METAS).0, &table);
++    for (i, (id, ..)) in rows.iter().enumerate() {
++        if !matches!(*id, ids::DIGESTS | ids::GENERAL_DIGESTS) {
++            digests[i * 32..(i + 1) * 32].copy_from_slice(&sha3(body.payload(*id)));
++        }
++    }
++
++    let mut head = vec![0u8; 0x80];
++    head[0..4].copy_from_slice(&[0x7F, b'C', b'N', b'T']);
++    be32_into(&mut head, 0x04, 0x20001);
++    be32_into(&mut head, 0x08, 0x8000_0000);
++    be32_into(&mut head, 0x0C, 0xC);
++    be32_into(&mut head, 0x10, rows.len() as u32);
++    head[0x14..0x16].copy_from_slice(&5u16.to_be_bytes());
++    head[0x16..0x18].copy_from_slice(&(rows.len() as u16).to_be_bytes());
++    be32_into(&mut head, 0x18, body.span(ids::METAS).0);
++    let rollup_size = body.span(ids::ENTRY_NAMES).0 - BODY_AT as u32;
++    be32_into(&mut head, 0x1C, rollup_size);
++    be64_into(&mut head, 0x20, BODY_AT as u64);
++    be64_into(&mut head, 0x28, (padded_end - BODY_AT) as u64);
++    // Where the entries past the protected ones begin.
++    be64_into(&mut head, 0x30, u64::from(body.span(ids::ICON0_PNG).0));
++    head[0x40..0x64].copy_from_slice(content_id.as_bytes());
++    be32_into(&mut head, 0x70, LICENSED_DRM_TYPE);
++    be32_into(&mut head, 0x74, LICENCE_ONLY);
++    be32_into(&mut head, 0x78, 0x0800_0000);
++
++    // Content, Header (its descriptor all zero), System (the icon) and Param.
++    let mut general = vec![0u8; 0x1E0];
++    general[..4].copy_from_slice(&[0xD2, 0x56, 0x01, 0x02]);
++    be32_into(&mut general, 0x1C, 0x5A);
++    let digest_of = |id: u32| {
++        let i = rows.iter().position(|r| r.0 == id).unwrap();
++        <[u8; 32]>::try_from(&digests[i * 32..(i + 1) * 32]).unwrap()
++    };
++    let slots = [
++        (0, sha3(&[&head[0x40..0x78], &[0u8; 32][..]].concat())),
++        (2, sha3(&[&head[..0x40], &[0u8; 0x80][..]].concat())),
++        (3, sha3(&digest_of(ids::ICON0_PNG))),
++        (5, digest_of(ids::PARAM_JSON)),
++    ];
++    for (i, digest) in slots {
++        general[0x20 + i * 32..0x40 + i * 32].copy_from_slice(&digest);
++    }
++    body.write_at(body.span(ids::GENERAL_DIGESTS).0, &general);
++    digests[2 * 32..3 * 32].copy_from_slice(&sha3(&general));
++    body.write_at(body.span(ids::DIGESTS).0, &digests);
++    body.write_at(0, &head);
++
++    let sc2 = [&keys[..], &general[..], &table[..5 * 32]].concat();
++    let mut cnt = body.bytes;
++    cnt.resize(padded_end, 0);
++    be32_into(&mut cnt, 0x80, 0x2024_0508);
++    be32_into(&mut cnt, 0x84, 0x090F_BFC1);
++    cnt[0x200..0x224].copy_from_slice(content_id.as_bytes());
++    let rollup = sha3(&cnt[BODY_AT..BODY_AT + rollup_size as usize]);
++    cnt[0x100..0x120].copy_from_slice(&rollup);
++    cnt[0x120..0x140].copy_from_slice(&sha3(&sc2));
++    cnt[0x140..0x160].copy_from_slice(&sha3(&digests));
++    let body_digest = sha3(&cnt[BODY_AT..padded_end]);
++    cnt[0x160..0x180].copy_from_slice(&body_digest);
++    let package_digest = sha3(&cnt[..PACKAGE_DIGEST_AT]);
++    cnt[PACKAGE_DIGEST_AT..SIGNATURE_AT].copy_from_slice(&package_digest);
++    let signature =
++        crate::ps4_pkg_write::mt_wrap(&keys::METADATA_MODULUS, &sha3(&cnt[..SIGNATURE_AT]));
++    cnt[SIGNATURE_AT..SIGNATURE_AT + signature.len()].copy_from_slice(&signature);
++    Ok(cnt)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/ps5upload-fpkg/src/lib.rs b/ps5upload-fpkg/src/lib.rs
+index c8db9defbc89b81f67ce16003d11d999a8011ad3..0f700d46fea886b8e3f6d6f65edd1139e2d9ca49 100644
+--- a/ps5upload-fpkg/src/lib.rs
++++ b/ps5upload-fpkg/src/lib.rs
+@@ -43,6 +43,7 @@ pub mod inner;
+ pub mod keys;
+ pub mod kraken;
+ pub mod kraken_image;
++pub mod licence_only;
+ pub mod license;
+ pub mod lih;
+ pub mod module_case;
+diff --git a/ps5upload-fpkg/src/licence_only.rs b/ps5upload-fpkg/src/licence_only.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a2605fd2ba938f2fc383e0d99cab6895173d5acf
+--- /dev/null
++++ b/ps5upload-fpkg/src/licence_only.rs
+@@ -0,0 +1,293 @@
++//! A licence-only additional content package (Publishing Tools' `prospero_al`, "PSAL"): an
++//! entitlement key and nothing to mount. The file is a bare container at offset 0 (no
++//! finalized-image header, no image) followed by the SI, whose one member here is the CRC table.
++//! Publishing Tools also stores its own check log (`common/etc/verify.log`), which is not written.
++
++use crate::cnt::{self, ids};
++use crate::{be32, format_err, PkgFile, Result};
++
++/// `param.json` keys Publishing Tools accepts in a licence-only package (it refuses
++/// `contentVersion` and any key it does not define).
++const PARAM_KEYS: [&str; 7] = [
++    "conceptId",
++    "contentId",
++    "localizedParameters",
++    "masterVersion",
++    "pubtools",
++    "requiredSystemSoftwareVersion",
++    "titleId",
++];
++
++/// Publishing Tools' value where the source names none.
++const DEFAULT_FIRMWARE: &str = "0x0500000000000000";
++
++/// `head` (a file's first 0x78 bytes or more) opens a PS5 licence-only package. A PS4 package
++/// starts with the same magic and is of content type 0x1A to 0x1E.
++pub fn is_licence_only(head: &[u8]) -> bool {
++    head.len() >= 0x78
++        && head.starts_with(b"\x7FCNT")
++        && be32(head, 0x74) == crate::cnt_write::LICENCE_ONLY
++}
++
++/// The package's `param.json` from the source's, and what was changed, for the log.
++pub fn param_json(source: &[u8], time: i64) -> Result<(Vec<u8>, Vec<String>)> {
++    let stamped = crate::sdk_rules::pubtools_param(source, time, false)
++        .and_then(|p| crate::source::parse_param_json(&p));
++    let Some(serde_json::Value::Object(mut root)) = stamped else {
++        return format_err("sce_sys/param.json does not read as a JSON object");
++    };
++    let mut notes = Vec::new();
++    let dropped: Vec<String> = (root.keys())
++        .filter(|k| {
++            !PARAM_KEYS.contains(&k.as_str())
++                && !["addcont", "versionFileUri"].contains(&k.as_str())
++        })
++        .cloned()
++        .collect();
++    if !dropped.is_empty() {
++        notes.push(format!(
++            "licence-only package: param.json goes without {} (not part of one)",
++            dropped.join(", ")
++        ));
++    }
++    root.retain(|k, _| PARAM_KEYS.contains(&k.as_str()));
++    root["pubtools"]["submission"] = true.into();
++    if !root.contains_key("requiredSystemSoftwareVersion") {
++        root.insert(
++            "requiredSystemSoftwareVersion".into(),
++            DEFAULT_FIRMWARE.into(),
++        );
++        notes.push(format!(
++            "licence-only package: param.json names no requiredSystemSoftwareVersion, \
++             {DEFAULT_FIRMWARE} written"
++        ));
++    }
++    let firmware = root["requiredSystemSoftwareVersion"].as_str();
++    let firmware = firmware.and_then(|f| u64::from_str_radix(f.trim_start_matches("0x"), 16).ok());
++    if firmware.is_none_or(|f| f >> 56 < 5) {
++        notes.push(
++            "warning: licence-only package: param.json's requiredSystemSoftwareVersion is \
++             under 5.00 (Sony's tools refuse that); kept"
++                .into(),
++        );
++    }
++    if !root.contains_key("conceptId") {
++        notes.push(
++            "warning: licence-only package: param.json has no conceptId (Sony's tools refuse \
++             a package without one); none is written"
++                .into(),
++        );
++    }
++    let text = serde_json::to_string_pretty(&root)
++        .map_err(|e| crate::Error::Format(e.to_string()))?
++        + "\n";
++    Ok((text.replace('\n', "\r\n").into_bytes(), notes))
++}
++
++/// Why `icon_png` is not what Publishing Tools demands of a licence-only package's icon.
++pub fn icon_note(icon_png: &[u8]) -> Option<String> {
++    let ok = icon_png.len() > 26
++        && icon_png.starts_with(b"\x89PNG\r\n\x1a\n")
++        && icon_png[16..26] == [0, 0, 2, 0, 0, 0, 2, 0, 8, 2];
++    (!ok).then(|| {
++        "warning: licence-only package: sce_sys/icon0.png is not a 512x512 RGB PNG without \
++         alpha (Sony's tools refuse any other); written as it is"
++            .into()
++    })
++}
++
++/// The whole package: the container, then the SI.
++pub fn write(
++    content_id: &str,
++    passcode: &str,
++    key: [u8; 16],
++    param_json: &[u8],
++    icon_png: &[u8],
++    time: (i64, u32),
++) -> Result<Vec<u8>> {
++    let mut out =
++        crate::cnt_write::write_licence_only(content_id, passcode, key, param_json, icon_png)?;
++    let crc = crate::si_write::chunk_crc(&out);
++    let member = (format!("config/{content_id}/playgo-chunk.crc"), crc);
++    out.extend_from_slice(&crate::si_write::zip(&[member], time));
++    Ok(out)
++}
++
++/// What a licence-only package holds.
++pub struct LicenceOnly {
++    pub cnt: cnt::Cnt,
++    pub key: [u8; 16],
++}
++
++impl LicenceOnly {
++    /// The bytes of `sce_sys/param.json` or `sce_sys/icon0.png`.
++    pub fn file(&self, path: &str) -> Option<&[u8]> {
++        let id = match path {
++            "sce_sys/param.json" => ids::PARAM_JSON,
++            "sce_sys/icon0.png" => ids::ICON0_PNG,
++            _ => return None,
++        };
++        self.cnt.entry(id).map(|e| self.cnt.payload(e))
++    }
++}
++
++/// Open a licence-only package; its key is `license.info`'s, which `passcode` decrypts.
++pub fn read(file: &mut PkgFile, passcode: &str) -> Result<LicenceOnly> {
++    if !is_licence_only(&file.read_at(0, 0x78)?) {
++        return format_err("not a licence-only package");
++    }
++    let cnt = cnt::read(file, 0)?;
++    let Some(info) = cnt.entry(0x0401) else {
++        return format_err("the licence-only package has no license.info");
++    };
++    let info = crate::protected::plaintext(&cnt, info, passcode)
++        .map_err(|why| crate::Error::Format(format!("license.info: {why}")))?;
++    let Some(key) = info.get(0x30..0x40) else {
++        return format_err("license.info is too short to hold a key");
++    };
++    let key = key.try_into().unwrap();
++    Ok(LicenceOnly { cnt, key })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::crypto::DEFAULT_PASSCODE;
++    use sha2::{Digest, Sha256};
++
++    const CID: &str = "EP0101-PPSA21159_00-ITEM000000000000";
++    const PARAM: &[u8] = br#"{"contentId":"EP0101-PPSA21159_00-ITEM000000000000","contentVersion":"01.000.000",
++        "conceptId":"1","localizedParameters":{"defaultLanguage":"en-US","en-US":{"titleName":"Unlock"}},
++        "masterVersion":"01.00","titleId":"PPSA21159"}"#;
++
++    fn hex(b: &[u8]) -> String {
++        b.iter().map(|b| format!("{b:02x}")).collect()
++    }
++
++    #[test]
++    fn the_package_is_pinned_and_reads_back() {
++        let time = (1_798_806_757, 0);
++        let (param, notes) = param_json(PARAM, time.0).unwrap();
++        assert_eq!(notes.len(), 2, "{notes:?}");
++        let mut key = [0u8; 16];
++        key[15] = 0x0b;
++        let pkg = write(CID, DEFAULT_PASSCODE, key, &param, b"icon", time).unwrap();
++        assert_eq!(
++            hex(&Sha256::digest(&pkg)),
++            "05b1f6595c79e906716a5340b8217cba5fc2949be7c6b60d96c84300cabac70c"
++        );
++        let len = pkg.len() as u64;
++        // Cut short, or with its ZIP directory damaged.
++        let mut bad = pkg.clone();
++        let directory = bad.windows(4).rposition(|w| w == b"PK\x01\x02").unwrap();
++        bad[directory] = 0;
++        for bad in [bad, pkg[..pkg.len() - 30].to_vec()] {
++            let len = bad.len() as u64;
++            let file = PkgFile::from_reader(Box::new(std::io::Cursor::new(bad)), len);
++            let report = crate::verify::verify_file_controlled(
++                file,
++                DEFAULT_PASSCODE,
++                None,
++                None,
++                &mut |_, _| {},
++            );
++            assert!(!report.is_ok_and(|r| r.ok()), "a damaged package passed");
++        }
++        let mut file = PkgFile::from_reader(Box::new(std::io::Cursor::new(pkg)), len);
++        let back = read(&mut file, DEFAULT_PASSCODE).unwrap();
++        assert_eq!(back.cnt.content_id, CID);
++        assert_eq!(back.key, key);
++        assert_eq!(back.file("sce_sys/param.json"), Some(&param[..]));
++        assert_eq!(back.file("sce_sys/icon0.png"), Some(&b"icon"[..]));
++        let report = crate::verify::verify_file_controlled(
++            file,
++            DEFAULT_PASSCODE,
++            None,
++            None,
++            &mut |_, _| {},
++        )
++        .unwrap();
++        assert!(report.ok(), "{report}");
++    }
++
++    /// `PS5UPLOAD_AL_REFERENCE`: a licence-only package made by Publishing Tools 2.79, rebuilt
++    /// from what it holds. Every container byte and the CRC table must come out the same.
++    #[test]
++    fn a_publishing_tools_package_is_rebuilt_byte_for_byte() {
++        let Ok(path) = std::env::var("PS5UPLOAD_AL_REFERENCE") else {
++            return;
++        };
++        let theirs = std::fs::read(&path).unwrap();
++        let mut file = PkgFile::open(std::path::Path::new(&path)).unwrap();
++        let back = read(&mut file, DEFAULT_PASSCODE).unwrap();
++        let param = back.file("sce_sys/param.json").unwrap();
++        let icon = back.file("sce_sys/icon0.png").unwrap();
++        assert_eq!(icon_note(icon), None);
++        let id = &back.cnt.content_id;
++        let ours = write(id, DEFAULT_PASSCODE, back.key, param, icon, (0, 0)).unwrap();
++        let cnt = back.cnt.bytes.len();
++        assert!(ours[..cnt] == theirs[..cnt], "the container differs");
++        let crc = crate::si_write::chunk_crc(&ours[..cnt]);
++        assert!(theirs[cnt..].windows(crc.len()).any(|w| w == crc));
++        // Its param.json is what ours becomes, but for the build time.
++        let (again, notes) = param_json(param, 0).unwrap();
++        assert!(notes.is_empty(), "{notes:?}");
++        let undated = |p: &[u8]| {
++            let text = String::from_utf8_lossy(p).into_owned();
++            let lines = text.lines().filter(|l| !l.contains("creationDate"));
++            lines.collect::<Vec<_>>().join("\n")
++        };
++        assert_eq!(undated(&again), undated(param));
++        assert_eq!(again.len(), param.len());
++        let report = crate::verify::verify_file_controlled(
++            file,
++            DEFAULT_PASSCODE,
++            None,
++            None,
++            &mut |_, _| {},
++        );
++        let report = report.unwrap();
++        assert!(report.ok(), "{report}");
++    }
++
++    fn built(name: &str, key: Option<[u8; 16]>, extra: Option<&str>) -> Vec<u8> {
++        let dir = crate::test_tmp::temp_path(format!("al-{name}-{}", std::process::id()));
++        std::fs::create_dir_all(dir.join("src/sce_sys")).unwrap();
++        std::fs::write(dir.join("src/sce_sys/param.json"), PARAM).unwrap();
++        std::fs::write(dir.join("src/sce_sys/icon0.png"), b"icon").unwrap();
++        if let Some(path) = extra {
++            std::fs::write(dir.join("src").join(path), vec![7u8; 100_000]).unwrap();
++        }
++        let mut request = crate::build::BuildRequest::production(dir.join("src"), dir.join("out"));
++        request.time = Some((1_700_000_000, 0));
++        request.entitlement_key = key;
++        let report = crate::build::build(&request, &mut |_| {}).unwrap();
++        assert!(report.verify.ok(), "{}", report.verify);
++        std::fs::read(&report.path).unwrap()
++    }
++
++    /// Only a key without data makes a licence-only package: with data, or without a key, the
++    /// package is the one built before there was such a thing.
++    #[test]
++    fn only_a_key_without_data_builds_a_licence_only_package() {
++        let key = Some([0x0b; 16]);
++        let sha = |pkg: Vec<u8>| hex(&Sha256::digest(pkg));
++        assert_eq!(
++            sha(built("keyed-data", key, Some("a.bin"))),
++            "5b83d5c6ca458a8626f622df100195454ca8f80be54252a15c918fb8a82a52eb"
++        );
++        assert_eq!(
++            sha(built("keyless-data", None, Some("a.bin"))),
++            "28096186313509e8aa7524faa8eff2621bdc0ea05cfe43c9571913646f157705"
++        );
++        assert_eq!(
++            sha(built("keyless", None, None)),
++            "d4a2b20dad0b111839a4f972aa6a43832830079865b2c569da1f922e9c666b87"
++        );
++        let pkg = built("keyed", key, Some("sce_sys/extra.bin"));
++        assert!(is_licence_only(&pkg) && pkg.len() < 0x21000);
++        let len = pkg.len() as u64;
++        let mut file = PkgFile::from_reader(Box::new(std::io::Cursor::new(pkg)), len);
++        assert_eq!(read(&mut file, DEFAULT_PASSCODE).unwrap().key, [0x0b; 16]);
++    }
++}
+diff --git a/ps5upload-fpkg/src/license.rs b/ps5upload-fpkg/src/license.rs
+index 77442e4a39bca6dbfdc983207a4db40834ead7c4..8b8a72f3659ce5a8f0e7f49e22e0e0b8467f87b5 100644
+--- a/ps5upload-fpkg/src/license.rs
++++ b/ps5upload-fpkg/src/license.rs
+@@ -19,6 +19,8 @@ pub const LICENSE_INFO_LEN: usize = 512;
+ /// The license content type of an application (game or app).
+ const APPLICATION: u16 = 32;
+ const ADDITIONAL_CONTENT: u16 = 33;
++/// A licence-only additional content package (Publishing Tools' `prospero_al`).
++const LICENCE_ONLY: u16 = 34;
+ 
+ /// SHA-256 DigestInfo prefix for a PKCS#1 v1.5 signature.
+ const SHA256_DIGEST_INFO: [u8; 19] = [
+@@ -50,6 +52,12 @@ pub fn license_dat_ac(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_DAT_LEN]
+     dat(content_id, PS5_DRM, ADDITIONAL_CONTENT, Some(key))
+ }
+ 
++/// The licence of a licence-only package, as Publishing Tools 2.79 writes it: type 34, a 1 at
++/// `d[88..92]` where every other licence has it at `d[100..104]`.
++pub fn license_dat_al(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_DAT_LEN] {
++    dat(content_id, PS5_DRM, LICENCE_ONLY, Some(key))
++}
++
+ fn dat(
+     content_id: &str,
+     drm_type: u16,
+@@ -68,7 +76,11 @@ fn dat(
+     d[82..84].copy_from_slice(&drm_type.to_be_bytes());
+     d[84..86].copy_from_slice(&content_type.to_be_bytes());
+     d[86..88].copy_from_slice(&(if key.is_some() { 0u16 } else { 3 }).to_be_bytes());
+-    d[103] = 1;
++    d[if content_type == LICENCE_ONLY {
++        91
++    } else {
++        103
++    }] = 1;
+ 
+     // The key block: the second half of SHA-256(content id padded to 48), encrypted under the
+     // debug key with the first half as the IV, which is also stored in the clear before it.
+@@ -115,6 +127,30 @@ pub fn license_info_ac(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_INFO_LEN
+     d
+ }
+ 
++/// The `license.info` of a licence-only package: type 34, its 1 at `d[64..68]`.
++pub fn license_info_al(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_INFO_LEN] {
++    let mut d = license_info_ac(content_id, key);
++    d[64..80].copy_from_slice(&[
++        0,
++        0,
++        0,
++        1,
++        0,
++        0,
++        0,
++        LICENCE_ONLY as u8,
++        0,
++        0,
++        0,
++        0,
++        0,
++        0,
++        0,
++        0,
++    ]);
++    d
++}
++
+ /// PKCS#1 v1.5 signature of a SHA-256 digest with the debug RIF key.
+ fn sign_sha256(digest: &[u8]) -> [u8; 256] {
+     let mut em = [0xffu8; 256];
+diff --git a/ps5upload-fpkg/src/verify.rs b/ps5upload-fpkg/src/verify.rs
+index 7bc099581276f879bfe93fe2cafd5d098752ce47..c0dc9ab1effcdfd4e2f7fe37c7f142b6f2c32bd7 100644
+--- a/ps5upload-fpkg/src/verify.rs
++++ b/ps5upload-fpkg/src/verify.rs
+@@ -354,6 +354,83 @@ pub(crate) fn container_report(fih_block: &[u8], fih: &fih::Fih, cnt: &cnt::Cnt)
+     r
+ }
+ 
++/// A licence-only package's checks: the container's digests over itself, the licence under
++/// `passcode` and the SI's CRC table. It has no image.
++fn licence_only_report(file: &mut PkgFile, passcode: &str) -> Result<Report> {
++    let lo = crate::licence_only::read(file, passcode)?;
++    let cnt = &lo.cnt;
++    let mut r = Report {
++        content_id: cnt.content_id.clone(),
++        checks: Vec::new(),
++    };
++    let b = &cnt.bytes;
++    let payload = |id: u32| cnt.entry(id).map(|e| cnt.payload(e)).unwrap_or(&[]);
++    let general = payload(cnt::ids::GENERAL_DIGESTS);
++    let slot = |i: usize, want: [u8; 32]| general.get(0x20 + i * 32..0x40 + i * 32) == Some(&want);
++    let rows = payload(cnt::ids::METAS);
++    let sc2 = [
++        payload(cnt::ids::ENTRY_KEYS),
++        general,
++        rows.get(..5 * 32).unwrap_or(&[]),
++    ]
++    .concat();
++    let info = cnt.entry(0x0401);
++    let info = info.and_then(|e| crate::protected::plaintext(cnt, e, passcode).ok());
++    let info = info.unwrap_or_default();
++    let end = (cnt.body_offset + cnt.body_size).min(b.len() as u64) as usize;
++    // The SI right after the container: its CRC member covers every block before it.
++    let crc_name = format!("config/{}/playgo-chunk.crc", cnt.content_id);
++    let member = (si::read(file)?.filter(|s| s.zip_start == end as u64))
++        .and_then(|s| s.members.into_iter().find(|m| m.name == crc_name));
++    let crc_ok = match member {
++        Some(m) => {
++            file.read_at(m.offset, m.size as usize)? == crate::si_write::chunk_crc(&b[..end])
++        }
++        None => false,
++    };
++    let checks = [
++        ("cnt package digest", cnt.package_digest_ok()),
++        ("cnt digest-table digest", cnt.digest_table_digest_ok()),
++        ("cnt header rollup digest", cnt.header_rollup_ok()),
++        ("cnt second rollup digest", sha3(&sc2) == b[0x120..0x140]),
++        ("cnt body digest", cnt.body_digest_ok()),
++        (
++            "cnt general digest content",
++            slot(0, sha3(&[&b[0x40..0x78], &[0u8; 32][..]].concat())),
++        ),
++        (
++            "cnt general digest header",
++            slot(2, sha3(&[&b[..0x40], &b[0x400..0x480]].concat())),
++        ),
++        (
++            "cnt general digest system",
++            slot(3, sha3(&sha3(payload(cnt::ids::ICON0_PNG)))),
++        ),
++        (
++            "cnt general digest param",
++            slot(5, sha3(payload(cnt::ids::PARAM_JSON))),
++        ),
++        (
++            "license.info names the content and the licence-only type",
++            info.get(..36) == Some(cnt.content_id.as_bytes())
++                && info.get(0x44..0x48) == Some(&[0, 0, 0, 0x22]),
++        ),
++        ("si playgo-chunk.crc", crc_ok),
++    ];
++    for (name, ok) in checks {
++        r.push(Kind::Metadata, name, ok, "");
++    }
++    for (id, verdict) in cnt.entry_digests() {
++        r.push(
++            Kind::Metadata,
++            format!("cnt entry {id:#06x} digest"),
++            verdict != EntryDigest::Mismatch,
++            format!("{verdict:?}"),
++        );
++    }
++    Ok(r)
++}
++
+ /// The checks that need only a PS5 package's header and its container: every digest and
+ /// descriptor the container carries about itself. Nothing of the image is read, so it costs the
+ /// container's size whatever the package's (a rename is checked with it before and after).
+@@ -746,6 +823,9 @@ fn verify_file_inner(
+     };
+     stop()?;
+     let fih_block = file.read_at(0, BLOCK as usize)?;
++    if crate::licence_only::is_licence_only(&fih_block) {
++        return licence_only_report(&mut file, passcode);
++    }
+     let fih = fih::parse(&fih_block)?;
+     // A file that stops before its image or container does: said as that, where reading on
+     // would only fail with a read past the end (and a copy check would then read the file as

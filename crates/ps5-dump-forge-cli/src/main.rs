@@ -146,7 +146,8 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
   --entitlement-key
             with --to pkg of a DLC (no eboot.bin): its 16-byte key, 32 hex digits, written into the
             package's licence as Sony's additional content has it; without it, a DLC's
-            entitlement_key.dat (or, for --dlc, the game's entitlements.txt) is used
+            entitlement_key.dat (or, for --dlc, the game's entitlements.txt) is used. A DLC with a
+            key and no data is a licence-only package and needs a sce_sys/icon0.png
   --check   with edit: report whether the edits fit, in place or rebuilt (EditCheck JSON on
             stdout); exits 1 when the mode the command would run doesn't. Nothing is edited,
             but an interrupted edit's undo journal beside the image is settled first
