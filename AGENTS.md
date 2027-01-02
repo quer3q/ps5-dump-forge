@@ -1007,8 +1007,9 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
     outer metadata and `param.json` with a bumped `contentVersion` (the folder's own if above the base's, else
     `AA.BBB.CCC` -> `AA.(BBB+1).000`; same content id); no deletes. Verified by `open_patched(lih, base)`: it must
     list exactly the target's files and sizes (`full_verify`: bytes too), else the job fails. ponytail: the
-    coalesced layout has inode -1 slots, `sce_sys` no longer first and old copies left in the image; the tables
-    (`naps_meta_301/302/304`) follow one Sony sample.
+    coalesced layout has inode -1 slots, `sce_sys` no longer first and old copies left in the image; an update
+    of an updated base is written as a first one. A console takes an update only over exactly the package it was made
+    from, else `0x80B21605`, the code for versions in the RLC/RIS tables that aren't the base's too.
 - **PS4 packages** (user request; core `ps4.rs`, the format work the vendored upstream `ps4_pkg` reader, `ps4_pkg_write` writer and
   `ps4_merge` `Ps4Merged`): a source is PS4 when a local `.pkg` starts with a bare `\x7FCNT` and isn't a PS5 licence-only package (`is_ps4_pkg`; `kind` from the peek), or a
   folder/image holds `sce_sys/param.sfo` with a TITLE_ID (else CONTENT_ID's) that isn't `PPSA` and no `param.json` naming a `PPSA` `titleId` (a PS5 game's: never PS4; a PS4 id, ours generated, stays PS4; Dump check skips its missing-`param.json` finding) (`kind` from CATEGORY, `Ps4Kind`: `game`,

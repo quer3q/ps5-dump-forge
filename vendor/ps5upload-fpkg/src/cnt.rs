@@ -294,7 +294,12 @@ impl Cnt {
         if let Some(param) = entry_digest(ids::PARAM_JSON) {
             out.push(("cnt general digest param", matches(5, &param)));
         }
-        out.push(("cnt general digest target", matches(11, game_digest)));
+        // In an update (set bit 10) slot 11 is the base's digest, not this package's.
+        let update = gd.get(0x1C..0x20).is_some_and(|f| f[2] & 4 != 0);
+        out.push((
+            "cnt general digest target",
+            update || matches(11, game_digest),
+        ));
         out
     }
 

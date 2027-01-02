@@ -3,8 +3,8 @@
 //!
 //! Every target block the base does not hold (by SHA3) is carried; the rest is mapped to its base
 //! block by three relocation tables, `relocinfoset.dat` and the `naps_meta_301/302/304` ranges.
-// ponytail: the console's reading of 301/302/304, the RLC/RIS stamp fields and the extra container
-// entries rest on one Sony sample (the Python's); only our own reader checks the output
+// ponytail: an update of an updated base is written as a first one (generation 1, one earlier
+// state); a console installed it, Sony's own lists every state since the first base
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -255,6 +255,9 @@ struct Tables<'a> {
     playgo_end: u32,
     zd: &'a [u8],
     bd: &'a [u8],
+    /// The packed `contentVersion` (FIH 0x9C) of the target and of the base.
+    zv: &'a [u8],
+    bv: &'a [u8],
 }
 
 fn tables<'a>(
@@ -283,6 +286,8 @@ fn tables<'a>(
         playgo_end: ((le64(end, 0) + le64(end, 8)) / B) as u32,
         zd: &fih[0x70..0x90],
         bd: &base.fih[0x70..0x90],
+        zv: &fih[0x9C..0xA0],
+        bv: &base.fih[0x9C..0xA0],
         origin,
     })
 }
@@ -342,11 +347,11 @@ impl Tables<'_> {
             put32(&mut k, at, v);
         }
         k[0xA0..0xC0].copy_from_slice(self.bd);
-        k[0x100..0x104].copy_from_slice(&[1, 0, 1, 1]);
+        k[0x100..0x104].copy_from_slice(self.zv);
         put32(&mut k, 0x104, n);
         k[0x120..0x140].copy_from_slice(self.zd);
         if kind != 1 {
-            k[0x140..0x144].copy_from_slice(&[0, 0, 1, 1]);
+            k[0x140..0x144].copy_from_slice(self.bv);
             put32(&mut k, 0x144, self.base_n);
             k[0x160..0x180].copy_from_slice(self.bd);
         }
@@ -416,13 +421,14 @@ impl Tables<'_> {
         ] {
             put64(&mut r, at, v as u64);
         }
-        r[0x400..0x408].copy_from_slice(&[1, 0, 1, 1, 0, 0, 1, 1]);
+        r[0x400..0x404].copy_from_slice(self.zv);
+        r[0x404..0x408].copy_from_slice(self.bv);
         put64(&mut r, 0x410, data_off as u64);
         put64(&mut r, 0x418, o.len() as u64);
         r[0x420..0x440].copy_from_slice(&sha3(o));
         r[data_off..data_off + o.len()].copy_from_slice(o);
         r[bmp_off..].copy_from_slice(&bmp);
-        r[0x80..0x84].copy_from_slice(&[1, 0, 1, 1]);
+        r[0x80..0x84].copy_from_slice(self.zv);
         put32(&mut r, 0x84, self.n);
         r[0xA0..0xC0].copy_from_slice(self.zd);
         r[0xC0..0xE0].copy_from_slice(self.bd);
@@ -434,38 +440,35 @@ impl Tables<'_> {
         r
     }
 
-    /// `naps_meta_301`/`302`: the target ranges the patch carries.
-    fn naps_301_302(&self) -> Result<(Vec<u8>, Vec<u8>)> {
-        let new = runs(self.origin[1..].iter().map(|&o| o == NONE));
-        let Some(&(s1, c1)) = new.first() else {
-            return Err(err(CORRUPT, "the patch carries no inner blocks"));
+    /// `naps_meta_300`/`301`/`302`/`304`. 24-byte rows (chunk, offset, size): the whole stored image,
+    /// its new ranges by their place in the patch, and the same by their place in the image. `304`,
+    /// 12-byte rows (chunk, first block, count): the base's blocks the target does not reuse.
+    fn ranges(&self, inner: u32, base_inner: u32) -> [Vec<u8>; 4] {
+        let rows = |v: &[[u64; 3]]| -> Vec<u8> {
+            v.iter().flatten().flat_map(|w| w.to_le_bytes()).collect()
         };
-        let s2 = new.get(1).map_or(0, |r| r.0);
-        let r = u64::from(c1) * B;
-        let words = |w: [u64; 6]| w.iter().flat_map(|v| v.to_le_bytes()).collect();
-        Ok((
-            words([0, 0, r, 0x3E9, r, 0x20000]),
-            words([0, u64::from(s1) * B, r, 0x3E9, u64::from(s2) * B, 0x20000]),
-        ))
-    }
-
-    /// `naps_meta_304`: the base's inner ranges the target does not reuse.
-    fn naps_304(&self, base_inner: u32) -> Vec<u8> {
-        let mut used = vec![false; self.base_n as usize];
-        for &o in self.origin.iter().filter(|&&o| o != NONE) {
-            used[o as usize] = true;
+        let all = [(0u64, 0, inner - 1), (0x3E9, inner - 1, inner)];
+        let (mut added, mut placed, mut done) = (Vec::new(), Vec::new(), 0u64);
+        for &(chunk, from, to) in &all {
+            if let Some(first) = (from..to).find(|&i| self.origin[i as usize + 1] == NONE) {
+                let size = u64::from(to - first) * B;
+                added.push([chunk, done, size]);
+                placed.push([chunk, u64::from(first) * B, size]);
+                done += size;
+            }
         }
-        let free = runs(used[1..].iter().map(|&u| !u));
-        let free: Vec<_> = free
-            .into_iter()
-            .filter(|r| (1..base_inner).contains(&r.0))
+        let whole = all.map(|(c, from, to)| [c, u64::from(from) * B, u64::from(to - from) * B]);
+        let used: HashSet<u32> = (self.origin.iter().copied())
+            .filter(|&o| o != NONE)
             .collect();
-        let mut d = [0u64.to_le_bytes().as_slice(), &1u32.to_le_bytes()].concat();
-        for (k, (s, c)) in free.iter().enumerate() {
-            let kind = if k + 1 == free.len() { 0x3E9u32 } else { 0 };
-            d.extend([kind, *s, *c].iter().flat_map(|v| v.to_le_bytes()));
+        let last = base_inner - 1;
+        let mut gone = Vec::new();
+        for (chunk, from, to) in [(0u32, 0, last), (0x3E9, last, base_inner)] {
+            for (s, c) in runs((from..to).map(|i| !used.contains(&(i + 1)))) {
+                gone.extend([chunk, from + s, c].iter().flat_map(|v| v.to_le_bytes()));
+            }
         }
-        d
+        [rows(&whole), rows(&added), rows(&placed), gone]
     }
 }
 
@@ -563,15 +566,17 @@ pub fn write(
         .filter(|&l| l >= RLC_HEAD as u64 && h.cnt_offset >= h.pfs_offset + u64::from(t.n - 1) * B)
         .ok_or_else(|| err(CORRUPT, "the target's container does not end at its SI zip"))?;
 
-    let (d301, d302) = t.naps_301_302()?;
+    if t.carried < 2 {
+        return Err(err(CORRUPT, "the patch carries no inner blocks"));
+    }
+    let [d300, d301, d302, d304] = t.ranges(le32(&fih, 0x90), le32(&base.fih, 0x90));
     let cid = &base.content_id;
     let mut members: Vec<(String, Vec<u8>)> = vec![
         ("common/etc/naps_meta_301.dat".into(), d301),
         ("common/etc/naps_meta_302.dat".into(), d302),
-        (
-            "common/etc/naps_meta_304.dat".into(),
-            t.naps_304(le32(&base.fih, 0x90)),
-        ),
+        ("common/etc/naps_meta_304.dat".into(), d304),
+        ("common/etc/naps_meta_300.dat".into(), d300.clone()),
+        ("common/etc/naps_meta_308.dat".into(), d300),
         (
             "common/etc/origin-playgo-chunk.dat".into(),
             base.playgo_chunk.clone(),
@@ -601,8 +606,6 @@ pub fn write(
     let cfg = format!("config/{cid}");
     for (dir, name) in [
         ("common/etc", "naps_meta_18.dat"),
-        ("common/etc", "naps_meta_300.dat"),
-        ("common/etc", "naps_meta_308.dat"),
         (cfg.as_str(), "playgo-chunk.crc"),
     ] {
         members.push((format!("{dir}/{name}"), member(&mut pkg, &si, name)?));
