@@ -1,0 +1,144 @@
+diff --git a/ps5upload-fpkg/src/cnt.rs b/ps5upload-fpkg/src/cnt.rs
+index 36fc192..f669e90 100644
+--- a/ps5upload-fpkg/src/cnt.rs
++++ b/ps5upload-fpkg/src/cnt.rs
+@@ -294,7 +294,12 @@ impl Cnt {
+         if let Some(param) = entry_digest(ids::PARAM_JSON) {
+             out.push(("cnt general digest param", matches(5, &param)));
+         }
+-        out.push(("cnt general digest target", matches(11, game_digest)));
++        // In an update (set bit 10) slot 11 is the base's digest, not this package's.
++        let update = gd.get(0x1C..0x20).is_some_and(|f| f[2] & 4 != 0);
++        out.push((
++            "cnt general digest target",
++            update || matches(11, game_digest),
++        ));
+         out
+     }
+ 
+diff --git a/ps5upload-fpkg/src/cnt_write.rs b/ps5upload-fpkg/src/cnt_write.rs
+index dbd08ff..9b8512d 100644
+--- a/ps5upload-fpkg/src/cnt_write.rs
++++ b/ps5upload-fpkg/src/cnt_write.rs
+@@ -468,8 +468,8 @@ pub struct CntParams<'a> {
+     pub content_flags: u32,
+     /// The block-aligned inner image size (the promote size).
+     pub inner_size: u64,
+-    /// A patch target's base general digests (Content, Game): general slots 10 (`Origin`) and
+-    /// 12 (`OriginGame`).
++    /// A patch target's base general digests (Content, Game): general slots 9 and 11 (the first
++    /// base) and 10 and 12 (the state before); a first update's are the same.
+     pub origin: Option<[[u8; 32]; 2]>,
+     /// The package keeps the game's own PlayGo layout: written as Publishing Tools 2.79 does.
+     pub own_layout: bool,
+@@ -653,9 +653,11 @@ fn general_digests(
+     }
+     slot(11, game_digest);
+     if let Some([content, game]) = origin {
++        slot(9, &content);
+         slot(10, &content);
++        slot(11, &game);
+         slot(12, &game);
+-        set |= 1 << 11 | 1 << 13;
++        set |= 1 << 10 | 1 << 11 | 1 << 13;
+     }
+     be32_into(&mut out, 0x1C, set);
+     out
+@@ -690,13 +692,18 @@ fn entry_list(extras: &[ExtraEntry], own_layout: bool) -> Result<Vec<(u32, u32,
+         if entries.iter().any(|(id, _, _)| *id == extra.id) {
+             return format_err(format!("container entry {:#06x} given twice", extra.id));
+         }
+-        let flags1 = if extra.key_index.is_some() {
++        // The entries an update adds carry no flags, and its two tables no name.
++        let update_entry = matches!(extra.id, 0x040B | 0x040C | 0x2100 | 0x2101);
++        let flags1 = if update_entry {
++            0
++        } else if extra.key_index.is_some() {
+             0x8000_0000
+         } else {
+             0x0800_0000
+         };
+         // Publishing Tools 2.79 names neither the licence nor the title entry.
+-        let unnamed = own_layout && (0x0400..=0x0402).contains(&extra.id);
++        let unnamed = own_layout && (0x0400..=0x0402).contains(&extra.id)
++            || matches!(extra.id, 0x040B | 0x040C);
+         entries.push((extra.id, flags1, if unnamed { "" } else { extra.name }));
+     }
+     entries.sort_by_key(|(id, _, _)| *id);
+@@ -890,6 +897,13 @@ pub fn write(p: &CntParams) -> Result<Container> {
+     // The general digests hash the container's own header bytes, so write the header and
+     // descriptor first and hash those.
+     body.write_at(0, &head);
++    if let Some(t) = p.extras.iter().find(|e| e.id == 0x040B) {
++        // An update's reused blocks (the origin table's 0x38) and its step from the first base.
++        let reused = u32::from_le_bytes(t.data[0x38..0x3C].try_into().unwrap());
++        for (at, v) in [(0x88, reused), (0x8C, 1), (0x90, reused), (0x94, reused)] {
++            body.write_at(at, &v.to_be_bytes());
++        }
++    }
+     body.write_at(0x400, &descriptor);
+     // These two slots sit inside the header-digest preimage, so they land before it.
+     body.bytes[0x440..0x460].copy_from_slice(&p.game_digest);
+diff --git a/ps5upload-fpkg/src/delta.rs b/ps5upload-fpkg/src/delta.rs
+index 3059f8a..365e0db 100644
+--- a/ps5upload-fpkg/src/delta.rs
++++ b/ps5upload-fpkg/src/delta.rs
+@@ -101,7 +101,7 @@ pub fn content_version(param: &[u8]) -> Option<String> {
+ }
+ 
+ /// `param.json` with `contentVersion` set to `version` and the origin/target versions Sony's
+-/// patches carry; `None` when it does not parse.
++/// patches carry, both the base's in a first update; `None` when it does not parse.
+ pub fn param_rewrite(param: &[u8], version: &str, base_version: &str) -> Option<Vec<u8>> {
+     if !is_version(version) || !is_version(base_version) {
+         return None;
+@@ -124,7 +124,7 @@ pub fn param_rewrite(param: &[u8], version: &str, base_version: &str) -> Option<
+     let lead = text[text[..key_at].trim_end().len()..key_at].to_string();
+     let sep = text[key_at + "\"contentVersion\"".len()..start - 1].to_string();
+     for (key, value) in [
+-        ("targetContentVersion", version),
++        ("targetContentVersion", base_version),
+         ("originContentVersion", base_version),
+     ] {
+         match span(&text, key) {
+@@ -135,7 +135,7 @@ pub fn param_rewrite(param: &[u8], version: &str, base_version: &str) -> Option<
+     let json = crate::source::parse_param_json(text.as_bytes())?;
+     let reads = |k: &str, v: &str| json.get(k).and_then(|x| x.as_str()) == Some(v);
+     (reads("contentVersion", version)
+-        && reads("targetContentVersion", version)
++        && reads("targetContentVersion", base_version)
+         && reads("originContentVersion", base_version))
+     .then(|| text.into_bytes())
+ }
+@@ -603,6 +603,7 @@ mod tests {
+         let json = crate::source::parse_param_json(&param).unwrap();
+         assert_eq!(json["contentVersion"], "01.001.000");
+         assert_eq!(json["originContentVersion"], "01.000.000");
++        assert_eq!(json["targetContentVersion"], "01.000.000");
+         let target_layout =
+             crate::pkg_source::layout_descriptor(&target_pkg, crate::crypto::DEFAULT_PASSCODE)
+                 .unwrap();
+diff --git a/ps5upload-fpkg/src/stream.rs b/ps5upload-fpkg/src/stream.rs
+index ba74d90..240021e 100644
+--- a/ps5upload-fpkg/src/stream.rs
++++ b/ps5upload-fpkg/src/stream.rs
+@@ -530,7 +530,7 @@ pub fn write_package(
+ 
+     // ── the header, which needs the game digest the metadata pass just produced ──────
+     (progress.phase)("writing the header");
+-    let fih = fih_write::write(&FihParams {
++    let mut fih = fih_write::write(&FihParams {
+         outer_size,
+         superblock_block: lay.superblock_block,
+         game_digest,
+@@ -550,6 +550,10 @@ pub fn write_package(
+         app_file_count: plan.app_file_count,
+         flt_count: u32::from(!plan.flt_apr.is_empty()) + 1,
+     });
++    if let Some((base, _)) = request.delta {
++        // An update names its base here, not itself.
++        fih[0xD0..0xF0].copy_from_slice(&base.origin[1]);
++    }
+     crcs[0] = crc32c(&fih);
+     out.seek(SeekFrom::Start(0))?;
+     out.write_all(&fih)?;

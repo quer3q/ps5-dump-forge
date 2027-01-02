@@ -530,7 +530,7 @@ pub fn write_package(
 
     // ── the header, which needs the game digest the metadata pass just produced ──────
     (progress.phase)("writing the header");
-    let fih = fih_write::write(&FihParams {
+    let mut fih = fih_write::write(&FihParams {
         outer_size,
         superblock_block: lay.superblock_block,
         game_digest,
@@ -550,6 +550,10 @@ pub fn write_package(
         app_file_count: plan.app_file_count,
         flt_count: u32::from(!plan.flt_apr.is_empty()) + 1,
     });
+    if let Some((base, _)) = request.delta {
+        // An update names its base here, not itself.
+        fih[0xD0..0xF0].copy_from_slice(&base.origin[1]);
+    }
     crcs[0] = crc32c(&fih);
     out.seek(SeekFrom::Start(0))?;
     out.write_all(&fih)?;

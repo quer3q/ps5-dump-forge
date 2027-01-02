@@ -468,8 +468,8 @@ pub struct CntParams<'a> {
     pub content_flags: u32,
     /// The block-aligned inner image size (the promote size).
     pub inner_size: u64,
-    /// A patch target's base general digests (Content, Game): general slots 10 (`Origin`) and
-    /// 12 (`OriginGame`).
+    /// A patch target's base general digests (Content, Game): general slots 9 and 11 (the first
+    /// base) and 10 and 12 (the state before); a first update's are the same.
     pub origin: Option<[[u8; 32]; 2]>,
     /// The package keeps the game's own PlayGo layout: written as Publishing Tools 2.79 does.
     pub own_layout: bool,
@@ -653,9 +653,11 @@ fn general_digests(
     }
     slot(11, game_digest);
     if let Some([content, game]) = origin {
+        slot(9, &content);
         slot(10, &content);
+        slot(11, &game);
         slot(12, &game);
-        set |= 1 << 11 | 1 << 13;
+        set |= 1 << 10 | 1 << 11 | 1 << 13;
     }
     be32_into(&mut out, 0x1C, set);
     out
@@ -690,13 +692,18 @@ fn entry_list(extras: &[ExtraEntry], own_layout: bool) -> Result<Vec<(u32, u32, 
         if entries.iter().any(|(id, _, _)| *id == extra.id) {
             return format_err(format!("container entry {:#06x} given twice", extra.id));
         }
-        let flags1 = if extra.key_index.is_some() {
+        // The entries an update adds carry no flags, and its two tables no name.
+        let update_entry = matches!(extra.id, 0x040B | 0x040C | 0x2100 | 0x2101);
+        let flags1 = if update_entry {
+            0
+        } else if extra.key_index.is_some() {
             0x8000_0000
         } else {
             0x0800_0000
         };
         // Publishing Tools 2.79 names neither the licence nor the title entry.
-        let unnamed = own_layout && (0x0400..=0x0402).contains(&extra.id);
+        let unnamed = own_layout && (0x0400..=0x0402).contains(&extra.id)
+            || matches!(extra.id, 0x040B | 0x040C);
         entries.push((extra.id, flags1, if unnamed { "" } else { extra.name }));
     }
     entries.sort_by_key(|(id, _, _)| *id);
@@ -890,6 +897,13 @@ pub fn write(p: &CntParams) -> Result<Container> {
     // The general digests hash the container's own header bytes, so write the header and
     // descriptor first and hash those.
     body.write_at(0, &head);
+    if let Some(t) = p.extras.iter().find(|e| e.id == 0x040B) {
+        // An update's reused blocks (the origin table's 0x38) and its step from the first base.
+        let reused = u32::from_le_bytes(t.data[0x38..0x3C].try_into().unwrap());
+        for (at, v) in [(0x88, reused), (0x8C, 1), (0x90, reused), (0x94, reused)] {
+            body.write_at(at, &v.to_be_bytes());
+        }
+    }
     body.write_at(0x400, &descriptor);
     // These two slots sit inside the header-digest preimage, so they land before it.
     body.bytes[0x440..0x460].copy_from_slice(&p.game_digest);

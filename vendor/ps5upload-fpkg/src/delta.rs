@@ -101,7 +101,7 @@ pub fn content_version(param: &[u8]) -> Option<String> {
 }
 
 /// `param.json` with `contentVersion` set to `version` and the origin/target versions Sony's
-/// patches carry; `None` when it does not parse.
+/// patches carry, both the base's in a first update; `None` when it does not parse.
 pub fn param_rewrite(param: &[u8], version: &str, base_version: &str) -> Option<Vec<u8>> {
     if !is_version(version) || !is_version(base_version) {
         return None;
@@ -124,7 +124,7 @@ pub fn param_rewrite(param: &[u8], version: &str, base_version: &str) -> Option<
     let lead = text[text[..key_at].trim_end().len()..key_at].to_string();
     let sep = text[key_at + "\"contentVersion\"".len()..start - 1].to_string();
     for (key, value) in [
-        ("targetContentVersion", version),
+        ("targetContentVersion", base_version),
         ("originContentVersion", base_version),
     ] {
         match span(&text, key) {
@@ -135,7 +135,7 @@ pub fn param_rewrite(param: &[u8], version: &str, base_version: &str) -> Option<
     let json = crate::source::parse_param_json(text.as_bytes())?;
     let reads = |k: &str, v: &str| json.get(k).and_then(|x| x.as_str()) == Some(v);
     (reads("contentVersion", version)
-        && reads("targetContentVersion", version)
+        && reads("targetContentVersion", base_version)
         && reads("originContentVersion", base_version))
     .then(|| text.into_bytes())
 }
@@ -603,6 +603,7 @@ mod tests {
         let json = crate::source::parse_param_json(&param).unwrap();
         assert_eq!(json["contentVersion"], "01.001.000");
         assert_eq!(json["originContentVersion"], "01.000.000");
+        assert_eq!(json["targetContentVersion"], "01.000.000");
         let target_layout =
             crate::pkg_source::layout_descriptor(&target_pkg, crate::crypto::DEFAULT_PASSCODE)
                 .unwrap();
